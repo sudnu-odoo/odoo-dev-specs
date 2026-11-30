@@ -284,8 +284,8 @@ fn plan_mistakes_are_explained() {
     assert!(validate(&link).unwrap_err().to_string().contains("zz"));
     let long = plan(json!({"title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "S", "screens": [{"name": "a", "page": "/x",
-            "notes": [{"lines": ["one", "two", "three", "four"]}]}]}]}));
-    assert!(validate(&long).unwrap_err().to_string().contains("3 lines"));
+            "notes": [{"lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]}]}]}]}));
+    assert!(validate(&long).unwrap_err().to_string().contains("8 lines"));
     let code = plan(json!({"title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "S", "text": ["Then record.action_cancel()"]}]}));
     // Code-like wording does not block the build: it is built, with a note to fix.
@@ -501,9 +501,9 @@ fn a_new_field_that_could_not_be_prototyped_writes_nothing_on_the_screenshot() {
 }
 
 #[test]
-fn crowded_notes_get_numbers_instead_of_crossing_arrows() {
-    // Three things on the same line (e.g. header buttons): their notes cannot all be
-    // level with them, so each gets a number on the screenshot and in its note.
+fn notes_always_get_arrows_never_numbers() {
+    // Three things on the same line (e.g. header buttons): each note still gets its
+    // own arrow, as in the reference specs; numbered markers are never used.
     let mut shot = quotation();
     shot.map
         .push(el("button", "action_a", "Ask", 140.0, 120.0, 60.0, 30.0));
@@ -517,24 +517,19 @@ fn crowded_notes_get_numbers_instead_of_crossing_arrows() {
             {"lines": ["New: Reject"], "anchor": "action_b"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
-    let report = build(
+    build(
         &mut scene,
         &p,
         &[("a".to_string(), shot)].into_iter().collect(),
     )
     .unwrap();
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let all = texts(&scene);
-    assert!(all.iter().any(|t| t.starts_with("1. ")), "{all:?}");
     assert!(
-        all.iter().any(|t| t.starts_with("3. New: Reject")),
+        !all.iter().any(|t| t.starts_with("1. Confirm") || t == "1"),
         "{all:?}"
     );
     let arrows = live(&scene).iter().filter(|e| e["type"] == "arrow").count();
-    assert!(
-        arrows <= 1,
-        "{arrows} arrows: crowded notes must not get arrows"
-    );
+    assert_eq!(arrows, 3, "one arrow per note");
 }
 
 fn stroke_of<'a>(all: &'a [Value], starts: &str) -> &'a str {
@@ -542,28 +537,32 @@ fn stroke_of<'a>(all: &'a [Value], starts: &str) -> &'a str {
 }
 
 #[test]
-fn notes_are_coloured_by_kind_and_conditions_are_orange() {
+fn each_element_gets_its_own_colour_and_conditions_are_orange() {
+    // Colours carry no meaning: neighbours differ, and a note shares its colour with
+    // the outline of what it points at.
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "Approve", "note": "NOTE: only when an approver is set",
             "screens": [{"name": "a", "page": "/odoo/sales/1", "condition": "IF APPROVED", "notes": [
-                {"lines": ["New: Expiration rule"], "anchor": "validity_date", "kind": "new"},
-                {"lines": ["User clicks Confirm"], "anchor": "action_confirm", "kind": "action"}]},
+                {"lines": ["New: Expiration rule"], "anchor": "validity_date"},
+                {"lines": ["User clicks Confirm"], "anchor": "action_confirm"}]},
               {"name": "b", "page": "/odoo/sales/1", "notes": [
-                {"lines": ["Status becomes Ready"], "anchor": "validity_date", "kind": "result"}]}]}]
+                {"lines": ["Status becomes Ready"], "anchor": "validity_date"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     build(&mut scene, &p, &shots(&["a", "b"])).unwrap();
     let all = live(&scene);
-    assert_eq!(stroke_of(&all, "New: Expiration"), "#e03131");
-    assert_eq!(stroke_of(&all, "User clicks"), "#2f9e44");
-    assert_eq!(stroke_of(&all, "Status becomes"), "#1971c2");
+    let a = stroke_of(&all, "New: Expiration");
+    let b = stroke_of(&all, "User clicks");
+    assert_ne!(a, b, "neighbours differ");
+    for c in [a, b] {
+        assert_ne!(c, "#f08c00", "orange is kept for conditions");
+        assert!(all
+            .iter()
+            .any(|e| e["type"] == "rectangle" && e["strokeColor"] == c));
+    }
     assert_eq!(stroke_of(&all, "IF APPROVED"), "#f08c00");
     assert_eq!(stroke_of(&all, "NOTE: only when"), "#f08c00");
-    // The outline around what a result note points at is blue too.
-    assert!(all
-        .iter()
-        .any(|e| e["type"] == "rectangle" && e["strokeColor"] == "#1971c2"));
 }
 
 #[test]
@@ -596,7 +595,7 @@ fn a_flow_arrow_goes_from_a_button_on_one_screen_to_the_next_screen() {
         "sections": [{"title": "R", "screens": [
             {"name": "draft", "page": "/odoo/sales/1"},
             {"name": "ready", "page": "/odoo/sales/1"}]}],
-        "links": [{"from": "draft", "from_anchor": "action_confirm", "to": "ready", "label": "Mark as To Do", "kind": "action"}]
+        "links": [{"from": "draft", "from_anchor": "action_confirm", "to": "ready", "label": "Mark as To Do"}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     let report = build(&mut scene, &p, &shots(&["draft", "ready"])).unwrap();
@@ -605,11 +604,11 @@ fn a_flow_arrow_goes_from_a_button_on_one_screen_to_the_next_screen() {
     let images: Vec<&Value> = all.iter().filter(|e| e["type"] == "image").collect();
     let arrow = all
         .iter()
-        .find(|e| e["type"] == "arrow" && e["strokeColor"] == "#2f9e44")
-        .expect("a green flow arrow");
+        .find(|e| e["type"] == "arrow")
+        .expect("a flow arrow");
     let (ax, ay) = (arrow["x"].as_f64().unwrap(), arrow["y"].as_f64().unwrap());
     // It leaves the first screenshot at its bottom edge, level with the clicked
-    // button (outlined in green), so it never crosses a screenshot.
+    // button (outlined in the same colour), so it never crosses a screenshot.
     let first = images
         .iter()
         .min_by(|a, b| a["y"].as_f64().partial_cmp(&b["y"].as_f64()).unwrap())
@@ -625,18 +624,18 @@ fn a_flow_arrow_goes_from_a_button_on_one_screen_to_the_next_screen() {
     );
     assert!(all
         .iter()
-        .any(|e| e["type"] == "rectangle" && e["strokeColor"] == "#2f9e44"));
+        .any(|e| e["type"] == "rectangle" && e["strokeColor"] == arrow["strokeColor"]));
     find_text(&all, "Mark as To Do");
 }
 
 #[test]
-fn note_kinds_and_sides_must_be_known_words() {
+fn note_sides_must_be_known_words() {
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": [
-            {"lines": ["x"], "kind": "important"}]}]}]
+            {"lines": ["x"], "side": "middle"}]}]}]
     }));
-    assert!(validate(&p).unwrap_err().to_string().contains("kind"));
+    assert!(validate(&p).unwrap_err().to_string().contains("side"));
 }
 
 #[test]
@@ -649,17 +648,14 @@ fn a_flow_arrow_goes_around_a_screenshot_in_its_way() {
             {"name": "ready", "page": "/odoo/sales/1"},
             {"name": "done", "page": "/odoo/sales/1"},
             {"name": "draft", "page": "/odoo/sales/1"}]}],
-        "links": [{"from": "ready", "from_anchor": "action_confirm", "to": "draft", "label": "Reject", "kind": "action"}]
+        "links": [{"from": "ready", "from_anchor": "action_confirm", "to": "draft", "label": "Reject"}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     build(&mut scene, &p, &shots(&["ready", "done", "draft"])).unwrap();
     let all = live(&scene);
     let middle = all.iter().filter(|e| e["type"] == "image").nth(1).unwrap();
     let bottom = middle["y"].as_f64().unwrap() + middle["height"].as_f64().unwrap();
-    let arrow = all
-        .iter()
-        .find(|e| e["type"] == "arrow" && e["strokeColor"] == "#2f9e44")
-        .unwrap();
+    let arrow = all.iter().find(|e| e["type"] == "arrow").unwrap();
     let points = arrow["points"].as_array().unwrap();
     assert!(points.len() >= 4, "goes around");
     let y0 = arrow["y"].as_f64().unwrap();

@@ -134,11 +134,6 @@ pub struct Screen {
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
 pub struct Note {
-    /// What the note says, which sets its colour: "new" (a new or changed thing, red,
-    /// the default), "action" (what the user does, or a status, green), "result" (what
-    /// the system does, blue), "condition" (orange).
-    #[serde(default)]
-    pub kind: Option<String>,
     /// "left" or "right" (default) of the screenshot: put a note on the side of what it
     /// points at, so arrows stay short.
     #[serde(default)]
@@ -186,9 +181,6 @@ pub struct Link {
     /// End the arrow on this element of the `to` screen.
     #[serde(default)]
     pub to_anchor: Option<String>,
-    /// "action" (green, default for a click), "result" (blue), "new" (red), "condition".
-    #[serde(default)]
-    pub kind: Option<String>,
 }
 
 /// A screenshot ready to place: its file (inside the session), the PNG and its map.
@@ -246,12 +238,6 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
         }
     }
     for link in &plan.links {
-        if let Some(k) = link.kind.as_deref() {
-            ensure!(
-                kind_color(k).is_some(),
-                "A link has kind \"{k}\": use new, action, result or condition."
-            );
-        }
         for end in [&link.from, &link.to] {
             ensure!(
                 names.contains(end),
@@ -284,9 +270,6 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
         }
         for screen in &section.screens {
             for note in &screen.notes {
-                if let Some(k) = note.kind.as_deref() {
-                    ensure!(kind_color(k).is_some(), "A note on screen \"{}\" has kind \"{k}\": use new, action, result or condition.", screen.name);
-                }
                 if let Some(side) = note.side.as_deref() {
                     ensure!(
                         side == "left" || side == "right",
@@ -306,29 +289,14 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
     Ok(())
 }
 
-const MAX_NOTE_LINES: usize = 3;
-/// A note pushed further than this below what it points at counts as crowded.
-const CROWDED: f64 = 40.0;
+/// A note lists the rules of one element (invisible, read-only, domain, auto fill,
+/// formula…), so it may be longer than a line or two.
+const MAX_NOTE_LINES: usize = 8;
 
-/// The colour of a note or arrow of this kind.
-pub fn kind_color(kind: &str) -> Option<Color> {
-    match kind {
-        "new" => Some(Color::Red),
-        "action" | "status" => Some(Color::Green),
-        "result" => Some(Color::Blue),
-        "condition" | "case" => Some(Color::Yellow),
-        _ => None,
-    }
-}
+/// Colours carry no meaning: each element (its outline, arrow and note) takes the
+/// next one, so neighbours differ. Orange is kept for conditions and cases.
+const PALETTE: [Color; 4] = [Color::Red, Color::Blue, Color::Green, Color::Purple];
 
-/// The screenshot's height in its own pixels (the PNG header), to map map points.
-fn shot_height(shot: &ShotData) -> f64 {
-    shot.png
-        .get(20..24)
-        .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64)
-        .filter(|h| *h > 0.0)
-        .unwrap_or(1.0)
-}
 const MAX_TEXT_LINES: usize = 5;
 
 /// Business words, not code: the reader is a business analyst and a developer who
@@ -448,6 +416,7 @@ pub fn build(
         made: Vec::new(),
         images: HashMap::new(),
         warnings: Vec::new(),
+        painted: 0,
     };
     let mut y = 0.0;
     y = b.text(&plan.title, 0.0, y, TITLE, None) + 12.0;
@@ -519,9 +488,17 @@ struct Builder<'a> {
     /// Screen name -> its image element.
     images: HashMap<String, String>,
     warnings: Vec<String>,
+    /// How many elements took a colour so far.
+    painted: usize,
 }
 
 impl Builder<'_> {
+    /// The colour of the next element.
+    fn next_color(&mut self) -> Color {
+        self.painted += 1;
+        PALETTE[(self.painted - 1) % PALETTE.len()]
+    }
+
     /// Write text at (x, y); returns the y below it.
     fn text(&mut self, content: &str, x: f64, y: f64, size: f64, color: Option<Color>) -> f64 {
         let id = self.scene.add_text(content, at(x, y), Some(size), color);
@@ -725,30 +702,6 @@ impl Builder<'_> {
             }))
             .collect();
         items.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // When notes would have to be pushed far below what they point at (several
-        // things on one line, e.g. header buttons), long arrows would cross each other:
-        // number them on the screenshot instead, with no arrows. Each side on its own.
-        let crowded = |left: bool| {
-            let mut next = iy;
-            items
-                .iter()
-                .filter(|(_, i)| on_left(i) == left)
-                .any(|(at, item)| {
-                    if !at.is_finite() {
-                        return false;
-                    }
-                    let want = iy + at * (ih / shot_height(shot)) - LINE / 2.0;
-                    let pushed = next - want > CROWDED;
-                    let lines = match item {
-                        Item::Field(f) => field_note(f).lines().count() + 1,
-                        Item::Note(n) => n.lines.len(),
-                    };
-                    next = want.max(next) + lines as f64 * LINE + 16.0;
-                    pushed
-                })
-        };
-        let numbered = [crowded(false), crowded(true)];
-        let mut number = 0;
         for (_, item) in &items {
             let left = on_left(item);
             let side = usize::from(left);
@@ -800,7 +753,7 @@ impl Builder<'_> {
                         };
                         text.push_str(&format!("\n(goes {place} this field)"));
                     }
-                    (text, area, true, Color::Red)
+                    (text, area, true, self.next_color())
                 }
                 Item::Note(note) => {
                     let area = match &note.anchor {
@@ -813,11 +766,7 @@ impl Builder<'_> {
                         },
                         None => None,
                     };
-                    let color = note
-                        .kind
-                        .as_deref()
-                        .and_then(kind_color)
-                        .unwrap_or(Color::Red);
+                    let color = self.next_color();
                     (
                         note.lines.join("\n"),
                         area,
@@ -830,13 +779,7 @@ impl Builder<'_> {
                 Some(a) => self.on_image(&image, a.x, a.y + a.h / 2.0)?.1 - LINE / 2.0,
                 None => free[side],
             };
-            let text = match area {
-                Some(_) if numbered[side] => {
-                    number += 1;
-                    format!("{number}. {lines}")
-                }
-                _ => lines,
-            };
+            let text = lines;
             let nx = if left {
                 ix - NOTES_GAP - text_width(&text, BODY)
             } else {
@@ -848,25 +791,13 @@ impl Builder<'_> {
             self.made.push(id.clone());
             free[side] = self.bottom(&id) + 16.0;
             let Some(a) = area else { continue };
-            if numbered[side] {
-                let mark_x = if left { a.x - 26.0 } else { a.x + a.w + 6.0 };
-                let (mx, my) = self.on_image(&image, mark_x, a.y - 6.0)?;
-                let marker = self.scene.add_text(
-                    &number.to_string(),
-                    at(mx, my - LINE / 2.0),
-                    Some(BODY),
-                    Some(color),
-                );
-                self.made.push(marker);
-            } else {
-                let tip = Target::OnImage {
-                    image: image.clone(),
-                    x: if left { a.x } else { a.x + a.w },
-                    y: a.y + a.h / 2.0,
-                };
-                self.made
-                    .push(self.scene.add_pointer(&id, &tip, Some(color))?);
-            }
+            let tip = Target::OnImage {
+                image: image.clone(),
+                x: if left { a.x } else { a.x + a.w },
+                y: a.y + a.h / 2.0,
+            };
+            self.made
+                .push(self.scene.add_pointer(&id, &tip, Some(color))?);
             if outline {
                 let corner = Target::OnImage {
                     image: image.clone(),
@@ -902,18 +833,16 @@ impl Builder<'_> {
                 link.to
             );
         };
-        let color = link.kind.as_deref().and_then(kind_color);
+        let color = self.next_color();
         if link.from_anchor.is_none() && link.to_anchor.is_none() {
             let arrow = self.scene.add_arrow(&from, &to, link.label.as_deref())?;
-            self.scene
-                .style_line(&arrow, color.unwrap_or(Color::Red), true)?;
+            self.scene.style_line(&arrow, color, true)?;
             self.made.push(arrow);
             return Ok(());
         }
         // From an element of one screen (the button clicked) to the next screen: the
         // element is outlined, and the arrow runs from the screenshot's edge level with
         // it to the next screenshot's edge, so it never crosses a screenshot.
-        let color = color.unwrap_or(Color::Green);
         let rect =
             |this: &Self, image: &str| this.scene.bounds(&[image.to_string()]).unwrap_or_default();
         let (fx, fy, fw, fh) = rect(self, &from);

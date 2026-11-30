@@ -8,8 +8,8 @@ Short rules learned when the app's specs were compared with the ones the team ma
   labelled with the click or event that causes the next state.
 - When a rule applies only under a condition (e.g. "only when an approver is set"), say
   it once at the top of the section as an orange NOTE (the section's `note`).
-- Colours mean the same in every spec: red = new or changed, green = what the user does
-  or a status, blue = what the system does as a result, orange = a condition or a case.
+- Colours carry no meaning: each element gets its own (the tool picks it), and every
+  note has an arrow to what it is about, never a number.
 - A condition with two outcomes gets one screenshot per outcome, each labelled with its
   `condition` ("IF Unlock = FALSE" / "IF Unlock = TRUE"), side by side or one below
   the other.
@@ -29,8 +29,6 @@ Short rules learned when the app's specs were compared with the ones the team ma
 - Prefer configuration over hard-coding: a field on the operation type, tax group or
   category that the client can set, instead of naming specific records.
 - Reuse standard features (activities, approvals, stock at date) and say so.
-- When a close example card gives a decision (statuses, a default, a field), follow it
-  unless the request says otherwise; if you choose differently, say why in one line.
 - A mapping or a list of values (type → field shown, status → buttons) goes in a `table`,
   not in a note.
 - For accounting logic, the worked example shows the journal items themselves (account,
