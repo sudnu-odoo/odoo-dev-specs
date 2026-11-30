@@ -187,7 +187,9 @@ fn each_requirement_gets_a_plain_frame_stacked_top_to_bottom() {
 }
 
 #[test]
-fn notes_sit_right_of_the_screenshot_level_with_what_they_point_at() {
+fn a_header_button_gets_its_note_above_the_screenshot() {
+    // Confirm is at the top of the screen: its note sits above, over the button, with
+    // a short arrow straight down; nothing crosses the screenshot.
     let mut scene = Scene::parse(EMPTY).unwrap();
     build(&mut scene, &sample(), &shots(&["today", "expected"])).unwrap();
     let all = live(&scene);
@@ -198,18 +200,17 @@ fn notes_sit_right_of_the_screenshot_level_with_what_they_point_at() {
         image["width"].as_f64().unwrap(),
     );
     let note = find_text(&all, "Confirm is allowed");
+    let (nx, ny) = (note["x"].as_f64().unwrap(), note["y"].as_f64().unwrap());
     assert!(
-        note["x"].as_f64().unwrap() >= ix + iw,
-        "note right of the screenshot"
+        ny + note["height"].as_f64().unwrap() < iy,
+        "note above the screenshot"
     );
-    // Confirm is at y 120..150 of 900 px, shown 900 wide: scale 0.625.
-    let button_mid = iy + 135.0 * 900.0 / 1440.0;
-    assert!((note["y"].as_f64().unwrap() - button_mid).abs() < 40.0);
+    // Confirm is at x 20..120 of 1440 px: the note starts near the left edge.
+    assert!(nx < ix + iw / 3.0, "over the button");
     assert_eq!(image["customData"]["source"], "screenshots/quotation.png");
-    // Outline + pointer for an anchored note.
     assert!(all
         .iter()
-        .any(|e| e["type"] == "rectangle" && e["strokeColor"] == "#e03131" && e["opacity"] == 100));
+        .any(|e| e["type"] == "rectangle" && e["opacity"] == 100));
 }
 
 #[test]
@@ -402,49 +403,6 @@ fn a_long_note_pushes_the_next_screen_of_a_row_to_the_right() {
 }
 
 #[test]
-fn a_section_can_show_a_mock_up_table_of_the_expected_result() {
-    let p = plan(json!({
-        "title": "Stock card", "need": "N", "version": "19.0",
-        "sections": [{"title": "Expected report", "text": ["Grouped by product"],
-            "table": {"caption": "Stock card (expected)",
-                "columns": [
-                    {"name": "Product", "source": "product_id"},
-                    {"name": "Opening", "source": "stock at the start date"},
-                    {"name": "Closing", "source": "Opening + In - Out"}],
-                "rows": [["Desk", "10", "12"], ["Chair", "4", "1"]]},
-            "screens": [{"name": "a", "page": "/odoo/inventory"}]}]
-    }));
-    let mut scene = Scene::parse(EMPTY).unwrap();
-    let report = build(&mut scene, &p, &shots(&["a"])).unwrap();
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
-    let all = live(&scene);
-    for t in [
-        "Stock card (expected)",
-        "Product",
-        "Opening + In - Out",
-        "Desk",
-        "12",
-    ] {
-        find_text(&all, t);
-    }
-    // The table sits above the screen, and its cells are drawn as a grid.
-    let header = find_text(&all, "Product");
-    let image = all.iter().find(|e| e["type"] == "image").unwrap();
-    assert!(header["y"].as_f64() < image["y"].as_f64());
-    let cells = all.iter().filter(|e| e["type"] == "rectangle").count();
-    assert!(cells >= 9, "{cells} rectangles");
-}
-
-#[test]
-fn a_table_row_must_have_one_value_per_column() {
-    let p = plan(json!({
-        "title": "T", "need": "N", "version": "19.0",
-        "sections": [{"title": "R", "table": {"columns": [{"name": "A"}, {"name": "B"}], "rows": [["only one"]]}}]
-    }));
-    assert!(validate(&p).unwrap_err().to_string().contains("column"));
-}
-
-#[test]
 fn new_fields_left_out_of_the_prototype_are_prototyped_for_real() {
     let mut p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
@@ -571,7 +529,7 @@ fn a_note_can_sit_left_of_the_screenshot() {
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": [
             {"lines": ["User clicks Confirm"], "anchor": "action_confirm", "side": "left"},
-            {"lines": ["Expiration rule"], "anchor": "validity_date"}]}]}]
+            {"lines": ["Expiration rule"], "anchor": "validity_date", "side": "right"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     let report = build(&mut scene, &p, &shots(&["a"])).unwrap();
@@ -607,8 +565,8 @@ fn a_flow_arrow_goes_from_a_button_on_one_screen_to_the_next_screen() {
         .find(|e| e["type"] == "arrow")
         .expect("a flow arrow");
     let (ax, ay) = (arrow["x"].as_f64().unwrap(), arrow["y"].as_f64().unwrap());
-    // It leaves the first screenshot at its bottom edge, level with the clicked
-    // button (outlined in the same colour), so it never crosses a screenshot.
+    // It starts at the clicked button (outlined in the same colour), inside the
+    // first screenshot, and leaves it downwards.
     let first = images
         .iter()
         .min_by(|a, b| a["y"].as_f64().partial_cmp(&b["y"].as_f64()).unwrap())
@@ -617,7 +575,11 @@ fn a_flow_arrow_goes_from_a_button_on_one_screen_to_the_next_screen() {
         first["x"].as_f64().unwrap(),
         first["width"].as_f64().unwrap(),
     );
-    assert!(ay >= first["y"].as_f64().unwrap() + first["height"].as_f64().unwrap());
+    assert!(
+        ay > first["y"].as_f64().unwrap()
+            && ay < first["y"].as_f64().unwrap() + first["height"].as_f64().unwrap() / 2.0,
+        "at the button"
+    );
     assert!(
         ax > fx && ax < fx + fw / 2.0,
         "level with the Confirm button, on the left"
@@ -695,4 +657,71 @@ fn a_clean_spec_has_no_layout_warning() {
     let mut scene = Scene::parse(EMPTY).unwrap();
     let report = build(&mut scene, &sample(), &shots(&["today", "expected"])).unwrap();
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn notes_spread_around_the_screenshot_without_overlapping() {
+    // Three header buttons side by side and a list cell low on the screen: the
+    // buttons' notes form a row above in the buttons' order, the cell's note goes
+    // below, and no text overlaps another or the screenshot.
+    let mut shot = quotation();
+    shot.map
+        .push(el("button", "action_a", "Ask", 140.0, 120.0, 60.0, 30.0));
+    shot.map
+        .push(el("button", "action_b", "Reject", 210.0, 120.0, 60.0, 30.0));
+    shot.map
+        .push(el("cell", "price_unit", "10.00", 700.0, 820.0, 80.0, 24.0));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": [
+            {"lines": ["New Button \"Reject\"", "Invisible: if Status is NOT To Approve"], "anchor": "action_b"},
+            {"lines": ["Confirm hidden while waiting"], "anchor": "action_confirm"},
+            {"lines": ["New Button \"Ask\"", "Invisible: if no discount above max"], "anchor": "action_a"},
+            {"lines": ["Unit price: read-only"], "anchor": "cell:price_unit"}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let all = live(&scene);
+    let image = all.iter().find(|e| e["type"] == "image").unwrap();
+    let iy = image["y"].as_f64().unwrap();
+    let bottom = iy + image["height"].as_f64().unwrap();
+    let x_of = |t: &str| find_text(&all, t)["x"].as_f64().unwrap();
+    for t in [
+        "Confirm hidden",
+        "New Button \"Ask\"",
+        "New Button \"Reject\"",
+    ] {
+        let n = find_text(&all, t);
+        assert!(
+            n["y"].as_f64().unwrap() + n["height"].as_f64().unwrap() < iy,
+            "{t} above"
+        );
+    }
+    assert!(x_of("Confirm hidden") < x_of("New Button \"Ask\""));
+    assert!(x_of("New Button \"Ask\"") < x_of("New Button \"Reject\""));
+    assert!(find_text(&all, "Unit price")["y"].as_f64().unwrap() > bottom);
+}
+
+#[test]
+fn a_screen_can_show_an_example_record_of_a_new_model() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"models": [{"model": "x_request", "label": "Request", "samples": [{"x_name": "MR/0001"}]}]},
+        "sections": [{"title": "R", "screens": [
+            {"name": "list", "page": "model:x_request"},
+            {"name": "form", "page": "model:x_request/1"},
+            {"name": "new", "page": "model:x_request/new"}]}]
+    }));
+    assert!(validate(&p).is_ok(), "{:?}", validate(&p));
+    let bad = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_other/1"}]}]
+    }));
+    assert!(validate(&bad).is_err());
 }

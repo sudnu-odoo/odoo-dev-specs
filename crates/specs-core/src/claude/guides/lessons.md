@@ -18,9 +18,8 @@ Short rules learned when the app's specs were compared with the ones the team ma
   opens. Flow arrows go from the button clicked to what changed on the next screen.
 - For a new model or app: write each new field next to the form with its type and its
   visible/read-only rule (often "by status"), and list each button with when it shows.
-- For a new report or list: the section's `table` (a mock-up of the expected result),
-  each column with its source or formula and a few made-up rows; rules, filters and
-  defaults as separate numbered parts.
+- For a new report or list: the closest screen or its menu, with a note listing each
+  column and its source or formula; rules, filters and defaults as separate numbered parts.
 - For a printed document (PDF): today's report with a note on each change, and each
   computed value's formula in the note next to its column, not in a separate section.
 - Check each formula with a made-up example before writing it, and say what a return or
@@ -29,9 +28,9 @@ Short rules learned when the app's specs were compared with the ones the team ma
 - Prefer configuration over hard-coding: a field on the operation type, tax group or
   category that the client can set, instead of naming specific records.
 - Reuse standard features (activities, approvals, stock at date) and say so.
-- A mapping or a list of values (type → field shown, status → buttons) goes in a `table`,
-  not in a note.
-- For accounting logic, the worked example shows the journal items themselves (account,
-  debit, credit, matching) as a `table`, then the result.
+- Never draw tables: a list of values or rules goes in the note of the element it is
+  about (a button's note says in which statuses it shows).
+- For accounting logic, the worked example lists the journal items (account, debit,
+  credit, matching) as short lines, then the result.
 - A report described in parts (setup, menu, rules, filters, columns, defaults) gets one
   section per part.

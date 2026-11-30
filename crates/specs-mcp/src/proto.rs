@@ -70,6 +70,12 @@ pub struct ProtoModel {
     pub model: String,
     /// Name the user sees, e.g. "Approval Matrix".
     pub label: String,
+    /// Example records, so its list and form are not empty: values by field name, e.g.
+    /// {"x_name": "MR/0001", "x_state": "Submitted", "x_project_id": "Office Design"}.
+    /// A selection takes its choice's label, a many2one the related record's name, a
+    /// many2many a list of names. Shown with page "model:x_name/1" (the first one).
+    #[serde(default)]
+    pub samples: Vec<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -326,6 +332,27 @@ const SETUP_JS: &str = r#"(async () => {
       undo.actions.push(action);
       pages['model:' + m.model] = '/web#action=' + action + '&model=' + m.model + '&view_type=list';
       pages['model:' + m.model + '/new'] = '/web#action=' + action + '&model=' + m.model + '&view_type=form';
+      // Example records, removed with the model.
+      const defs = P.fields.filter((f) => f.model === m.model);
+      for (const [i, sample] of (m.samples || []).entries()) {
+        const vals = {};
+        for (const [name, value] of Object.entries(sample)) {
+          const f = defs.find((d) => d.name === name);
+          const ref = async (n) => ((await rpc(f.relation, 'name_search', [], { name: String(n), limit: 1 }))[0] || [])[0];
+          if (f && f.type === 'many2one') { const id = await ref(value); if (id) vals[name] = id; }
+          else if (f && f.type === 'many2many') {
+            const ids = [];
+            for (const n of [].concat(value)) { const id = await ref(n); if (id) ids.push(id); }
+            vals[name] = [[6, 0, ids]];
+          } else if (f && f.type === 'selection') vals[name] = String(value).toLowerCase().replace(/\W+/g, '_');
+          else vals[name] = value;
+        }
+        let id;
+        try { id = await rpc(m.model, 'create', [vals]); }
+        catch (e) { id = await rpc(m.model, 'create', [{ x_name: vals.x_name || m.label + ' ' + (i + 1) }]); }
+        id = Array.isArray(id) ? id[0] : id;
+        pages['model:' + m.model + '/' + (i + 1)] = '/web#action=' + action + '&model=' + m.model + '&view_type=form&id=' + id;
+      }
     }
   } catch (e) {
     return JSON.stringify({ pages, undo, error: String((e && e.message) || e) + ' (on ' + location.href + ')' });
@@ -428,6 +455,7 @@ mod tests {
             models: vec![ProtoModel {
                 model: "x_matrix".into(),
                 label: "Matrix".into(),
+                samples: vec![],
             }],
             fields: vec![f],
             ..Default::default()
@@ -495,6 +523,20 @@ mod tests {
         });
         assert!(js.contains("Revise <Quotation>") && js.contains("esc(b.label)"));
         assert!(undo_js(r#"{"undo":{"server":[4]}}"#).contains("ir.actions.server"));
+    }
+
+    #[test]
+    fn a_new_model_gets_its_example_records() {
+        let p: Prototype = serde_json::from_value(serde_json::json!({
+            "models": [{"model": "x_request", "label": "Request",
+                "samples": [{"x_name": "MR/0001", "x_project_id": "Office Design"}]}],
+            "fields": [{"model": "x_request", "name": "x_project_id", "label": "Project",
+                "type": "many2one", "relation": "project.project"}]
+        }))
+        .unwrap();
+        let js = setup_js(&p);
+        assert!(js.contains("\"x_name\":\"MR/0001\""), "{js}");
+        assert!(js.contains("name_search") && js.contains("'/' + (i + 1)"));
     }
 
     #[test]

@@ -20,11 +20,10 @@ const HEADING: f64 = 28.0;
 const BODY: f64 = 20.0;
 const SMALL: f64 = 16.0;
 const LINE: f64 = BODY * 1.25;
-const SCREEN_WIDTH: f64 = 900.0;
-const SIDE_SCREEN_WIDTH: f64 = 700.0;
+const SCREEN_WIDTH: f64 = 1400.0;
+const SIDE_SCREEN_WIDTH: f64 = 1000.0;
 /// From a screenshot's right edge to its notes, and the notes' width.
 const NOTES_GAP: f64 = 60.0;
-const NOTES_WIDTH: f64 = 360.0;
 const SECTION_GAP: f64 = 100.0;
 const PANEL_PADDING: f64 = 30.0;
 const BLOCK_GAP: f64 = 60.0;
@@ -61,7 +60,7 @@ pub struct Section {
     /// One requirement or business flow, in one plain frame; numbered for you,
     /// e.g. "Revise a quotation".
     pub title: String,
-    /// Up to 5 short lines under the heading, in business words; numbered steps are fine.
+    /// Up to 8 short lines under the heading, in business words; numbered steps are fine.
     #[serde(default)]
     pub text: Vec<String>,
     /// A condition for the whole section, shown in orange at its top, e.g. "NOTE: only
@@ -74,31 +73,6 @@ pub struct Section {
     /// Put the screens next to each other, when that reads better (e.g. before / after).
     #[serde(default, alias = "side_by_side")]
     pub horizontal: bool,
-    /// A mock-up of the expected result of a new report or list: its columns, where
-    /// each comes from (a field or a formula), and two or three made-up rows. Drawn
-    /// as a table above the screens.
-    #[serde(default)]
-    pub table: Option<Table>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Table {
-    /// e.g. "Stock card (expected)".
-    #[serde(default)]
-    pub caption: Option<String>,
-    pub columns: Vec<Column>,
-    /// Made-up example rows, one value per column; never client data.
-    #[serde(default)]
-    pub rows: Vec<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct Column {
-    pub name: String,
-    /// Where the value comes from: a field, or a formula in words
-    /// ("Opening + Received - Delivered").
-    #[serde(default)]
-    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -221,7 +195,7 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
             crate::scenario::validate(screen.model.as_deref(), &screen.page, sc)?;
         }
         if let Some(model) = screen.page.strip_prefix("model:") {
-            let model = model.strip_suffix("/new").unwrap_or(model);
+            let model = model.split('/').next().unwrap_or(model);
             ensure!(
                 new_models.contains(&model),
                 "Screen \"{}\" shows {model}, which is not a new model of the prototype.",
@@ -252,22 +226,6 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
             section.title,
             section.text.len()
         );
-        if let Some(t) = &section.table {
-            ensure!(
-                !t.columns.is_empty(),
-                "The table of \"{}\" has no column.",
-                section.title
-            );
-            for row in &t.rows {
-                ensure!(
-                    row.len() == t.columns.len(),
-                    "A row of the table of \"{}\" has {} values for {} columns: give one per column.",
-                    section.title,
-                    row.len(),
-                    t.columns.len()
-                );
-            }
-        }
         for screen in &section.screens {
             for note in &screen.notes {
                 if let Some(side) = note.side.as_deref() {
@@ -297,7 +255,7 @@ const MAX_NOTE_LINES: usize = 8;
 /// next one, so neighbours differ. Orange is kept for conditions and cases.
 const PALETTE: [Color; 4] = [Color::Red, Color::Blue, Color::Green, Color::Purple];
 
-const MAX_TEXT_LINES: usize = 5;
+const MAX_TEXT_LINES: usize = 8;
 
 /// Business words, not code: the reader is a business analyst and a developer who
 /// knows Odoo, so "cancel this quotation", not "action_cancel()".
@@ -463,23 +421,94 @@ pub fn build(
     })
 }
 
-enum Item<'a> {
-    Field(&'a NewField),
-    Note(&'a Note),
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
 }
 
-/// Where a new field is on the screenshot (its real place once prototyped, else the
-/// field it goes next to); unknown ones go last.
-fn field_y(shot: &ShotData, f: &NewField) -> f64 {
-    [
-        format!("row:{}", f.technical),
-        format!("column:{}", f.technical),
-        format!("label:{}", f.near),
-        f.near.clone(),
-    ]
-    .iter()
-    .find_map(|a| anchors::locate(&shot.map, a).ok())
-    .map_or(f64::INFINITY, |a| a.y)
+/// A note to place around a screenshot.
+struct Placed {
+    text: String,
+    area: Option<anchors::Area>,
+    outline: bool,
+    color: Color,
+    side: Side,
+    width: f64,
+    height: f64,
+}
+
+impl Placed {
+    /// The side is the one nearest to what the note points at (or the one asked
+    /// for): header buttons get their note above, list columns below, fields left or
+    /// right, so arrows stay short and do not cross.
+    fn new(
+        text: String,
+        area: Option<anchors::Area>,
+        outline: bool,
+        color: Color,
+        asked: Option<&str>,
+        pw: f64,
+        ph: f64,
+    ) -> Self {
+        let side = match (asked, area) {
+            (Some("left"), _) => Side::Left,
+            (Some("right"), _) => Side::Right,
+            (Some("top"), _) => Side::Top,
+            (Some("bottom"), _) => Side::Bottom,
+            (_, None) => Side::Right,
+            (_, Some(a)) => {
+                let (rx, ry) = ((a.x + a.w / 2.0) / pw, (a.y + a.h / 2.0) / ph);
+                if ry < 0.2 {
+                    Side::Top
+                } else if ry > 0.8 {
+                    Side::Bottom
+                } else if rx < 0.4 {
+                    Side::Left
+                } else {
+                    Side::Right
+                }
+            }
+        };
+        let width = text_width(&text, BODY);
+        let height = text.lines().count().max(1) as f64 * LINE;
+        Self {
+            text,
+            area,
+            outline,
+            color,
+            side,
+            width,
+            height,
+        }
+    }
+
+    fn center(&self) -> Option<(f64, f64)> {
+        self.area.map(|a| (a.x + a.w / 2.0, a.y + a.h / 2.0))
+    }
+
+    /// Rows are read left to right, columns top to bottom; notes about nothing last.
+    fn order(&self) -> f64 {
+        match (self.center(), self.side) {
+            (None, _) => f64::INFINITY,
+            (Some((cx, _)), Side::Top | Side::Bottom) => cx,
+            (Some((_, cy)), _) => cy,
+        }
+    }
+}
+
+/// The screenshot's size in its own pixels (the PNG header).
+fn shot_size(shot: &ShotData) -> (f64, f64) {
+    let at = |i: usize| {
+        shot.png
+            .get(i..i + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64)
+            .filter(|v| *v > 0.0)
+            .unwrap_or(1.0)
+    };
+    (at(16), at(20))
 }
 
 struct Builder<'a> {
@@ -529,9 +558,6 @@ impl Builder<'_> {
         if !section.text.is_empty() {
             y = self.text(&section.text.join("\n"), 0.0, y, BODY, None) + 12.0;
         }
-        if let Some(table) = &section.table {
-            y = self.table(table, 0.0, y) + BLOCK_GAP;
-        }
         y += 20.0;
         let mut x = 0.0;
         let mut bottom = y;
@@ -568,82 +594,6 @@ impl Builder<'_> {
         Ok(by + bh + PANEL_PADDING)
     }
 
-    /// A mock-up table at (x, y): the caption, a header row with each column's name
-    /// and source, then the rows, as a grid. Returns the y below it.
-    fn table(&mut self, table: &Table, x: f64, mut y: f64) -> f64 {
-        const PAD: f64 = 12.0;
-        let chars = |t: &str, size: f64| {
-            t.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.55
-        };
-        if let Some(caption) = &table.caption {
-            y = self.text(caption, x, y, BODY, None) + 10.0;
-        }
-        let widths: Vec<f64> = table
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                let cells = table
-                    .rows
-                    .iter()
-                    .map(|r| chars(&r[i], BODY))
-                    .fold(0.0, f64::max);
-                let source = c.source.as_deref().map_or(0.0, |s| chars(s, SMALL));
-                (chars(&c.name, BODY).max(cells).max(source) + 2.0 * PAD).clamp(110.0, 320.0)
-            })
-            .collect();
-        let has_source = table.columns.iter().any(|c| c.source.is_some());
-        let source_lines = table
-            .columns
-            .iter()
-            .zip(&widths)
-            .filter_map(|(c, w)| {
-                let fits = (((w - 2.0 * PAD) / (SMALL * 0.55)) as usize).max(8);
-                c.source.as_deref().map(|s| wrap(s, fits).lines().count())
-            })
-            .max()
-            .unwrap_or(0) as f64;
-        let header = LINE
-            + 2.0 * PAD
-            + if has_source {
-                4.0 + source_lines * SMALL * 1.3
-            } else {
-                0.0
-            };
-        let mut cx = x;
-        for (c, w) in table.columns.iter().zip(&widths) {
-            let cell = self.scene.add_outline((cx, y, *w, header));
-            self.made.push(cell);
-            self.text(&c.name, cx + PAD, y + PAD, BODY, None);
-            if let Some(source) = &c.source {
-                let fits = (((w - 2.0 * PAD) / (SMALL * 0.55)) as usize).max(8);
-                let id = self.scene.add_text(
-                    &wrap(source, fits),
-                    at(cx + PAD, y + PAD + LINE + 4.0),
-                    Some(SMALL),
-                    Some(Color::Blue),
-                );
-                self.made.push(id);
-            }
-            cx += w;
-        }
-        y += header;
-        for row in &table.rows {
-            let mut cx = x;
-            for (value, w) in row.iter().zip(&widths) {
-                let cell = self.scene.add_outline((cx, y, *w, LINE + 2.0 * PAD));
-                self.made.push(cell);
-                self.text(value, cx + PAD, y + PAD, BODY, None);
-                cx += w;
-            }
-            y += LINE + 2.0 * PAD;
-        }
-        y
-    }
-
-    /// One screenshot with its condition, caption, model, new fields and notes at
-    /// (x, y): notes in a column on its right, and on its left for those asked there.
-    /// Returns the right edge of what it drew and the bottom of the block.
     fn screen(
         &mut self,
         screen: &Screen,
@@ -653,14 +603,39 @@ impl Builder<'_> {
         width: f64,
     ) -> Result<(f64, f64)> {
         let first = self.made.len();
-        let on_left =
-            |item: &Item| matches!(item, Item::Note(n) if n.side.as_deref() == Some("left"));
-        let left_width = screen
-            .notes
-            .iter()
-            .filter(|n| n.side.as_deref() == Some("left"))
-            .map(|n| text_width(&n.lines.join("\n"), BODY))
-            .fold(0.0, f64::max);
+        let (pw, ph) = shot_size(shot);
+        let scale = width / pw;
+        // What each note says and points at, in screenshot pixels.
+        let mut notes: Vec<Placed> = Vec::new();
+        for f in &screen.new_fields {
+            let (text, area) = self.field_spot(screen, shot, f);
+            let color = self.next_color();
+            notes.push(Placed::new(text, area, true, color, None, pw, ph));
+        }
+        for n in &screen.notes {
+            let area = match &n.anchor {
+                Some(anchor) => match anchors::locate(&shot.map, anchor) {
+                    Ok(a) => Some(a),
+                    Err(e) => {
+                        self.warnings.push(format!("{}: {e:#}", screen.name));
+                        None
+                    }
+                },
+                None => None,
+            };
+            let color = self.next_color();
+            notes.push(Placed::new(
+                n.lines.join("\n"),
+                area,
+                n.outline.unwrap_or(true),
+                color,
+                n.side.as_deref(),
+                pw,
+                ph,
+            ));
+        }
+        let on = |side: Side| notes.iter().filter(move |n| n.side == side);
+        let left_width = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
         let ix = if left_width > 0.0 {
             x + left_width + NOTES_GAP
         } else {
@@ -675,7 +650,15 @@ impl Builder<'_> {
         if let Some(model) = &screen.model {
             y = self.text(&format!("Model: {model}"), ix, y, SMALL, Some(Color::Blue)) + 6.0;
         }
-        let image = self.scene.add_image(&shot.png, at(ix, y), Some(width))?;
+        // Notes about the top of the screen (header buttons, status bar) sit in a row
+        // above it, each over what it points at; the screenshot goes below them.
+        let top_h = on(Side::Top).map(|n| n.height).fold(0.0, f64::max);
+        let iy = if top_h > 0.0 {
+            y + top_h + NOTES_GAP
+        } else {
+            y
+        };
+        let image = self.scene.add_image(&shot.png, at(ix, iy), Some(width))?;
         self.scene.set_source(&image, &shot.path)?;
         self.made.push(image.clone());
         self.images.insert(screen.name.clone(), image.clone());
@@ -683,122 +666,66 @@ impl Builder<'_> {
             .scene
             .bounds(std::slice::from_ref(&image))
             .expect("just added");
-        let right_x = ix + iw + NOTES_GAP;
+        // Where each note goes: rows above and below, columns left and right, each
+        // in the order of what it points at so arrows do not cross.
+        notes.sort_by(|a, b| a.order().total_cmp(&b.order()));
+        let mut next_x = [x, x]; // [top row, bottom row]
         let mut free = [iy, iy]; // [right column, left column]
         let mut bottom = iy + ih;
-
-        // Top to bottom in the order of what they point at, so arrows do not cross.
-        let mut items: Vec<(f64, Item)> = screen
-            .new_fields
-            .iter()
-            .map(|f| (field_y(shot, f), Item::Field(f)))
-            .chain(screen.notes.iter().map(|n| {
-                let y = n
-                    .anchor
-                    .as_deref()
-                    .and_then(|a| anchors::locate(&shot.map, a).ok())
-                    .map_or(f64::INFINITY, |a| a.y);
-                (y, Item::Note(n))
-            }))
-            .collect();
-        items.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, item) in &items {
-            let left = on_left(item);
-            let side = usize::from(left);
-            let (lines, area, outline, color) = match item {
-                Item::Field(field) => {
-                    let found = anchors::locate(&shot.map, &format!("row:{}", field.technical))
-                        .or_else(|_| {
-                            anchors::locate(&shot.map, &format!("column:{}", field.technical))
-                        })
-                        .or_else(|_| {
-                            anchors::locate(
-                                &shot.map,
-                                &format!("row:{}", proto_name(&field.technical)),
-                            )
-                        })
-                        .or_else(|_| {
-                            anchors::locate(
-                                &shot.map,
-                                &format!("column:{}", proto_name(&field.technical)),
-                            )
-                        });
-                    let area = match found {
-                        Ok(real) => Some(real),
-                        // Not prototyped: point at the field it goes next to.
-                        Err(_) => {
-                            match anchors::locate(&shot.map, &format!("field:{}", field.near))
-                                .or_else(|_| {
-                                    anchors::locate(&shot.map, &format!("label:{}", field.near))
-                                })
-                                .or_else(|_| anchors::locate(&shot.map, &field.near))
-                            {
-                                Ok(near) => Some(near),
-                                Err(e) => {
-                                    self.warnings.push(format!(
-                                        "{}: new field {}: {e:#}",
-                                        screen.name, field.technical
-                                    ));
-                                    None
-                                }
-                            }
-                        }
+        let bottom_y = iy + ih + NOTES_GAP;
+        for n in &notes {
+            let (cx, cy) = n
+                .center()
+                .map_or((0.0, 0.0), |(cx, cy)| (ix + cx * scale, iy + cy * scale));
+            let (nx, ny) = match n.side {
+                Side::Top | Side::Bottom => {
+                    let row = usize::from(n.side == Side::Bottom);
+                    let nx = (cx - n.width / 2.0).max(next_x[row]);
+                    next_x[row] = nx + n.width + 30.0;
+                    let ny = if row == 0 {
+                        iy - NOTES_GAP - n.height
+                    } else {
+                        bottom_y
                     };
-                    let mut text = field_note(field);
-                    if found.is_err() && area.is_some() {
-                        let place = if field.place.as_deref() == Some("right") {
-                            "right of"
-                        } else {
-                            "below"
-                        };
-                        text.push_str(&format!("\n(goes {place} this field)"));
-                    }
-                    (text, area, true, self.next_color())
+                    (nx, ny)
                 }
-                Item::Note(note) => {
-                    let area = match &note.anchor {
-                        Some(anchor) => match anchors::locate(&shot.map, anchor) {
-                            Ok(a) => Some(a),
-                            Err(e) => {
-                                self.warnings.push(format!("{}: {e:#}", screen.name));
-                                None
-                            }
-                        },
-                        None => None,
+                Side::Left | Side::Right => {
+                    let col = usize::from(n.side == Side::Left);
+                    let want = if n.area.is_some() {
+                        cy - LINE / 2.0
+                    } else {
+                        free[col]
                     };
-                    let color = self.next_color();
-                    (
-                        note.lines.join("\n"),
-                        area,
-                        note.outline.unwrap_or(true),
-                        color,
-                    )
+                    let ny = want.max(free[col]);
+                    free[col] = ny + n.height + 16.0;
+                    let nx = if col == 1 {
+                        ix - NOTES_GAP - n.width
+                    } else {
+                        ix + iw + NOTES_GAP
+                    };
+                    (nx, ny)
                 }
             };
-            let want = match area {
-                Some(a) => self.on_image(&image, a.x, a.y + a.h / 2.0)?.1 - LINE / 2.0,
-                None => free[side],
-            };
-            let text = lines;
-            let nx = if left {
-                ix - NOTES_GAP - text_width(&text, BODY)
-            } else {
-                right_x
-            };
-            let id =
-                self.scene
-                    .add_text(&text, at(nx, want.max(free[side])), Some(BODY), Some(color));
+            let id = self
+                .scene
+                .add_text(&n.text, at(nx, ny), Some(BODY), Some(n.color));
             self.made.push(id.clone());
-            free[side] = self.bottom(&id) + 16.0;
-            let Some(a) = area else { continue };
+            bottom = bottom.max(self.bottom(&id));
+            let Some(a) = n.area else { continue };
+            let (tx, ty) = match n.side {
+                Side::Top => (a.x + a.w / 2.0, a.y),
+                Side::Bottom => (a.x + a.w / 2.0, a.y + a.h),
+                Side::Left => (a.x, a.y + a.h / 2.0),
+                Side::Right => (a.x + a.w, a.y + a.h / 2.0),
+            };
             let tip = Target::OnImage {
                 image: image.clone(),
-                x: if left { a.x } else { a.x + a.w },
-                y: a.y + a.h / 2.0,
+                x: tx,
+                y: ty,
             };
             self.made
-                .push(self.scene.add_pointer(&id, &tip, Some(color))?);
-            if outline {
+                .push(self.scene.add_pointer(&id, &tip, Some(n.color))?);
+            if n.outline {
                 let corner = Target::OnImage {
                     image: image.clone(),
                     x: a.x - 4.0,
@@ -807,19 +734,60 @@ impl Builder<'_> {
                 self.made.push(self.scene.add_highlight(
                     &corner,
                     (a.w + 8.0, a.h + 8.0),
-                    Some(color),
+                    Some(n.color),
                 )?);
             }
         }
-        bottom = bottom.max(free[0]).max(free[1]);
-        // The right edge of what this screen drew: a long note may be wider than
-        // the notes column, and the next screen of a row must clear it.
         let right = self
             .scene
             .bounds(&self.made[first..])
-            .map_or(0.0, |(bx, _, bw, _)| bx + bw)
-            .max(right_x + NOTES_WIDTH);
+            .map_or(0.0, |(bx, _, bw, _)| bx + bw);
         Ok((right, bottom))
+    }
+
+    /// Where a new field is on the screenshot (its real place once prototyped, else
+    /// the field it goes next to) and its note.
+    fn field_spot(
+        &mut self,
+        screen: &Screen,
+        shot: &ShotData,
+        field: &NewField,
+    ) -> (String, Option<anchors::Area>) {
+        let found = ["row", "column"]
+            .iter()
+            .flat_map(|k| {
+                [
+                    format!("{k}:{}", field.technical),
+                    format!("{k}:{}", proto_name(&field.technical)),
+                ]
+            })
+            .find_map(|a| anchors::locate(&shot.map, &a).ok());
+        let mut text = field_note(field);
+        if let Some(real) = found {
+            return (text, Some(real));
+        }
+        // Not prototyped: point at the field it goes next to.
+        match anchors::locate(&shot.map, &format!("field:{}", field.near))
+            .or_else(|_| anchors::locate(&shot.map, &format!("label:{}", field.near)))
+            .or_else(|_| anchors::locate(&shot.map, &field.near))
+        {
+            Ok(near) => {
+                let place = if field.place.as_deref() == Some("right") {
+                    "right of"
+                } else {
+                    "below"
+                };
+                text.push_str(&format!("\n(goes {place} this field)"));
+                (text, Some(near))
+            }
+            Err(e) => {
+                self.warnings.push(format!(
+                    "{}: new field {}: {e:#}",
+                    screen.name, field.technical
+                ));
+                (text, None)
+            }
+        }
     }
 
     fn link(&mut self, link: &Link, shots: &HashMap<String, ShotData>) -> Result<()> {
@@ -840,9 +808,9 @@ impl Builder<'_> {
             self.made.push(arrow);
             return Ok(());
         }
-        // From an element of one screen (the button clicked) to the next screen: the
-        // element is outlined, and the arrow runs from the screenshot's edge level with
-        // it to the next screenshot's edge, so it never crosses a screenshot.
+        // From an element of one screen (the button clicked, a field copied) to the
+        // next screen or to an element of it (the status, the field filled): both are
+        // outlined and the arrow runs from one to the other, as in a mapping.
         let rect =
             |this: &Self, image: &str| this.scene.bounds(&[image.to_string()]).unwrap_or_default();
         let (fx, fy, fw, fh) = rect(self, &from);
@@ -851,7 +819,7 @@ impl Builder<'_> {
                     image: &str,
                     screen: &str,
                     anchor: Option<&str>|
-         -> Result<Option<(f64, f64)>> {
+         -> Result<Option<(f64, f64, f64, f64)>> {
             let Some(name) = anchor else { return Ok(None) };
             let Some(a) = shots
                 .get(screen)
@@ -872,31 +840,31 @@ impl Builder<'_> {
                 .scene
                 .add_highlight(&corner, (a.w + 8.0, a.h + 8.0), Some(color))?;
             this.made.push(outline);
-            Ok(Some(this.on_image(
-                image,
-                a.x + a.w / 2.0,
-                a.y + a.h / 2.0,
-            )?))
+            let (x0, y0) = this.on_image(image, a.x, a.y)?;
+            let (x1, y1) = this.on_image(image, a.x + a.w, a.y + a.h)?;
+            Ok(Some((x0, y0, x1 - x0, y1 - y0)))
         };
         let start_at = spot(self, &from, &link.from, link.from_anchor.as_deref())?;
         let end_at = spot(self, &to, &link.to, link.to_anchor.as_deref())?;
         let beside = tx >= fx + fw;
+        let mid = |r: (f64, f64, f64, f64)| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
         let (start, end) = if beside {
-            // Side by side: right edge of the first, left edge of the next.
-            let sy = start_at.map_or(fy + fh / 2.0, |p| p.1);
-            let ey = end_at.map_or(sy.clamp(ty, ty + th), |p| p.1);
-            (
-                Target::Point(fx + fw + 6.0, sy),
-                Target::Point(tx - 6.0, ey),
-            )
+            // Side by side: from the element's right side (or the screen's right edge)
+            // to the target's left side (or the next screen's left edge).
+            let (sx, sy) = start_at.map_or((fx + fw + 6.0, fy + fh / 2.0), |r| {
+                (r.0 + r.2 + 4.0, mid(r).1)
+            });
+            let (ex, ey) =
+                end_at.map_or((tx - 6.0, sy.clamp(ty, ty + th)), |r| (r.0 - 4.0, mid(r).1));
+            (Target::Point(sx, sy), Target::Point(ex, ey))
         } else {
-            // One below the other: bottom edge of the first, top edge of the next.
-            let sx = start_at.map_or(fx + fw / 2.0, |p| p.0);
-            let ex = end_at.map_or(sx.clamp(tx, tx + tw), |p| p.0);
-            (
-                Target::Point(sx, fy + fh + 6.0),
-                Target::Point(ex, ty - 6.0),
-            )
+            // One below the other: from the element's bottom to the target's top.
+            let (sx, sy) = start_at.map_or((fx + fw / 2.0, fy + fh + 6.0), |r| {
+                (mid(r).0, r.1 + r.3 + 4.0)
+            });
+            let (ex, ey) =
+                end_at.map_or((sx.clamp(tx, tx + tw), ty - 6.0), |r| (mid(r).0, r.1 - 4.0));
+            (Target::Point(sx, sy), Target::Point(ex, ey))
         };
         // A screenshot between the two would be crossed: go around, below them all.
         let resolve = |t: &Target| match t {
@@ -917,8 +885,24 @@ impl Builder<'_> {
         };
         let blocked: Vec<_> = others.iter().filter(|r| crosses(r)).collect();
         let (arrow, label) = if blocked.is_empty() {
-            self.scene
-                .add_flow(&start, &end, color, link.label.as_deref())?
+            // Out of the first screen into the gap between the two, along it, then
+            // into the next: the label sits in the gap, never on a screenshot.
+            let (via, spot) = if beside {
+                let gx = (fx + fw + tx) / 2.0;
+                (vec![(gx, p.1), (gx, q.1)], (gx + 8.0, (p.1 + q.1) / 2.0))
+            } else {
+                let gy = (fy + fh + ty) / 2.0;
+                (
+                    vec![(p.0, gy), (q.0, gy)],
+                    (p.0.min(q.0) + 12.0, gy - LINE - 4.0),
+                )
+            };
+            let (arrow, _) = self.scene.add_flow_via(&start, &via, &end, color, None)?;
+            let label = link.label.as_deref().map(|text| {
+                self.scene
+                    .add_text(text, at(spot.0, spot.1), Some(SMALL), Some(color))
+            });
+            (arrow, label)
         } else {
             let below = blocked
                 .iter()
@@ -926,8 +910,8 @@ impl Builder<'_> {
                 .chain([fy + fh, ty + th])
                 .fold(f64::MIN, f64::max)
                 + 40.0;
-            let sx = start_at.map_or(fx + fw / 2.0, |p| p.0);
-            let ex = end_at.map_or(tx + tw / 2.0, |p| p.0);
+            let sx = start_at.map_or(fx + fw / 2.0, |r| mid(r).0);
+            let ex = end_at.map_or(tx + tw / 2.0, |r| mid(r).0);
             self.scene.add_flow_via(
                 &Target::Point(sx, fy + fh + 6.0),
                 &[(sx, below), (ex, below)],
@@ -1045,22 +1029,7 @@ impl Builder<'_> {
 /// more short line. The example value is on the screenshot, not repeated here.
 /// About how wide a text is drawn at this size.
 fn text_width(text: &str, size: f64) -> f64 {
-    text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.55
-}
-
-/// Break `text` into lines of at most `width` characters, at spaces.
-fn wrap(text: &str, width: usize) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
-                line.push(' ');
-                line.push_str(word);
-            }
-            _ => lines.push(word.to_string()),
-        }
-    }
-    lines.join("\n")
+    text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
 
 fn field_note(f: &NewField) -> String {
