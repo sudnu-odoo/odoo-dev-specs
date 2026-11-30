@@ -3,6 +3,7 @@
 
 pub mod anchors;
 pub mod browser;
+pub mod graph;
 mod options;
 pub mod plan;
 pub mod proto;
@@ -146,6 +147,30 @@ pub struct MoveElement {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DeleteElements {
     pub ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OdooModel {
+    /// Technical model name, e.g. "stock.picking".
+    pub model: String,
+    /// Fields to describe fully (type, relation, label, computed, choices, module).
+    #[serde(default)]
+    pub fields: Vec<String>,
+    /// Odoo version; the session's version when left out.
+    #[serde(default)]
+    pub version: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WhereUsed {
+    /// A field or method name, e.g. "scheduled_date" or "button_validate".
+    pub name: String,
+    /// The model it belongs to, to list the modules defining or overriding it.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Odoo version; the session's version when left out.
+    #[serde(default)]
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -425,6 +450,31 @@ diagram_add_image."
     }
 
     #[tool(
+        description = "Everything Odoo has on a model, in one step, from the whole source of the \
+session's version (all modules, Community and Enterprise): the fields each module adds, the \
+statuses, the buttons of its views, and the methods several modules override. Give `fields` to get \
+their full details. Use it instead of searching the source for a model's fields and buttons."
+    )]
+    async fn odoo_model(&self, Parameters(p): Parameters<OdooModel>) -> CallToolResult {
+        reply(
+            self.graph(p.version.as_deref())
+                .and_then(|g| graph::model_text(&g, &p.model, &p.fields)),
+        )
+    }
+
+    #[tool(
+        description = "Where a field or method name is used across all modules of the session's \
+version: the modules defining or overriding it (give `model`), and the code and views using it. \
+Use it to find what else a change touches (impact, edge cases), instead of searching the source."
+    )]
+    async fn odoo_where_used(&self, Parameters(p): Parameters<WhereUsed>) -> CallToolResult {
+        reply(
+            self.graph(p.version.as_deref())
+                .and_then(|g| graph::uses_text(&g, &p.name, p.model.as_deref())),
+        )
+    }
+
+    #[tool(
         description = "Build the whole spec diagram from one plan: title, need, business context, \
 numbered sections (as_is / to_be / config) with real Odoo screens, red notes pointing at what they \
 are about, new fields drawn where they will appear, dashed links between screens, and test cases. \
@@ -548,6 +598,24 @@ impl DiagramServer {
             taken.push((stem, shot, map));
         }
         Ok((header, taken))
+    }
+
+    /// The knowledge graph of `version` (the session's when left out), built from its
+    /// source the first time.
+    fn graph(&self, version: Option<&str>) -> Result<serde_json::Value> {
+        let runtime = self
+            .runtime
+            .clone()
+            .context("The Odoo source is not available: the local Odoo runtime is not set up.")?;
+        let version = version
+            .map(String::from)
+            .or_else(|| session_version(&self.session_dir))
+            .context("Which Odoo version? Give `version`, e.g. \"19.0\".")?;
+        let path = graph::ensure(
+            &runtime.source_dir(&version),
+            &runtime.source_dirs_for(&version),
+        )?;
+        graph::load(&path)
     }
 
     /// Take every screen of the plan in one go, then lay the whole spec out.

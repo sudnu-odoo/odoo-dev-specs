@@ -101,7 +101,9 @@ async fn offers_the_diagram_tools() {
             "diagram_move",
             "diagram_set_text",
             "diagram_summary",
+            "odoo_model",
             "odoo_screenshots",
+            "odoo_where_used",
             "spec_build",
         ]
     );

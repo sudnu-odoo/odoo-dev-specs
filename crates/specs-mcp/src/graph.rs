@@ -1,0 +1,290 @@
+//! The Odoo knowledge graph of one version: every model with the fields and methods
+//! each module adds, the views showing them, and where each field or method name is
+//! used. Built once from the local source (Python and XML, see `graph_build.py`), then
+//! read in one step instead of many searches through the source.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::Value;
+
+const BUILD: &str = include_str!("graph_build.py");
+
+/// Where the graph of the source in `source_dir` (e.g. `.../sources/19.0`) is kept.
+pub fn path_for(source_dir: &Path) -> PathBuf {
+    source_dir.join("graph.json")
+}
+
+/// The graph of these source folders, built first when missing.
+pub fn ensure(source_dir: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
+    let out = path_for(source_dir);
+    if out.is_file() {
+        return Ok(out);
+    }
+    ensure!(
+        !roots.is_empty(),
+        "The Odoo source of this version is not on this computer."
+    );
+    let script = std::env::temp_dir().join(format!("odoo_graph_build_{}.py", std::process::id()));
+    std::fs::write(&script, BUILD)?;
+    let status = Command::new("python3")
+        .arg("-I")
+        .arg(&script)
+        .arg(&out)
+        .args(roots)
+        .output()
+        .context("python3 is needed to read the Odoo source.")?;
+    let _ = std::fs::remove_file(&script);
+    if !status.status.success() {
+        bail!(
+            "Could not read the Odoo source: {}",
+            String::from_utf8_lossy(&status.stderr)
+                .lines()
+                .last()
+                .unwrap_or("")
+        );
+    }
+    Ok(out)
+}
+
+pub fn load(path: &Path) -> Result<Value> {
+    let raw = std::fs::read_to_string(path).context("reading the Odoo graph")?;
+    serde_json::from_str(&raw).context("The Odoo graph is damaged: delete it to rebuild it.")
+}
+
+/// A model in a few lines: what each module adds (fields), the buttons and
+/// statuses, and the methods several modules override. `details` lists fields to
+/// describe fully (type, relation, label, computed, choices, module).
+pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<String> {
+    let Some(m) = graph["models"].get(model) else {
+        let close: Vec<&String> = graph["models"]
+            .as_object()
+            .map(|o| {
+                o.keys()
+                    .filter(|k| k.contains(model) || model.contains(k.as_str()))
+                    .take(8)
+                    .collect()
+            })
+            .unwrap_or_default();
+        bail!("There is no model {model} in this Odoo version. Close: {close:?}");
+    };
+    let mut out = format!(
+        "Model {model} — defined or extended by {} modules.\n",
+        m["modules"].as_array().map_or(0, Vec::len)
+    );
+    // Fields grouped by the module adding them.
+    let mut by_module: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    if let Some(fields) = m["fields"].as_object() {
+        for (name, defs) in fields {
+            for d in defs.as_array().into_iter().flatten() {
+                let module = d["module"].as_str().unwrap_or("?").to_string();
+                by_module.entry(module).or_default().push(name.clone());
+            }
+        }
+    }
+    out.push_str("Fields by module:\n");
+    for (module, mut names) in by_module {
+        names.sort();
+        names.dedup();
+        out.push_str(&format!("- {module}: {}\n", names.join(", ")));
+    }
+    // Statuses: the choices of a "state" field.
+    if let Some(state) = m["fields"]["state"].as_array() {
+        let choices: Vec<&str> = state
+            .iter()
+            .flat_map(|d| d["choices"].as_array().into_iter().flatten())
+            .filter_map(Value::as_str)
+            .collect();
+        if !choices.is_empty() {
+            out.push_str(&format!("Statuses (state): {}\n", choices.join(", ")));
+        }
+    }
+    // Buttons on its form views.
+    let mut buttons: Vec<String> = m["views"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|v| v["buttons"].as_array().into_iter().flatten())
+        .filter_map(|b| {
+            let name = b[0].as_str().unwrap_or("");
+            let label = b[1].as_str().unwrap_or("");
+            (!name.is_empty()).then(|| {
+                if label.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{name} \"{label}\"")
+                }
+            })
+        })
+        .collect();
+    buttons.sort();
+    buttons.dedup();
+    if !buttons.is_empty() {
+        out.push_str(&format!("Buttons: {}\n", buttons.join(", ")));
+    }
+    // Methods overridden by several modules: each is a place where behaviour changes.
+    let mut busy: Vec<(usize, String)> = m["methods"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, mods)| {
+            let n = mods.as_array().map_or(0, Vec::len);
+            (n > 1 && !name.starts_with("_compute") && !name.starts_with("_onchange"))
+                .then(|| (n, format!("{name} ({n})")))
+        })
+        .collect();
+    busy.sort_by_key(|b| std::cmp::Reverse(b.0));
+    if !busy.is_empty() {
+        let list: Vec<String> = busy.into_iter().take(25).map(|(_, s)| s).collect();
+        out.push_str(&format!(
+            "Methods overridden by several modules: {}\n",
+            list.join(", ")
+        ));
+    }
+    for name in details {
+        match m["fields"].get(name.as_str()).and_then(Value::as_array) {
+            Some(defs) => {
+                for d in defs {
+                    let mut line = format!("{name}: {}", d["type"].as_str().unwrap_or("?"));
+                    if let Some(r) = d["relation"].as_str() {
+                        line.push_str(&format!(" ({r})"));
+                    }
+                    if let Some(s) = d["string"].as_str() {
+                        line.push_str(&format!(" \"{s}\""));
+                    }
+                    if d["compute"] == true {
+                        line.push_str(" computed");
+                    }
+                    if let Some(r) = d["related"].as_str() {
+                        line.push_str(&format!(" related to {r}"));
+                    }
+                    let choices: Vec<&str> = d["choices"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .collect();
+                    if !choices.is_empty() {
+                        line.push_str(&format!(" [{}]", choices.join(", ")));
+                    }
+                    line.push_str(&format!(
+                        " — added by {}",
+                        d["module"].as_str().unwrap_or("?")
+                    ));
+                    out.push_str(&format!("{line}\n"));
+                }
+            }
+            None => out.push_str(&format!("{name}: not a field of {model}\n")),
+        }
+    }
+    Ok(out)
+}
+
+/// Where a field or method name is used: the modules that define or override it as
+/// a method of `model` (when given), then the code and views using the name.
+pub fn uses_text(graph: &Value, name: &str, model: Option<&str>) -> Result<String> {
+    let mut out = String::new();
+    if let Some(model) = model {
+        if let Some(mods) = graph["models"][model]["methods"][name].as_array() {
+            let list: Vec<&str> = mods.iter().filter_map(Value::as_str).collect();
+            out.push_str(&format!(
+                "{model}.{name} is defined or overridden in: {}\n",
+                list.join(", ")
+            ));
+        }
+        if let Some(defs) = graph["models"][model]["fields"][name].as_array() {
+            let list: Vec<&str> = defs.iter().filter_map(|d| d["module"].as_str()).collect();
+            out.push_str(&format!(
+                "{model}.{name} is a field added by: {}\n",
+                list.join(", ")
+            ));
+        }
+    }
+    let uses: Vec<&str> = graph["uses"][name]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if uses.is_empty() && out.is_empty() {
+        bail!("\"{name}\" is not used anywhere in this Odoo version's code or views.");
+    }
+    if !uses.is_empty() {
+        out.push_str(&format!(
+            "Used in {} places (code \"module: model.method\", views \"module: view id\"):\n",
+            uses.len()
+        ));
+        for u in uses {
+            out.push_str(&format!("- {u}\n"));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn graph() -> Value {
+        json!({
+            "models": {"stock.picking": {
+                "modules": ["stock", "stock_delivery", "stock_picking_batch"],
+                "fields": {
+                    "state": [{"type": "selection", "choices": ["draft", "assigned", "done"], "module": "stock", "compute": true}],
+                    "partner_id": [{"type": "many2one", "relation": "res.partner", "string": "Contact", "module": "stock", "choices": []}],
+                    "carrier_id": [{"type": "many2one", "relation": "delivery.carrier", "module": "stock_delivery", "choices": []}]
+                },
+                "methods": {"button_validate": ["stock", "stock_delivery", "stock_picking_batch"], "_compute_state": ["stock", "x"]},
+                "views": [{"id": "stock.view_picking_form", "module": "stock", "type": "form",
+                    "fields": ["state"], "buttons": [["button_validate", "Validate"], ["action_cancel", "Cancel"]]}]
+            }},
+            "uses": {"button_validate": ["stock_picking_batch: stock.picking.batch.action_done", "stock: view stock.view_picking_form"]}
+        })
+    }
+
+    #[test]
+    fn a_model_in_a_few_lines() {
+        let t = model_text(&graph(), "stock.picking", &[]).unwrap();
+        assert!(t.contains("- stock_delivery: carrier_id"), "{t}");
+        assert!(t.contains("Statuses (state): draft, assigned, done"));
+        assert!(t.contains("button_validate \"Validate\""));
+        assert!(t.contains("button_validate (3)"), "busy methods listed");
+        assert!(!t.contains("_compute_state"), "computes are noise");
+    }
+
+    #[test]
+    fn details_of_a_field() {
+        let t = model_text(
+            &graph(),
+            "stock.picking",
+            &["partner_id".into(), "nope".into()],
+        )
+        .unwrap();
+        assert!(
+            t.contains("partner_id: many2one (res.partner) \"Contact\" — added by stock"),
+            "{t}"
+        );
+        assert!(t.contains("nope: not a field"));
+    }
+
+    #[test]
+    fn where_a_method_is_overridden_and_used() {
+        let t = uses_text(&graph(), "button_validate", Some("stock.picking")).unwrap();
+        assert!(
+            t.contains("overridden in: stock, stock_delivery, stock_picking_batch"),
+            "{t}"
+        );
+        assert!(t.contains("stock_picking_batch: stock.picking.batch.action_done"));
+        assert!(uses_text(&graph(), "unknown_thing", None).is_err());
+    }
+
+    #[test]
+    fn an_unknown_model_suggests_close_ones() {
+        let e = model_text(&graph(), "picking", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("stock.picking"), "{e}");
+    }
+}

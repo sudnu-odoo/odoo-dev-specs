@@ -194,6 +194,7 @@ mod tests {
             "No abstract flow charts",
             "a storyboard of real screenshots",
             "guides/examples/INDEX.md",
+            "odoo_where_used",
             "stacked top to bottom",
             "Plain business words everywhere",
             "## Attached reports",

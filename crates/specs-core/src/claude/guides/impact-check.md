@@ -2,7 +2,7 @@
 
 Read this before proposing any change to existing behaviour: a changed rule, a new step in a flow, a field that changes meaning, something done "before" or "after" what Odoo does. The goal: find what the change breaks or alters that nobody asked about, and design it so it does not.
 
-Search first, conclude second. Never say "no impact" from memory.
+Search first, conclude second. Never say "no impact" from memory. `odoo_where_used` gives, in one step, every module overriding a method (e.g. `button_validate`) and every code and view using a field: start there, then read only the places that matter.
 
 ## 1. Scale the check to the change
 | Change | Check |
