@@ -335,6 +335,7 @@ async fn capture_one(
         .context("Could not size the browser window.")?;
         let mut page = page.to_string();
         let mut made = None;
+        let mut problem: Option<String> = None;
         if let Some(setup) = shot.scenario.as_ref().and_then(|s| s.setup.as_deref()) {
             let answer: String = evaluate_settled(tab, setup)
                 .await
@@ -342,8 +343,13 @@ async fn capture_one(
                 .into_value()
                 .unwrap_or_default();
             let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+            // A scenario that cannot run does not stop the spec: the screen is taken as
+            // it is, and the answer says why.
             if let Some(error) = parsed["error"].as_str() {
-                bail!("{}: the scenario could not run: {error}", shot.page);
+                problem = Some(format!(
+                    "{}: shown as it is, the scenario could not run ({error}). Pick a record in a state that allows it, or leave the scenario out.",
+                    shot.page
+                ));
             }
             if let Some(copy) = parsed["page"].as_str() {
                 page = copy.to_string();
@@ -405,6 +411,17 @@ async fn capture_one(
         }
         if let (Some(answer), Some(sc)) = (made, &shot.scenario) {
             let _ = evaluate_settled(tab, &crate::scenario::undo_script(&sc.model, &answer)).await;
+        }
+        if let Some(text) = problem {
+            found.push(Element {
+                kind: "warning".into(),
+                name: String::new(),
+                text,
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            });
         }
         Ok(found)
     }

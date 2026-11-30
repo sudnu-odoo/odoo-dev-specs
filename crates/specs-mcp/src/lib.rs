@@ -206,6 +206,9 @@ pub struct DiagramServer {
     session_dir: PathBuf,
     /// One edit at a time: each tool reads, changes and writes the whole file.
     lock: Arc<tokio::sync::Mutex<()>>,
+    /// Builds of the spec in this turn: after the second, small issues are listed
+    /// without asking for another build (each one re-takes every screenshot).
+    builds: Arc<std::sync::atomic::AtomicUsize>,
     /// Local Odoo for screenshots; `None` when screenshots are not enabled.
     runtime: Option<Arc<Runtime>>,
     /// Create screenshot databases with Odoo demo data (realistic records).
@@ -217,6 +220,7 @@ impl DiagramServer {
         Self {
             session_dir: session_dir.into(),
             lock: Arc::default(),
+            builds: Arc::default(),
             runtime: None,
             demo_data: true,
         }
@@ -682,14 +686,32 @@ impl DiagramServer {
         }
         let _guard = self.lock.lock().await;
         let mut scene = self.load()?;
-        let report = plan::build(&mut scene, &p, &shots)?;
+        let mut report = plan::build(&mut scene, &p, &shots)?;
+        // What a screenshot could not do (a scenario that failed) comes back as a warning.
+        for shot in shots.values() {
+            report.warnings.extend(
+                shot.map
+                    .iter()
+                    .filter(|e| e.kind == "warning")
+                    .map(|e| e.text.clone()),
+            );
+        }
         write_atomic(&self.scene_path(), scene.to_json().as_bytes())?;
         let mut answer = format!("Built the spec: {} elements.", report.elements);
         if !database.is_empty() {
             answer.push_str(&format!(" Screens from {database}."));
         }
+        let builds = self
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         if report.warnings.is_empty() {
             answer.push_str(" Nothing overlaps and every note found its target.");
+        } else if builds >= 2 {
+            answer.push_str("\nDone: no need to build again. Small things left, for your answer to mention if they matter:\n");
+            for w in &report.warnings {
+                answer.push_str(&format!("- {w}\n"));
+            }
         } else {
             answer.push_str("\nFix these, then call spec_build again with the corrected plan:\n");
             for w in &report.warnings {

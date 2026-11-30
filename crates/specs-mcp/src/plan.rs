@@ -266,7 +266,6 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
             section.title,
             section.text.len()
         );
-        plain(&section.text)?;
         if let Some(t) = &section.table {
             ensure!(
                 !t.columns.is_empty(),
@@ -301,11 +300,9 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
                     screen.name,
                     note.lines.len()
                 );
-                plain(&note.lines)?;
             }
         }
     }
-    plain(&plan.context)?;
     Ok(())
 }
 
@@ -430,6 +427,18 @@ pub fn build(
     shots: &HashMap<String, ShotData>,
 ) -> Result<Report> {
     validate(plan)?;
+    // Wording is checked but never blocks the build: a rewrite of the whole plan
+    // costs far more than a note to improve.
+    let wording: Vec<String> = std::iter::once(&plan.context)
+        .chain(plan.sections.iter().map(|s| &s.text))
+        .chain(
+            plan.sections
+                .iter()
+                .flat_map(|s| &s.screens)
+                .flat_map(|sc| sc.notes.iter().map(|n| &n.lines)),
+        )
+        .filter_map(|lines| plain(lines).err().map(|e| format!("{e:#}")))
+        .collect();
     let old = scene.tagged(TAG);
     if !old.is_empty() {
         scene.delete(&old)?;
@@ -477,9 +486,11 @@ pub fn build(
             ));
         }
     }
+    let mut warnings = wording;
+    warnings.extend(b.warnings);
     Ok(Report {
         elements: b.made.len(),
-        warnings: b.warnings,
+        warnings,
     })
 }
 

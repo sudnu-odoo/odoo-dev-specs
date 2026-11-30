@@ -288,10 +288,15 @@ fn plan_mistakes_are_explained() {
     assert!(validate(&long).unwrap_err().to_string().contains("3 lines"));
     let code = plan(json!({"title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "S", "text": ["Then record.action_cancel()"]}]}));
-    assert!(validate(&code)
-        .unwrap_err()
-        .to_string()
-        .contains("business words"));
+    // Code-like wording does not block the build: it is built, with a note to fix.
+    assert!(validate(&code).is_ok());
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &code, &shots(&[])).unwrap();
+    assert!(
+        report.warnings.iter().any(|w| w.contains("business words")),
+        "{:?}",
+        report.warnings
+    );
 }
 
 #[test]

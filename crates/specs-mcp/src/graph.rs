@@ -10,6 +10,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 
 const BUILD: &str = include_str!("graph_build.py");
+/// Modules whose fields are listed by name in a model's summary.
+const FULL_MODULES: usize = 6;
 
 /// Where the graph of the source in `source_dir` (e.g. `.../sources/19.0`) is kept.
 pub fn path_for(source_dir: &Path) -> PathBuf {
@@ -83,11 +85,27 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
             }
         }
     }
+    // The modules adding the most fields in full; the others as a count (their names
+    // with `fields`), so a model extended by 60 modules stays a short answer.
+    let mut groups: Vec<(String, Vec<String>)> = by_module
+        .into_iter()
+        .map(|(module, mut names)| {
+            names.sort();
+            names.dedup();
+            (module, names)
+        })
+        .collect();
+    groups.sort_by_key(|(_, names)| std::cmp::Reverse(names.len()));
     out.push_str("Fields by module:\n");
-    for (module, mut names) in by_module {
-        names.sort();
-        names.dedup();
+    for (module, names) in groups.iter().take(FULL_MODULES) {
         out.push_str(&format!("- {module}: {}\n", names.join(", ")));
+    }
+    if groups.len() > FULL_MODULES {
+        let rest: Vec<String> = groups[FULL_MODULES..]
+            .iter()
+            .map(|(module, names)| format!("{module} ({})", names.len()))
+            .collect();
+        out.push_str(&format!("- also: {}\n", rest.join(", ")));
     }
     // Statuses: the choices of a "state" field.
     if let Some(state) = m["fields"]["state"].as_array() {
@@ -136,7 +154,7 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
         .collect();
     busy.sort_by_key(|b| std::cmp::Reverse(b.0));
     if !busy.is_empty() {
-        let list: Vec<String> = busy.into_iter().take(25).map(|(_, s)| s).collect();
+        let list: Vec<String> = busy.into_iter().take(15).map(|(_, s)| s).collect();
         out.push_str(&format!(
             "Methods overridden by several modules: {}\n",
             list.join(", ")

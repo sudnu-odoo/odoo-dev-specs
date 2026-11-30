@@ -88,6 +88,12 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         }
         None => a.extend(["--allowedTools".to_string(), ALLOWED_TOOLS.to_string()]),
     }
+    // Screenshots are described to the assistant as text (what is where); opening one
+    // as a picture costs tens of thousands of tokens on every later step.
+    a.extend([
+        "--disallowedTools".to_string(),
+        "Read(./screenshots/**)".to_string(),
+    ]);
     let session_flag = if spec.resume {
         "--resume"
     } else {
@@ -185,6 +191,15 @@ mod tests {
             ])
         );
         assert!(SYSTEM_PROMPT.contains("odoo_screenshots"));
+    }
+
+    #[test]
+    fn screenshots_cannot_be_opened_as_pictures() {
+        let a = args(&spec(false));
+        assert_eq!(
+            value_after(&a, "--disallowedTools"),
+            Some("Read(./screenshots/**)")
+        );
     }
 
     #[test]
