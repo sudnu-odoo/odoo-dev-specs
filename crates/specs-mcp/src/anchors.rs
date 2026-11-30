@@ -40,7 +40,17 @@ impl Area {
 }
 
 /// Kinds tried, in order, for a bare name: what an annotation usually means.
-const NAME_ORDER: [&str; 5] = ["field", "column", "button", "label", "tab"];
+const NAME_ORDER: [&str; 9] = [
+    "field",
+    "column",
+    "button",
+    "label",
+    "tab",
+    "statusbar",
+    "status",
+    "cell",
+    "dialog",
+];
 
 /// Where `anchor` is on the screenshot described by `elements`.
 pub fn locate(elements: &[Element], anchor: &str) -> Result<Area> {
@@ -85,25 +95,59 @@ pub fn locate(elements: &[Element], anchor: &str) -> Result<Area> {
 fn is_kind(k: &str) -> bool {
     matches!(
         k,
-        "field" | "label" | "button" | "column" | "tab" | "text" | "row"
+        "field"
+            | "label"
+            | "button"
+            | "column"
+            | "tab"
+            | "text"
+            | "row"
+            | "statusbar"
+            | "status"
+            | "activity"
+            | "message"
+            | "dialog"
+            | "cell"
     )
 }
 
 /// Visible text, exact (ignoring case) first, then contained.
+/// The element showing `wanted`: an exact text before one that only contains it, and a
+/// real element (button, field, label…) before loose text such as a chatter line; among
+/// equals, the top-most one.
 fn by_text(elements: &[Element], wanted: &str, kind: Option<&str>) -> Option<Area> {
-    let wanted = wanted.to_lowercase();
-    let of_kind = |e: &&Element| kind.is_none_or(|k| e.kind == k);
-    elements
-        .iter()
-        .filter(of_kind)
-        .find(|e| e.text.to_lowercase() == wanted)
-        .or_else(|| {
-            elements
-                .iter()
-                .filter(of_kind)
-                .find(|e| !wanted.is_empty() && e.text.to_lowercase().contains(&wanted))
-        })
-        .map(Area::of)
+    let lower = wanted.to_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    let rank = |e: &Element| match e.kind.as_str() {
+        "dialog" => 0,
+        "button" | "status" => 1,
+        "field" | "label" | "cell" => 2,
+        "column" | "tab" | "statusbar" => 3,
+        "activity" | "message" => 4,
+        _ => 5,
+    };
+    [true, false].iter().find_map(|&exact| {
+        elements
+            .iter()
+            .filter(|e| kind.is_none_or(|k| e.kind == k))
+            .filter(|e| {
+                let t = e.text.to_lowercase();
+                if exact {
+                    t == lower
+                } else {
+                    t.contains(&lower)
+                }
+            })
+            .min_by(|a, b| {
+                rank(a)
+                    .cmp(&rank(b))
+                    .then(a.y.total_cmp(&b.y))
+                    .then(a.x.total_cmp(&b.x))
+            })
+            .map(Area::of)
+    })
 }
 
 /// A short list of what can be pointed at, to help the assistant pick a valid anchor.
@@ -148,6 +192,56 @@ mod tests {
             w,
             h,
         }
+    }
+
+    #[test]
+    fn a_button_wins_over_the_same_words_in_the_chatter() {
+        let els = vec![
+            el("message", "", "Approve", 900.0, 400.0, 60.0, 16.0),
+            el(
+                "button",
+                "action_approve",
+                "Approve",
+                100.0,
+                120.0,
+                80.0,
+                30.0,
+            ),
+        ];
+        assert_eq!(locate(&els, "Approve").unwrap().x, 100.0);
+    }
+
+    #[test]
+    fn statuses_activities_and_pop_ups_have_their_own_kinds() {
+        let els = vec![
+            el(
+                "statusbar",
+                "statusbar",
+                "Draft Ready Done",
+                800.0,
+                100.0,
+                300.0,
+                30.0,
+            ),
+            el("status", "assigned", "Ready", 900.0, 100.0, 80.0, 30.0),
+            el(
+                "activity",
+                "",
+                "Grant Approval for Manager 1",
+                900.0,
+                400.0,
+                200.0,
+                40.0,
+            ),
+            el("dialog", "", "Save", 500.0, 600.0, 60.0, 30.0),
+            el("button", "", "Save", 100.0, 120.0, 60.0, 30.0),
+        ];
+        assert_eq!(locate(&els, "statusbar").unwrap().w, 300.0);
+        assert_eq!(locate(&els, "status:assigned").unwrap().x, 900.0);
+        assert_eq!(locate(&els, "status:Ready").unwrap().x, 900.0);
+        assert_eq!(locate(&els, "activity:Grant Approval").unwrap().y, 400.0);
+        // A pop-up is in front: its Save is the one the reader sees.
+        assert_eq!(locate(&els, "Save").unwrap().x, 500.0);
     }
 
     fn form() -> Vec<Element> {

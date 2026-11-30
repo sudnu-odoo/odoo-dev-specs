@@ -47,11 +47,32 @@ const ELEMENTS_JS: &str = r#"(() => {
                w: Math.round(r.width), h: Math.round(r.height) });
   };
   const all = (sel, f) => document.querySelectorAll(sel).forEach(f);
+  // An open pop-up comes first: what is behind it is not what the reader sees.
+  const dialog = document.querySelector('.modal.show .modal-content, .o_dialog .modal-content');
+  if (dialog) {
+    add('dialog', 'dialog', (dialog.querySelector('.modal-title') || {}).innerText, dialog);
+    dialog.querySelectorAll('button, a.btn').forEach(el =>
+      add('dialog', el.getAttribute('name') || '', el.innerText, el));
+  }
+  // The status bar, and each of its steps: "statusbar", "status:ready".
+  all('.o_statusbar_status', el => add('statusbar', 'statusbar', el.innerText, el));
+  all('.o_statusbar_status button, .o_statusbar_status .o_arrow_button', el =>
+    add('status', el.getAttribute('data-value') || (el.innerText || '').trim().toLowerCase(), el.innerText, el));
+  // The chatter: scheduled activities and messages.
+  all('.o-mail-Activity', el => add('activity', '', el.innerText, el));
+  all('.o-mail-Message', el => add('message', '', (el.querySelector('.o-mail-Message-body') || el).innerText, el));
+  // List cells of the first rows, by their field: "cell:product_id".
+  document.querySelectorAll('.o_data_row').forEach((row, i) => {
+    if (i < 3) row.querySelectorAll('td[name]').forEach(el => add('cell', el.getAttribute('name'), el.innerText, el));
+  });
   all('.o_field_widget[name]', el => add('field', el.getAttribute('name'), el.innerText, el));
   all('.o_form_label, label[for]', el =>
     add('label', (el.getAttribute('for') || '').replace(/_\d+$/, ''), el.innerText, el));
   all('th[data-name]', el => add('column', el.dataset.name, el.innerText, el));
-  all('button, a.btn, .oe_stat_button', el => add('button', el.getAttribute('name'), el.innerText, el));
+  all('button, a.btn, .oe_stat_button', el => {
+    if (el.closest('.o_statusbar_status, .modal-content, .o-mail-Chatter')) return;
+    add('button', el.getAttribute('name'), el.innerText, el);
+  });
   all('.o_notebook_headers .nav-link, .nav-tabs .nav-link', el =>
     add('tab', el.getAttribute('name'), el.innerText, el));
   if (!out.some(e => e.kind === 'field' || e.kind === 'column')) {
@@ -351,26 +372,55 @@ async fn capture_one(
             wait_until_drawn(tab).await;
         }
 
-        let png = tab
-            .screenshot(
-                ScreenshotParams::builder()
-                    .format(CaptureScreenshotFormat::Png)
-                    .build(),
-            )
-            .await
-            .context("Chrome could not take the screenshot.")?;
-        std::fs::write(&shot.out, png)
-            .with_context(|| format!("Could not save {}.", shot.out.display()))?;
-        let found: String = evaluate_settled(tab, ELEMENTS_JS)
-            .await
-            .ok()
-            .and_then(|r| r.into_value().ok())
-            .unwrap_or_default();
+        // Positions are read just before and after the screenshot: if the page moved in
+        // between (a pop-up still opening, the chatter loading), wait and take both again,
+        // so outlines land on what the picture shows.
+        let elements = || async {
+            let found: String = evaluate_settled(tab, ELEMENTS_JS)
+                .await
+                .ok()
+                .and_then(|r| r.into_value().ok())
+                .unwrap_or_default();
+            serde_json::from_str::<Vec<Element>>(&found).unwrap_or_default()
+        };
+        let mut found = Vec::new();
+        for attempt in 0..3 {
+            let before = elements().await;
+            let png = tab
+                .screenshot(
+                    ScreenshotParams::builder()
+                        .format(CaptureScreenshotFormat::Png)
+                        .build(),
+                )
+                .await
+                .context("Chrome could not take the screenshot.")?;
+            std::fs::write(&shot.out, png)
+                .with_context(|| format!("Could not save {}.", shot.out.display()))?;
+            found = elements().await;
+            if same_places(&before, &found) || attempt == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            wait_until_drawn(tab).await;
+        }
         if let (Some(answer), Some(sc)) = (made, &shot.scenario) {
             let _ = evaluate_settled(tab, &crate::scenario::undo_script(&sc.model, &answer)).await;
         }
-        Ok(serde_json::from_str(&found).unwrap_or_default())
+        Ok(found)
     }
+}
+
+/// The same things at the same places (within 2 pixels).
+fn same_places(a: &[Element], b: &[Element]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(p, q)| {
+            p.kind == q.kind
+                && p.name == q.name
+                && (p.x - q.x).abs() <= 2.0
+                && (p.y - q.y).abs() <= 2.0
+                && (p.w - q.w).abs() <= 2.0
+                && (p.h - q.h).abs() <= 2.0
+        })
 }
 
 /// Run a script in the page. While a page is being replaced (a redirect right after
