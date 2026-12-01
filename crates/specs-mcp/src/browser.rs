@@ -128,6 +128,8 @@ pub struct ShotScenario {
     pub setup: Option<String>,
     /// Button text to click once the page is open.
     pub click: Option<String>,
+    /// Script opening a pop-up over the page (see [`crate::scenario::popup_script`]).
+    pub popup: Option<String>,
 }
 
 /// Something visible on a screenshot, in the screenshot's own pixels: a field, its
@@ -377,6 +379,19 @@ async fn capture_one(
             tokio::time::sleep(Duration::from_millis(800)).await;
             wait_until_drawn(tab).await;
         }
+        if let Some(js) = shot.scenario.as_ref().and_then(|s| s.popup.as_deref()) {
+            let opened: String = evaluate_settled(tab, js)
+                .await
+                .ok()
+                .and_then(|r| r.into_value().ok())
+                .unwrap_or_default();
+            if opened == "ok" {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            } else {
+                // The spec draws the pop-up itself instead.
+                problem.get_or_insert(format!("popup-failed: {opened}"));
+            }
+        }
 
         // Positions are read just before and after the screenshot: if the page moved in
         // between (a pop-up still opening, the chatter loading), wait and take both again,
@@ -392,10 +407,20 @@ async fn capture_one(
         let mut found = Vec::new();
         for attempt in 0..3 {
             let before = elements().await;
+            // Only down to the lowest thing on the page: a short list or form leaves no
+            // big empty area under it.
+            let height = content_height(&before, shot.viewport.height);
             let png = tab
                 .screenshot(
                     ScreenshotParams::builder()
                         .format(CaptureScreenshotFormat::Png)
+                        .clip(chromiumoxide::cdp::browser_protocol::page::Viewport {
+                            x: 0.0,
+                            y: 0.0,
+                            width: f64::from(shot.viewport.width),
+                            height,
+                            scale: 1.0,
+                        })
                         .build(),
                 )
                 .await
@@ -425,6 +450,21 @@ async fn capture_one(
         }
         Ok(found)
     }
+}
+
+/// How tall the screenshot needs to be: the lowest element plus a margin, at least
+/// a third of the window, at most all of it.
+pub fn content_height(elements: &[Element], window: u32) -> f64 {
+    let window = f64::from(window);
+    let lowest = elements
+        .iter()
+        .filter(|e| e.kind != "warning")
+        .map(|e| e.y + e.h)
+        .fold(0.0, f64::max);
+    if lowest <= 0.0 {
+        return window;
+    }
+    (lowest + 60.0).clamp(window / 3.0, window)
 }
 
 /// The same things at the same places (within 2 pixels).
@@ -494,4 +534,40 @@ fn percent_encode(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(y: f64, h: f64) -> Element {
+        Element {
+            kind: "field".into(),
+            name: String::new(),
+            text: String::new(),
+            x: 0.0,
+            y,
+            w: 10.0,
+            h,
+        }
+    }
+
+    #[test]
+    fn a_short_page_is_cropped_under_its_content() {
+        assert_eq!(
+            content_height(&[at(100.0, 20.0), at(400.0, 40.0)], 900),
+            500.0
+        );
+        assert_eq!(
+            content_height(&[at(10.0, 10.0)], 900),
+            300.0,
+            "at least a third"
+        );
+        assert_eq!(
+            content_height(&[at(880.0, 40.0)], 900),
+            900.0,
+            "at most the window"
+        );
+        assert_eq!(content_height(&[], 900), 900.0, "nothing known: all of it");
+    }
 }

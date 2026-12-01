@@ -650,6 +650,7 @@ impl DiagramServer {
                         scenario::script(s.model.as_deref().unwrap_or_default(), &s.page, sc)
                     }),
                     click: sc.click.clone(),
+                    popup: sc.popup.as_ref().map(scenario::popup_script),
                 }),
             })
             .collect();

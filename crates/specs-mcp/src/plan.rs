@@ -104,6 +104,28 @@ pub struct Screen {
     /// Fields, columns or buttons that do not exist yet, drawn where they will appear.
     #[serde(default)]
     pub new_fields: Vec<NewField>,
+    /// Buttons that do not exist yet: created on the screen's form for the
+    /// screenshot, then outlined with their note.
+    #[serde(default)]
+    pub new_buttons: Vec<NewButton>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct NewButton {
+    /// Text on the button, e.g. "Ask Approval".
+    pub label: String,
+    /// Header button: the existing button it comes after, e.g. "action_confirm".
+    /// Not needed on a new model's form.
+    #[serde(default)]
+    pub after: Option<String>,
+    /// A smart button (top right) instead, with an example count `value`.
+    #[serde(default)]
+    pub smart: bool,
+    #[serde(default)]
+    pub value: Option<String>,
+    /// Its rules under the "New Button" line, e.g. "Invisible: if state != 'draft'".
+    #[serde(default)]
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -309,7 +331,34 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
             });
         }
     }
+    let buttons: Vec<crate::proto::ProtoButton> = plan
+        .sections
+        .iter()
+        .flat_map(|s| &s.screens)
+        .filter_map(|screen| Some((screen.model.clone().filter(|m| !m.is_empty())?, screen)))
+        .flat_map(|(model, screen)| {
+            screen
+                .new_buttons
+                .iter()
+                .map(move |b| crate::proto::ProtoButton {
+                    model: model.clone(),
+                    label: b.label.clone(),
+                    after: b.after.clone(),
+                    smart: b.smart,
+                    value: b.value.clone(),
+                })
+        })
+        .collect();
     let proto = plan.prototype.get_or_insert_with(Default::default);
+    for b in buttons {
+        if !proto
+            .buttons
+            .iter()
+            .any(|p| p.label == b.label && p.model == b.model)
+        {
+            proto.buttons.push(b);
+        }
+    }
     for f in added {
         if !proto
             .fields
@@ -375,6 +424,8 @@ pub fn build(
         images: HashMap::new(),
         warnings: Vec::new(),
         painted: 0,
+        missing: Vec::new(),
+        placed_inside: Vec::new(),
     };
     let mut y = 0.0;
     y = b.text(&plan.title, 0.0, y, TITLE, None) + 12.0;
@@ -403,6 +454,7 @@ pub fn build(
     for id in b.made.clone() {
         b.scene.tag(&id, TAG)?;
     }
+    ensure!(b.missing.is_empty(), "Not built: {}", b.missing.join(" "));
     b.check_layout();
     for id in &b.made {
         let hits = b.scene.overlapping(id);
@@ -499,6 +551,38 @@ impl Placed {
     }
 }
 
+/// An empty spot inside the screenshot next to `element` (right, below, left or
+/// above it) where a note of `size` covers nothing on the screen nor another note;
+/// with the side of the element the note is on.
+fn free_spot(
+    element: (f64, f64, f64, f64),
+    (w, h): (f64, f64),
+    image: (f64, f64, f64, f64),
+    obstacles: &[(f64, f64, f64, f64)],
+    taken: &[(f64, f64, f64, f64)],
+) -> Option<((f64, f64), Side)> {
+    let (ex, ey, ew, eh) = element;
+    let gap = 40.0;
+    let candidates = [
+        ((ex + ew + gap, ey + eh / 2.0 - h / 2.0), Side::Right),
+        ((ex, ey + eh + gap), Side::Bottom),
+        ((ex - gap - w, ey + eh / 2.0 - h / 2.0), Side::Left),
+        ((ex, ey - gap - h), Side::Top),
+    ];
+    let hits = |r: &(f64, f64, f64, f64), (x, y): (f64, f64)| {
+        let m = 6.0;
+        x < r.0 + r.2 + m && x + w > r.0 - m && y < r.1 + r.3 + m && y + h > r.1 - m
+    };
+    candidates.into_iter().find(|&((x, y), _)| {
+        x >= image.0 + 8.0
+            && y >= image.1 + 8.0
+            && x + w <= image.0 + image.2 - 8.0
+            && y + h <= image.1 + image.3 - 8.0
+            && !obstacles.iter().any(|r| hits(r, (x, y)))
+            && !taken.iter().any(|r| hits(r, (x, y)))
+    })
+}
+
 /// The screenshot's size in its own pixels (the PNG header).
 fn shot_size(shot: &ShotData) -> (f64, f64) {
     let at = |i: usize| {
@@ -519,6 +603,10 @@ struct Builder<'a> {
     warnings: Vec<String>,
     /// How many elements took a colour so far.
     painted: usize,
+    /// New things that are not on their screenshot: the build stops on them.
+    missing: Vec<String>,
+    /// Notes put on purpose inside a screenshot's empty space.
+    placed_inside: Vec<String>,
 }
 
 impl Builder<'_> {
@@ -612,6 +700,27 @@ impl Builder<'_> {
             let color = self.next_color();
             notes.push(Placed::new(text, area, true, color, None, pw, ph));
         }
+        for nb in &screen.new_buttons {
+            let kind = if nb.smart {
+                "New Smart Button"
+            } else {
+                "New Button"
+            };
+            let area = anchors::locate(&shot.map, &format!("button:{}", nb.label)).ok();
+            if area.is_none() {
+                self.missing.push(format!(
+                    "{}: the new button \"{}\" is not on the screenshot (check its `after` button and the screen's `model`).",
+                    screen.name, nb.label
+                ));
+            }
+            let mut text = format!("{kind} \"{}\"", nb.label);
+            for l in &nb.lines {
+                text.push('\n');
+                text.push_str(l);
+            }
+            let color = self.next_color();
+            notes.push(Placed::new(text, area, true, color, None, pw, ph));
+        }
         for n in &screen.notes {
             let area = match &n.anchor {
                 Some(anchor) => match anchors::locate(&shot.map, anchor) {
@@ -671,48 +780,126 @@ impl Builder<'_> {
         notes.sort_by(|a, b| a.order().total_cmp(&b.order()));
         let mut next_x = [x, x]; // [top row, bottom row]
         let mut free = [iy, iy]; // [right column, left column]
+                                 // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
+                                 // top of the right column.
+        let failed = shot.map.iter().any(|e| e.text.starts_with("popup-failed"));
+        if let Some(popup) = screen
+            .scenario
+            .as_ref()
+            .and_then(|sc| sc.popup.as_ref())
+            .filter(|_| failed)
+        {
+            let buttons = if popup.buttons.is_empty() {
+                "[ Ok ]".to_string()
+            } else {
+                popup
+                    .buttons
+                    .iter()
+                    .map(|b| format!("[ {b} ]"))
+                    .collect::<Vec<_>>()
+                    .join("   ")
+            };
+            let content = format!("{}\n\n{}\n\n{buttons}", popup.title, popup.message);
+            let (px, py) = (ix + iw + NOTES_GAP, iy);
+            let id = self
+                .scene
+                .add_text(&content, at(px + 20.0, py + 20.0), Some(BODY), None);
+            self.made.push(id.clone());
+            let (_, _, w, h) = self
+                .scene
+                .bounds(std::slice::from_ref(&id))
+                .unwrap_or_default();
+            let frame = self.scene.add_outline((px, py, w + 40.0, h + 40.0));
+            self.made.push(frame);
+            free[0] = py + h + 40.0 + 24.0;
+        }
         let mut bottom = iy + ih;
         let bottom_y = iy + ih + NOTES_GAP;
+        // What is on the screenshot, in canvas units: a note put inside it must not
+        // cover any of it, nor another note.
+        let on_canvas =
+            |a: anchors::Area| (ix + a.x * scale, iy + a.y * scale, a.w * scale, a.h * scale);
+        let obstacles: Vec<(f64, f64, f64, f64)> = shot
+            .map
+            .iter()
+            .filter(|e| e.kind != "warning" && e.w > 0.0)
+            .map(|e| {
+                on_canvas(anchors::Area {
+                    x: e.x,
+                    y: e.y,
+                    w: e.w,
+                    h: e.h,
+                })
+            })
+            .collect();
+        let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
         for n in &notes {
             let (cx, cy) = n
                 .center()
                 .map_or((0.0, 0.0), |(cx, cy)| (ix + cx * scale, iy + cy * scale));
-            let (nx, ny) = match n.side {
-                Side::Top | Side::Bottom => {
-                    let row = usize::from(n.side == Side::Bottom);
-                    let nx = (cx - n.width / 2.0).max(next_x[row]);
-                    next_x[row] = nx + n.width + 30.0;
-                    let ny = if row == 0 {
-                        iy - NOTES_GAP - n.height
-                    } else {
-                        bottom_y
-                    };
-                    (nx, ny)
-                }
-                Side::Left | Side::Right => {
-                    let col = usize::from(n.side == Side::Left);
-                    let want = if n.area.is_some() {
-                        cy - LINE / 2.0
-                    } else {
-                        free[col]
-                    };
-                    let ny = want.max(free[col]);
-                    free[col] = ny + n.height + 16.0;
-                    let nx = if col == 1 {
-                        ix - NOTES_GAP - n.width
-                    } else {
-                        ix + iw + NOTES_GAP
-                    };
-                    (nx, ny)
+            // When its side is crowded (the note would land far from what it points
+            // at), an empty spot inside the screenshot next to the element is better.
+            let crowded = n.area.is_some()
+                && match n.side {
+                    // A row above or below can always grow sideways.
+                    Side::Top | Side::Bottom => false,
+                    Side::Right => free[0] - (cy - LINE / 2.0) > 60.0,
+                    Side::Left => free[1] - (cy - LINE / 2.0) > 60.0,
+                };
+            let inside = n.area.filter(|_| crowded).and_then(|a| {
+                free_spot(
+                    on_canvas(a),
+                    (n.width, n.height),
+                    (ix, iy, iw, ih),
+                    &obstacles,
+                    &taken,
+                )
+            });
+            let side = inside.map_or(n.side, |(_, side)| side);
+            let (nx, ny) = if let Some(((x, y), _)) = inside {
+                taken.push((x, y, n.width, n.height));
+                (x, y)
+            } else {
+                match n.side {
+                    Side::Top | Side::Bottom => {
+                        let row = usize::from(n.side == Side::Bottom);
+                        let nx = (cx - n.width / 2.0).max(next_x[row]);
+                        next_x[row] = nx + n.width + 30.0;
+                        let ny = if row == 0 {
+                            iy - NOTES_GAP - n.height
+                        } else {
+                            bottom_y
+                        };
+                        (nx, ny)
+                    }
+                    Side::Left | Side::Right => {
+                        let col = usize::from(n.side == Side::Left);
+                        let want = if n.area.is_some() {
+                            cy - LINE / 2.0
+                        } else {
+                            free[col]
+                        };
+                        let ny = want.max(free[col]);
+                        free[col] = ny + n.height + 16.0;
+                        let nx = if col == 1 {
+                            ix - NOTES_GAP - n.width
+                        } else {
+                            ix + iw + NOTES_GAP
+                        };
+                        (nx, ny)
+                    }
                 }
             };
             let id = self
                 .scene
                 .add_text(&n.text, at(nx, ny), Some(BODY), Some(n.color));
             self.made.push(id.clone());
+            if inside.is_some() {
+                self.placed_inside.push(id.clone());
+            }
             bottom = bottom.max(self.bottom(&id));
             let Some(a) = n.area else { continue };
-            let (tx, ty) = match n.side {
+            let (tx, ty) = match side {
                 Side::Top => (a.x + a.w / 2.0, a.y),
                 Side::Bottom => (a.x + a.w / 2.0, a.y + a.h),
                 Side::Left => (a.x, a.y + a.h / 2.0),
@@ -766,7 +953,18 @@ impl Builder<'_> {
         if let Some(real) = found {
             return (text, Some(real));
         }
-        // Not prototyped: point at the field it goes next to.
+        // A field the prototype could make must really be on the screenshot: never
+        // outline something else in its place.
+        let kind = field.field_type.split([' ', '(']).next().unwrap_or("");
+        if crate::proto::can_make(&kind.to_lowercase()) {
+            self.missing.push(format!(
+                "{}: the new field \"{}\" is not on the screenshot (check its `near` field and the screen's `model`).",
+                screen.name, field.label
+            ));
+            return (text, None);
+        }
+        // One that cannot be made as data (a one2many): point at the field it goes
+        // next to.
         match anchors::locate(&shot.map, &format!("field:{}", field.near))
             .or_else(|_| anchors::locate(&shot.map, &format!("label:{}", field.near)))
             .or_else(|_| anchors::locate(&shot.map, &field.near))
@@ -825,8 +1023,8 @@ impl Builder<'_> {
                 .get(screen)
                 .and_then(|s| anchors::locate(&s.map, name).ok())
             else {
-                this.warnings.push(format!(
-                    "link {} -> {}: \"{name}\" is not on screen {screen}.",
+                this.missing.push(format!(
+                    "The link {} -> {}: \"{name}\" is not on screen {screen} (an arrow must start and end on something real).",
                     link.from, link.to
                 ));
                 return Ok(None);
@@ -904,21 +1102,12 @@ impl Builder<'_> {
             });
             (arrow, label)
         } else {
-            let below = blocked
-                .iter()
-                .map(|r| r.1 + r.3)
-                .chain([fy + fh, ty + th])
-                .fold(f64::MIN, f64::max)
-                + 40.0;
-            let sx = start_at.map_or(fx + fw / 2.0, |r| mid(r).0);
-            let ex = end_at.map_or(tx + tw / 2.0, |r| mid(r).0);
-            self.scene.add_flow_via(
-                &Target::Point(sx, fy + fh + 6.0),
-                &[(sx, below), (ex, below)],
-                &Target::Point(ex, ty + th + 6.0),
-                color,
-                link.label.as_deref(),
-            )?
+            // Screens far apart: an arrow round the page reads badly.
+            self.warnings.push(format!(
+                "The link {} -> {} is not drawn: other screens are between them. Put the two screens one after the other (or side by side with `horizontal`).",
+                link.from, link.to
+            ));
+            return Ok(());
         };
         self.made.push(arrow);
         self.made.extend(label);
@@ -956,8 +1145,8 @@ impl Builder<'_> {
             match e["type"].as_str() {
                 Some("text") => {
                     let text = e["text"].as_str().unwrap_or_default();
-                    // Numbers on a screenshot are put there on purpose.
-                    if text.len() <= 3 && text.chars().all(|c| c.is_ascii_digit()) {
+                    // Notes put in a screenshot's empty space are there on purpose.
+                    if self.placed_inside.iter().any(|id| e["id"] == id.as_str()) {
                         continue;
                     }
                     let (x, y, w, h) =
@@ -1025,17 +1214,26 @@ impl Builder<'_> {
     }
 }
 
-/// "New field: Delivery Deadline (x_delivery_deadline, date)" and, if given, one
-/// more short line. The example value is on the screenshot, not repeated here.
 /// About how wide a text is drawn at this size.
 fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
 
+/// "New many2one field "Approver" (x_approver_id) from res.users", as in the team's
+/// specs, then its rule lines.
 fn field_note(f: &NewField) -> String {
+    let mut words = f
+        .field_type
+        .split([' ', '(', ')'])
+        .filter(|w| !w.is_empty());
+    let kind = words.next().unwrap_or("field");
+    let from = words
+        .next()
+        .map(|m| format!(" from {m}"))
+        .unwrap_or_default();
     let mut lines = vec![format!(
-        "New field: {} ({}, {})",
-        f.label, f.technical, f.field_type
+        "New {kind} field \"{}\" ({}){from}",
+        f.label, f.technical
     )];
     lines.extend(f.extra.clone());
     lines.join("\n")

@@ -58,6 +58,24 @@ fn quotation() -> ShotData {
                 90.0,
                 30.0,
             ),
+            el(
+                "label",
+                "x_delivery_deadline",
+                "Delivery Deadline",
+                100.0,
+                340.0,
+                140.0,
+                24.0,
+            ),
+            el(
+                "field",
+                "x_delivery_deadline",
+                "12/20/2026",
+                300.0,
+                340.0,
+                200.0,
+                24.0,
+            ),
         ],
     }
 }
@@ -140,7 +158,7 @@ fn builds_the_whole_spec_in_one_go_without_overlaps() {
         .any(|x| x.contains("[ ] 1. Salesperson") && x.contains("[ ] 2. Manager")));
     assert!(t
         .iter()
-        .any(|x| x.starts_with("New field: Delivery Deadline (x_delivery_deadline, date)")));
+        .any(|x| x.starts_with("New date field \"Delivery Deadline\" (x_delivery_deadline)")));
     // Nothing is written over the screenshot: a field not prototyped is pointed at.
     assert!(!t
         .iter()
@@ -339,7 +357,7 @@ fn a_prototyped_field_is_outlined_where_it_really_is() {
     );
     assert!(t
         .iter()
-        .any(|x| x.starts_with("New field: Delivery Deadline (x_delivery_deadline")));
+        .any(|x| x.starts_with("New date field \"Delivery Deadline\" (x_delivery_deadline")));
     let all = live(&scene);
     assert!(all
         .iter()
@@ -360,7 +378,7 @@ fn notes_follow_the_order_of_what_they_point_at_so_arrows_do_not_cross() {
     let all = live(&scene);
     // Confirm (y 120) is above Expiration (y 300) on the screenshot.
     let button = find_text(&all, "Blocked if the")["y"].as_f64().unwrap();
-    let field = find_text(&all, "New field: Delivery Deadline")["y"]
+    let field = find_text(&all, "New date field \"Delivery Deadline\"")["y"]
         .as_f64()
         .unwrap();
     assert!(
@@ -439,21 +457,56 @@ fn new_fields_left_out_of_the_prototype_are_prototyped_for_real() {
 }
 
 #[test]
-fn a_new_field_that_could_not_be_prototyped_writes_nothing_on_the_screenshot() {
+fn a_new_field_missing_from_its_screenshot_stops_the_build() {
+    // Never outline something else in its place: the AI must fix the prototype.
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1",
             "new_fields": [{"near": "validity_date", "label": "Deadline", "value": "12/20", "technical": "x_deadline", "type": "date"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
-    build(&mut scene, &p, &shots(&["a"])).unwrap();
+    let e = build(&mut scene, &p, &shots(&["a"]))
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("\"Deadline\" is not on the screenshot"), "{e}");
+}
+
+#[test]
+fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "new_buttons": [{"label": "Ask Approval", "after": "action_confirm", "lines": ["Invisible: if state != 'draft'"]}]}]}]
+    }));
+    specs_mcp::plan::auto_prototype(&mut p);
+    let b = &p.prototype.as_ref().unwrap().buttons;
+    assert_eq!(b.len(), 1);
+    assert_eq!(
+        (b[0].model.as_str(), b[0].label.as_str()),
+        ("sale.order", "Ask Approval")
+    );
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let e = build(&mut scene, &p, &shots(&["a"]))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("\"Ask Approval\" is not on the screenshot"),
+        "{e}"
+    );
+    let mut shot = quotation();
+    shot.map
+        .push(el("button", "42", "Ask Approval", 140.0, 120.0, 90.0, 30.0));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
     let all = texts(&scene);
     assert!(
-        !all.iter().any(|t| t == "Deadline" || t == "12/20"),
-        "{all:?}"
-    );
-    assert!(
-        all.iter().any(|t| t.starts_with("New field: Deadline")),
+        all.iter()
+            .any(|t| t.starts_with("New Button \"Ask Approval\"\nInvisible")),
         "{all:?}"
     );
 }
@@ -601,9 +654,9 @@ fn note_sides_must_be_known_words() {
 }
 
 #[test]
-fn a_flow_arrow_goes_around_a_screenshot_in_its_way() {
-    // Three screens side by side; an arrow from the first to the third must not cross
-    // the second: it goes below them.
+fn no_arrow_is_drawn_round_a_screenshot_in_the_way() {
+    // Three screens side by side; an arrow from the first to the third would cross
+    // the second.
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "horizontal": true, "screens": [
@@ -613,19 +666,14 @@ fn a_flow_arrow_goes_around_a_screenshot_in_its_way() {
         "links": [{"from": "ready", "from_anchor": "action_confirm", "to": "draft", "label": "Reject"}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
-    build(&mut scene, &p, &shots(&["ready", "done", "draft"])).unwrap();
-    let all = live(&scene);
-    let middle = all.iter().filter(|e| e["type"] == "image").nth(1).unwrap();
-    let bottom = middle["y"].as_f64().unwrap() + middle["height"].as_f64().unwrap();
-    let arrow = all.iter().find(|e| e["type"] == "arrow").unwrap();
-    let points = arrow["points"].as_array().unwrap();
-    assert!(points.len() >= 4, "goes around");
-    let y0 = arrow["y"].as_f64().unwrap();
-    let lowest = points
-        .iter()
-        .map(|p| y0 + p[1].as_f64().unwrap())
-        .fold(f64::MIN, f64::max);
-    assert!(lowest > bottom, "passes below the middle screenshot");
+    let report = build(&mut scene, &p, &shots(&["ready", "done", "draft"])).unwrap();
+    // An arrow round the page reads badly: none, and the AI is told to reorder.
+    assert!(
+        report.warnings.iter().any(|w| w.contains("is not drawn")),
+        "{:?}",
+        report.warnings
+    );
+    assert!(!live(&scene).iter().any(|e| e["type"] == "arrow"));
 }
 
 #[test]
@@ -724,4 +772,78 @@ fn a_screen_can_show_an_example_record_of_a_new_model() {
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_other/1"}]}]
     }));
     assert!(validate(&bad).is_err());
+}
+
+#[test]
+fn a_popup_odoo_could_not_open_is_drawn_beside_the_screen() {
+    let mut shot = quotation();
+    shot.map.push(el(
+        "warning",
+        "",
+        "popup-failed: no dialog",
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1",
+            "scenario": {"popup": {"title": "Validation Error", "message": "Discount above the team maximum", "buttons": ["Ok"]}}}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let all = texts(&scene);
+    assert!(
+        all.iter().any(|t| t.starts_with("Validation Error")
+            && t.contains("Discount above")
+            && t.contains("[ Ok ]")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_crowded_note_goes_in_empty_space_inside_the_screenshot() {
+    // Six fields one under the other on the right half: their notes cannot all be
+    // level with them in the right column, so later ones use the empty space next
+    // to their field, covering nothing on the screen.
+    let mut shot = quotation();
+    let mut notes = Vec::new();
+    for i in 0..6 {
+        let name = format!("f{i}");
+        shot.map.push(el(
+            "field",
+            &name,
+            "x",
+            800.0,
+            300.0 + 20.0 * i as f64,
+            150.0,
+            16.0,
+        ));
+        notes.push(json!({"lines": [format!("Note {i}"), "second line", "third line"], "anchor": format!("field:{name}")}));
+    }
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": notes}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let all = live(&scene);
+    let image = all.iter().find(|e| e["type"] == "image").unwrap();
+    let right_edge = image["x"].as_f64().unwrap() + image["width"].as_f64().unwrap();
+    let inside = (0..6)
+        .filter(|i| find_text(&all, &format!("Note {i}"))["x"].as_f64().unwrap() < right_edge)
+        .count();
+    assert!(inside > 0, "some notes use the empty space inside");
 }

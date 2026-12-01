@@ -115,7 +115,9 @@ async fn logs_in_waits_for_the_view_and_saves_a_png() {
 
     let png = std::fs::read(&file).unwrap();
     assert_eq!(&png[1..4], b"PNG");
-    assert_eq!(png_size(&png), (1000, 700));
+    // Full width, cropped under the page's content.
+    let (w, h) = png_size(&png);
+    assert!(w == 1000 && h > 200 && h <= 700, "{w}x{h}");
     let requests = seen.lock().unwrap().clone();
     assert!(
         requests
@@ -188,10 +190,8 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
     );
 
     for name in ["form.png", "report.png"] {
-        assert_eq!(
-            png_size(&std::fs::read(out.path().join(name)).unwrap()),
-            (1000, 700)
-        );
+        let (w, h) = png_size(&std::fs::read(out.path().join(name)).unwrap());
+        assert!(w == 1000 && h > 200 && h <= 700, "{name}: {w}x{h}");
     }
     let requests = seen.lock().unwrap().clone();
     let logins = requests

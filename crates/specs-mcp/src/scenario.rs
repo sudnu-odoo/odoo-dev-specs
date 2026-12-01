@@ -17,6 +17,40 @@ pub struct Scenario {
     /// ("Mark as Todo" opening "Schedule Activity").
     #[serde(default)]
     pub click: Option<String>,
+    /// A message the change will show (a warning, a blocking error, a question),
+    /// opened as Odoo's own pop-up over the page before the screenshot.
+    #[serde(default)]
+    pub popup: Option<Popup>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct Popup {
+    /// e.g. "Validation Error".
+    pub title: String,
+    /// The exact message, e.g. "You cannot confirm this bill: it bills more than received".
+    pub message: String,
+    /// Button labels, the main one first, e.g. ["Confirm", "Cancel"]; none = "Ok".
+    #[serde(default)]
+    pub buttons: Vec<String>,
+}
+
+/// Script opening Odoo's own pop-up with this text over the open page. Answers "ok",
+/// or why it could not.
+pub fn popup_script(p: &Popup) -> String {
+    format!(
+        "(() => {{ try {{
+  const env = odoo.__WOWL_DEBUG__.root.env;
+  const m = odoo.loader.modules.get('@web/core/confirmation_dialog/confirmation_dialog');
+  const b = {buttons};
+  const props = {{ title: {title}, body: {message}, confirm: () => {{}}, confirmLabel: b[0] || 'Ok' }};
+  if (b.length > 1) {{ props.cancel = () => {{}}; props.cancelLabel = b[1]; }}
+  env.services.dialog.add(b.length > 1 ? m.ConfirmationDialog : m.AlertDialog, props);
+  return 'ok';
+}} catch (e) {{ return String(e.message || e); }} }})()",
+        buttons = json!(p.buttons),
+        title = json!(p.title),
+        message = json!(p.message),
+    )
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -214,6 +248,15 @@ mod tests {
             &scenario(json!({"click": "Mark as Todo"}))
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_popup_is_odoos_own_dialog_with_the_given_text() {
+        let s = scenario(json!({"popup": {"title": "Validation Error",
+            "message": "Bill above \"received\"", "buttons": ["Confirm", "Cancel"]}}));
+        let js = popup_script(s.popup.as_ref().unwrap());
+        assert!(js.contains("ConfirmationDialog") && js.contains("\"Validation Error\""));
+        assert!(js.contains(r#"Bill above \"received\""#), "escaped: {js}");
     }
 
     #[test]

@@ -36,6 +36,18 @@ pub struct Prototype {
     /// Existing fields moved to another place on the form.
     #[serde(default)]
     pub moves: Vec<ProtoMove>,
+    /// Existing columns hidden by default (optional), shown for the screenshot, e.g.
+    /// {"model": "sale.order", "field": "discount"} for the order lines' Disc.%.
+    #[serde(default)]
+    pub shows: Vec<ProtoShow>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ProtoShow {
+    /// Model of the form or list that holds the column, e.g. "sale.order".
+    pub model: String,
+    /// The column, e.g. "discount".
+    pub field: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -112,6 +124,7 @@ impl Prototype {
             && self.fields.is_empty()
             && self.buttons.is_empty()
             && self.moves.is_empty()
+            && self.shows.is_empty()
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -170,7 +183,7 @@ impl Prototype {
         }
         for b in &self.buttons {
             ensure!(
-                b.smart || b.after.is_some(),
+                b.smart || b.after.is_some() || self.models.iter().any(|m| m.model == b.model),
                 "Button \"{}\": give `after` (the header button it comes after, e.g. \"action_confirm\") or set `smart`.",
                 b.label
             );
@@ -178,6 +191,17 @@ impl Prototype {
                 ensure!(
                     name.chars()
                         .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
+                    "\"{name}\" is not a technical name."
+                );
+            }
+        }
+        for m in &self.shows {
+            for name in [&m.model, &m.field] {
+                ensure!(
+                    !name.is_empty()
+                        && name
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
                     "\"{name}\" is not a technical name."
                 );
             }
@@ -303,8 +327,22 @@ const SETUP_JS: &str = r#"(async () => {
         arch: '<xpath expr="//field[@name=\'' + m.after + '\']" position="after">' +
           '<xpath expr="//field[@name=\'' + m.field + '\']" position="move"/></xpath>' }]));
     }
+    // A hidden optional column made visible, in the form's lines or in the list.
+    for (const c of P.shows) {
+      let done = false;
+      for (const [type, path] of [['form', '//list//field'], ['form', '//tree//field'], ['list', '//field']]) {
+        try {
+          undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype show ' + c.field, model: c.model,
+            inherit_id: await parentOf(c.model, type, c.field), mode: 'extension', priority: 99,
+            arch: '<xpath expr="' + path + '[@name=\'' + c.field + '\']" position="attributes">' +
+              '<attribute name="optional">show</attribute></xpath>' }]));
+          done = true;
+        } catch (e) { /* not in this view */ }
+      }
+      if (!done) throw new Error('There is no column ' + c.field + ' on the views of ' + c.model + '.');
+    }
     // A button does nothing: it is only there for the screenshot.
-    for (const b of P.buttons) {
+    for (const b of P.buttons.filter((b) => !isNew(b.model))) {
       const ids = await rpc('ir.model', 'search', [[['model', '=', b.model]]]);
       if (!ids.length) throw new Error('There is no model ' + b.model + ' on this database (is its module installed?).');
       const act = await rpc('ir.actions.server', 'create', [{ name: 'prototype ' + b.label, model_id: ids[0],
@@ -322,12 +360,32 @@ const SETUP_JS: &str = r#"(async () => {
     }
     for (const m of P.models) {
       const fields = [{name: 'x_name'}, ...P.fields.filter((f) => f.model === m.model)];
+      // A status (a selection named x_state or x_status) is the form's status bar.
+      const status = P.fields.find((f) => f.model === m.model && f.type === 'selection' && /^x_(state|status)$/.test(f.name));
       const tags = fields.map((f) => '<field name="' + f.name + '"' +
         (f.type === 'many2many' ? ' widget="many2many_tags"' : '') + '/>').join('');
+      const body = fields.filter((f) => f !== status).map((f) => '<field name="' + f.name + '"' +
+        (f.type === 'many2many' ? ' widget="many2many_tags"' : '') + '/>').join('');
+      // Its buttons: in the header, and smart buttons top right; they do nothing.
+      let header = '', box = '';
+      for (const b of P.buttons.filter((b) => b.model === m.model)) {
+        const act = await rpc('ir.actions.server', 'create', [{ name: 'prototype ' + b.label,
+          model_id: (await rpc('ir.model', 'search', [[['model', '=', m.model]]]))[0], state: 'code', code: 'pass' }]);
+        undo.server.push(act);
+        if (b.smart) box += '<button name="' + act + '" type="action" class="oe_stat_button" icon="fa-files-o">' +
+          '<div class="o_stat_info"><span class="o_stat_value">' + esc(b.value || '') + '</span><span class="o_stat_text">' +
+          esc(b.label) + '</span></div></button>';
+        else header += '<button name="' + act + '" type="action" string="' + esc(b.label) + '"' +
+          (header ? '' : ' class="btn-primary"') + '/>';
+      }
+      if (status) header += '<field name="' + status.name + '" widget="statusbar"/>';
       undo.views.push(await view({ name: 'prototype ' + m.model + ' list', model: m.model, type: 'list',
         arch: '<list>' + tags + '</list>' }));
       undo.views.push(await view({ name: 'prototype ' + m.model + ' form', model: m.model, type: 'form',
-        arch: '<form><sheet><group>' + tags + '</group></sheet></form>' }));
+        arch: '<form>' + (header ? '<header>' + header + '</header>' : '') + '<sheet>' +
+          (box ? '<div class="oe_button_box" name="button_box">' + box + '</div>' : '') +
+          '<div class="oe_title"><h1><field name="x_name"/></h1></div><group>' +
+          body.replace('<field name="x_name"/>', '') + '</group></sheet></form>' }));
       const action = await rpc('ir.actions.act_window', 'create', [{ name: m.label, res_model: m.model, view_mode: 'list,form' }]);
       undo.actions.push(action);
       pages['model:' + m.model] = '/web#action=' + action + '&model=' + m.model + '&view_type=list';
@@ -523,6 +581,25 @@ mod tests {
         });
         assert!(js.contains("Revise <Quotation>") && js.contains("esc(b.label)"));
         assert!(undo_js(r#"{"undo":{"server":[4]}}"#).contains("ir.actions.server"));
+    }
+
+    #[test]
+    fn a_new_models_buttons_and_status_go_in_its_header() {
+        let p: Prototype = serde_json::from_value(serde_json::json!({
+            "models": [{"model": "x_request", "label": "Request"}],
+            "fields": [{"model": "x_request", "name": "x_state", "label": "Status",
+                "type": "selection", "selection": ["Draft", "Submitted"]}],
+            "buttons": [{"model": "x_request", "label": "Submit"}],
+            "shows": [{"model": "sale.order", "field": "discount"}]
+        }))
+        .unwrap();
+        assert!(
+            p.validate().is_ok(),
+            "a new model's button needs no `after`"
+        );
+        let js = setup_js(&p);
+        assert!(js.contains("widget=\"statusbar\"") && js.contains("<header>"));
+        assert!(js.contains("optional") && js.contains("\"discount\""));
     }
 
     #[test]

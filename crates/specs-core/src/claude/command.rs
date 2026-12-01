@@ -218,7 +218,7 @@ mod tests {
             "One document creating another",
             "Never ask for, read or reproduce customer data",
             "Test cases",
-            "Applies to and impact",
+            "go in your chat answer, not in the drawing",
             "Reply in the language of the user's latest message",
             "Build the whole spec with one spec_build call",
             "prototype",
