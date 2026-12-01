@@ -82,6 +82,10 @@ pub struct ProtoModel {
     pub model: String,
     /// Name the user sees, e.g. "Approval Matrix".
     pub label: String,
+    /// Its real name in the module, written in the spec: e.g. "material.request" on
+    /// Odoo.sh. None = the `x_` name above (Odoo Online).
+    #[serde(default)]
+    pub technical: Option<String>,
     /// Example records, so its list and form are not empty: values by field name, e.g.
     /// {"x_name": "MR/0001", "x_state": "Submitted", "x_project_id": "Office Design"}.
     /// A selection takes its choice's label, a many2one the related record's name, a
@@ -329,17 +333,15 @@ const SETUP_JS: &str = r#"(async () => {
     }
     // A hidden optional column made visible, in the form's lines or in the list.
     for (const c of P.shows) {
-      let done = false;
       for (const [type, path] of [['form', '//list//field'], ['form', '//tree//field'], ['list', '//field']]) {
         try {
           undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype show ' + c.field, model: c.model,
             inherit_id: await parentOf(c.model, type, c.field), mode: 'extension', priority: 99,
             arch: '<xpath expr="' + path + '[@name=\'' + c.field + '\']" position="attributes">' +
               '<attribute name="optional">show</attribute></xpath>' }]));
-          done = true;
         } catch (e) { /* not in this view */ }
       }
-      if (!done) throw new Error('There is no column ' + c.field + ' on the views of ' + c.model + '.');
+      // Not in any view: nothing to show (the note then says the anchor is missing).
     }
     // A button does nothing: it is only there for the screenshot.
     for (const b of P.buttons.filter((b) => !isNew(b.model))) {
@@ -513,6 +515,7 @@ mod tests {
             models: vec![ProtoModel {
                 model: "x_matrix".into(),
                 label: "Matrix".into(),
+                technical: None,
                 samples: vec![],
             }],
             fields: vec![f],

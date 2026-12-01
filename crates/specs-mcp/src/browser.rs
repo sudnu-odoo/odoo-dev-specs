@@ -128,7 +128,8 @@ pub struct ShotScenario {
     pub setup: Option<String>,
     /// Button text to click once the page is open.
     pub click: Option<String>,
-    /// Script opening a pop-up over the page (see [`crate::scenario::popup_script`]).
+    /// Script opening a pop-up over the page (see [`crate::scenario::popup_script`]
+    /// and [`crate::scenario::open_form_script`]).
     pub popup: Option<String>,
 }
 

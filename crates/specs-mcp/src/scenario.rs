@@ -21,6 +21,10 @@ pub struct Scenario {
     /// opened as Odoo's own pop-up over the page before the screenshot.
     #[serde(default)]
     pub popup: Option<Popup>,
+    /// A wizard: this (new) model's form opened as a pop-up over the page, as Odoo
+    /// opens wizards, e.g. "x_overbill_reason".
+    #[serde(default)]
+    pub open_form: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, JsonSchema)]
@@ -161,6 +165,21 @@ pub fn script(model: &str, page: &str, s: &Scenario) -> String {
     )
 }
 
+/// Script opening `model`'s form as a pop-up over the open page. Answers "ok" or why
+/// it could not.
+pub fn open_form_script(model: &str) -> String {
+    format!(
+        "(async () => {{ try {{
+  const env = odoo.__WOWL_DEBUG__.root.env;
+  env.services.action.doAction({{ type: 'ir.actions.act_window', res_model: {m},
+    views: [[false, 'form']], target: 'new' }});
+  await new Promise((r) => setTimeout(r, 800));
+  return document.querySelector('.modal .o_form_view') ? 'ok' : 'no pop-up';
+}} catch (e) {{ return String(e.message || e); }} }})()",
+        m = json!(model)
+    )
+}
+
 /// Script removing the copy a scenario made (cancelling it first when needed).
 /// Answers "[]" when done, else what could not be removed.
 pub fn undo_script(model: &str, answer: &str) -> String {
@@ -257,6 +276,12 @@ mod tests {
         let js = popup_script(s.popup.as_ref().unwrap());
         assert!(js.contains("ConfirmationDialog") && js.contains("\"Validation Error\""));
         assert!(js.contains(r#"Bill above \"received\""#), "escaped: {js}");
+    }
+
+    #[test]
+    fn a_wizard_opens_as_a_pop_up_over_the_page() {
+        let js = open_form_script("x_overbill_reason");
+        assert!(js.contains("target: 'new'") && js.contains("\"x_overbill_reason\""));
     }
 
     #[test]

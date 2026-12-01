@@ -158,7 +158,7 @@ fn builds_the_whole_spec_in_one_go_without_overlaps() {
         .any(|x| x.contains("[ ] 1. Salesperson") && x.contains("[ ] 2. Manager")));
     assert!(t
         .iter()
-        .any(|x| x.starts_with("New date field \"Delivery Deadline\" (x_delivery_deadline)")));
+        .any(|x| x.starts_with("[NEW] x_delivery_deadline (\"Delivery Deadline\")")));
     // Nothing is written over the screenshot: a field not prototyped is pointed at.
     assert!(!t
         .iter()
@@ -357,7 +357,7 @@ fn a_prototyped_field_is_outlined_where_it_really_is() {
     );
     assert!(t
         .iter()
-        .any(|x| x.starts_with("New date field \"Delivery Deadline\" (x_delivery_deadline")));
+        .any(|x| x.starts_with("[NEW] x_delivery_deadline (\"Delivery Deadline\")")));
     let all = live(&scene);
     assert!(all
         .iter()
@@ -378,7 +378,7 @@ fn notes_follow_the_order_of_what_they_point_at_so_arrows_do_not_cross() {
     let all = live(&scene);
     // Confirm (y 120) is above Expiration (y 300) on the screenshot.
     let button = find_text(&all, "Blocked if the")["y"].as_f64().unwrap();
-    let field = find_text(&all, "New date field \"Delivery Deadline\"")["y"]
+    let field = find_text(&all, "[NEW] x_delivery_deadline")["y"]
         .as_f64()
         .unwrap();
     assert!(
@@ -506,7 +506,7 @@ fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
     let all = texts(&scene);
     assert!(
         all.iter()
-            .any(|t| t.starts_with("New Button \"Ask Approval\"\nInvisible")),
+            .any(|t| t.starts_with("[NEW] button \"Ask Approval\"\n    Invisible")),
         "{all:?}"
     );
 }
@@ -846,4 +846,89 @@ fn a_crowded_note_goes_in_empty_space_inside_the_screenshot() {
         .filter(|i| find_text(&all, &format!("Note {i}"))["x"].as_f64().unwrap() < right_edge)
         .count();
     assert!(inside > 0, "some notes use the empty space inside");
+}
+
+#[test]
+fn a_new_field_note_lists_its_rules_in_the_teams_format() {
+    let mut shot = quotation();
+    shot.map.push(el(
+        "field",
+        "request_date",
+        "Dec 1",
+        300.0,
+        380.0,
+        200.0,
+        24.0,
+    ));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"models": [{"model": "x_material_request", "label": "Material Request", "technical": "material.request"}]},
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_material_request/1", "model": "x_material_request",
+            "new_fields": [{"near": "x_name", "label": "Request Date", "technical": "request_date", "type": "date",
+                "default": "today", "invisible": "state == 'draft'", "readonly": "state == 'approved'"}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let all = texts(&scene);
+    assert!(
+        all.iter().any(|t| t
+            == "[NEW] request_date (\"Request Date\")\n    type: date\n    default: today\n    invisible: state == 'draft'\n    readonly: state == 'approved'"),
+        "{all:?}"
+    );
+    assert!(
+        all.iter()
+            .any(|t| t == "[NEW] material.request (\"Material Request\")"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_column_a_note_points_at_is_shown_even_when_hidden_by_default() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "notes": [{"lines": ["Disc.% (discount)"], "anchor": "column:discount"},
+                      {"lines": ["Total"], "anchor": "row:amount_total"}]}]}]
+    }));
+    specs_mcp::plan::auto_prototype(&mut p);
+    let shows = &p.prototype.as_ref().unwrap().shows;
+    assert_eq!(shows.len(), 1);
+    assert_eq!(
+        (shows[0].model.as_str(), shows[0].field.as_str()),
+        ("sale.order", "discount")
+    );
+}
+
+#[test]
+fn a_link_between_stacked_screens_runs_down_the_margin() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "draft", "page": "/odoo/sales/1"},
+            {"name": "ready", "page": "/odoo/sales/1"}]}],
+        "links": [{"from": "draft", "from_anchor": "action_confirm", "to": "ready", "to_anchor": "validity_date", "label": "Confirm"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(&mut scene, &p, &shots(&["draft", "ready"])).unwrap();
+    let all = live(&scene);
+    let ix = all.iter().find(|e| e["type"] == "image").unwrap()["x"]
+        .as_f64()
+        .unwrap();
+    let arrow = all.iter().find(|e| e["type"] == "arrow").unwrap();
+    let x0 = arrow["x"].as_f64().unwrap();
+    let xs: Vec<f64> = arrow["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| x0 + q[0].as_f64().unwrap())
+        .collect();
+    // Confirm is on the left of the screen: the arrow goes down the left margin.
+    assert!(xs.iter().any(|x| *x < ix), "{xs:?} vs image at {ix}");
+    let label = find_text(&all, "Confirm");
+    assert!(label["x"].as_f64().unwrap() + label["width"].as_f64().unwrap() < ix);
 }

@@ -24,6 +24,7 @@ pub const GUIDES: &[(&str, &str)] = &[
         include_str!("guides/upgrade-impact.md"),
     ),
     ("lessons.md", include_str!("guides/lessons.md")),
+    ("spec-patterns.md", include_str!("guides/spec-patterns.md")),
 ];
 
 /// Write the guides into `session_dir/guides`, only those missing or changed.

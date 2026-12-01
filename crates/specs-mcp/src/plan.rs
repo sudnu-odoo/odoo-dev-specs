@@ -123,7 +123,16 @@ pub struct NewButton {
     pub smart: bool,
     #[serde(default)]
     pub value: Option<String>,
-    /// Its rules under the "New Button" line, e.g. "Invisible: if state != 'draft'".
+    /// The method it calls, e.g. "action_ask_approval".
+    #[serde(default)]
+    pub method: Option<String>,
+    /// When it is hidden, as an Odoo expression, e.g. "state != 'draft'".
+    #[serde(default)]
+    pub invisible: Option<String>,
+    /// What a click does, e.g. "state = 'to_approve', activity for the team leader".
+    #[serde(default)]
+    pub action: Option<String>,
+    /// More rule lines if needed.
     #[serde(default)]
     pub lines: Vec<String>,
 }
@@ -158,7 +167,23 @@ pub struct NewField {
     /// Field type, e.g. "date", "many2one (res.partner)".
     #[serde(rename = "type")]
     pub field_type: String,
-    /// One more short line if really needed, e.g. "read-only after confirmation".
+    /// Its rules, each optional, written as Odoo expressions: e.g. required
+    /// "state == 'submitted'", default "today", invisible "state == 'draft'",
+    /// readonly "state != 'draft'", domain "[('purchase_ok', '=', True)]", compute
+    /// "price_unit * product_qty".
+    #[serde(default)]
+    pub required: Option<String>,
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default)]
+    pub invisible: Option<String>,
+    #[serde(default)]
+    pub readonly: Option<String>,
+    #[serde(default)]
+    pub domain: Option<String>,
+    #[serde(default)]
+    pub compute: Option<String>,
+    /// One more short line if really needed, e.g. "auto fill: from [project_id]".
     pub extra: Option<String>,
 }
 
@@ -349,7 +374,39 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
                 })
         })
         .collect();
+    // A column a note points at may be hidden by default (optional): show it, so
+    // the note lands on it without the AI having to know.
+    let shows: Vec<crate::proto::ProtoShow> = plan
+        .sections
+        .iter()
+        .flat_map(|s| &s.screens)
+        .filter(|screen| !screen.page.starts_with("model:"))
+        .filter_map(|screen| Some((screen.model.clone().filter(|m| !m.is_empty())?, screen)))
+        .flat_map(|(model, screen)| {
+            screen.notes.iter().filter_map(move |n| {
+                let anchor = n.anchor.as_deref()?;
+                let (kind, field) = anchor.split_once(':')?;
+                let field = field.trim();
+                (matches!(kind, "column" | "cell")
+                    && !field.is_empty()
+                    && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                .then(|| crate::proto::ProtoShow {
+                    model: model.clone(),
+                    field: field.to_string(),
+                })
+            })
+        })
+        .collect();
     let proto = plan.prototype.get_or_insert_with(Default::default);
+    for c in shows {
+        if !proto
+            .shows
+            .iter()
+            .any(|p| p.model == c.model && p.field == c.field)
+        {
+            proto.shows.push(c);
+        }
+    }
     for b in buttons {
         if !proto
             .buttons
@@ -426,6 +483,15 @@ pub fn build(
         painted: 0,
         missing: Vec::new(),
         placed_inside: Vec::new(),
+        new_models: plan
+            .prototype
+            .iter()
+            .flat_map(|p| &p.models)
+            .map(|m| {
+                let name = m.technical.clone().unwrap_or_else(|| m.model.clone());
+                (m.model.clone(), format!("[NEW] {name} (\"{}\")", m.label))
+            })
+            .collect(),
     };
     let mut y = 0.0;
     y = b.text(&plan.title, 0.0, y, TITLE, None) + 12.0;
@@ -563,12 +629,15 @@ fn free_spot(
 ) -> Option<((f64, f64), Side)> {
     let (ex, ey, ew, eh) = element;
     let gap = 40.0;
-    let candidates = [
-        ((ex + ew + gap, ey + eh / 2.0 - h / 2.0), Side::Right),
-        ((ex, ey + eh + gap), Side::Bottom),
-        ((ex - gap - w, ey + eh / 2.0 - h / 2.0), Side::Left),
-        ((ex, ey - gap - h), Side::Top),
-    ];
+    // Level with the element first, then shifted up or down by a note's height.
+    let mut candidates = Vec::new();
+    for shift in [0.0, -1.0, 1.0, -2.0, 2.0] {
+        let y = ey + eh / 2.0 - h / 2.0 + shift * (h + 12.0);
+        candidates.push(((ex + ew + gap, y), Side::Right));
+        candidates.push(((ex - gap - w, y), Side::Left));
+    }
+    candidates.push(((ex, ey + eh + gap), Side::Bottom));
+    candidates.push(((ex, ey - gap - h), Side::Top));
     let hits = |r: &(f64, f64, f64, f64), (x, y): (f64, f64)| {
         let m = 6.0;
         x < r.0 + r.2 + m && x + w > r.0 - m && y < r.1 + r.3 + m && y + h > r.1 - m
@@ -607,6 +676,8 @@ struct Builder<'a> {
     missing: Vec<String>,
     /// Notes put on purpose inside a screenshot's empty space.
     placed_inside: Vec<String>,
+    /// New models: prototype name -> how the spec names it.
+    new_models: HashMap<String, String>,
 }
 
 impl Builder<'_> {
@@ -701,11 +772,6 @@ impl Builder<'_> {
             notes.push(Placed::new(text, area, true, color, None, pw, ph));
         }
         for nb in &screen.new_buttons {
-            let kind = if nb.smart {
-                "New Smart Button"
-            } else {
-                "New Button"
-            };
             let area = anchors::locate(&shot.map, &format!("button:{}", nb.label)).ok();
             if area.is_none() {
                 self.missing.push(format!(
@@ -713,11 +779,7 @@ impl Builder<'_> {
                     screen.name, nb.label
                 ));
             }
-            let mut text = format!("{kind} \"{}\"", nb.label);
-            for l in &nb.lines {
-                text.push('\n');
-                text.push_str(l);
-            }
+            let text = button_note(nb);
             let color = self.next_color();
             notes.push(Placed::new(text, area, true, color, None, pw, ph));
         }
@@ -757,7 +819,12 @@ impl Builder<'_> {
             y = self.text(caption, ix, y, BODY, None) + 4.0;
         }
         if let Some(model) = &screen.model {
-            y = self.text(&format!("Model: {model}"), ix, y, SMALL, Some(Color::Blue)) + 6.0;
+            let label = self
+                .new_models
+                .get(model)
+                .cloned()
+                .unwrap_or_else(|| format!("Model: {model}"));
+            y = self.text(&label, ix, y, SMALL, Some(Color::Blue)) + 6.0;
         }
         // Notes about the top of the screen (header buttons, status bar) sit in a row
         // above it, each over what it points at; the screenshot goes below them.
@@ -855,14 +922,22 @@ impl Builder<'_> {
                     &taken,
                 )
             });
-            let side = inside.map_or(n.side, |(_, side)| side);
+            // Else the other side, when it has room level with the element (the left
+            // one only when it exists, so it never reaches into a neighbour screen).
+            let room = |col: usize| free[col] - (cy - LINE / 2.0) <= 60.0;
+            let side = match (inside, n.side) {
+                (Some((_, side)), _) => side,
+                (None, Side::Right) if crowded && room(1) && n.width <= left_width => Side::Left,
+                (None, Side::Left) if crowded && room(0) => Side::Right,
+                (None, side) => side,
+            };
             let (nx, ny) = if let Some(((x, y), _)) = inside {
                 taken.push((x, y, n.width, n.height));
                 (x, y)
             } else {
-                match n.side {
+                match side {
                     Side::Top | Side::Bottom => {
-                        let row = usize::from(n.side == Side::Bottom);
+                        let row = usize::from(side == Side::Bottom);
                         let nx = (cx - n.width / 2.0).max(next_x[row]);
                         next_x[row] = nx + n.width + 30.0;
                         let ny = if row == 0 {
@@ -873,7 +948,7 @@ impl Builder<'_> {
                         (nx, ny)
                     }
                     Side::Left | Side::Right => {
-                        let col = usize::from(n.side == Side::Left);
+                        let col = usize::from(side == Side::Left);
                         let want = if n.area.is_some() {
                             cy - LINE / 2.0
                         } else {
@@ -1085,14 +1160,36 @@ impl Builder<'_> {
         let (arrow, label) = if blocked.is_empty() {
             // Out of the first screen into the gap between the two, along it, then
             // into the next: the label sits in the gap, never on a screenshot.
-            let (via, spot) = if beside {
+            let (start, end, via, spot) = if beside {
                 let gx = (fx + fw + tx) / 2.0;
-                (vec![(gx, p.1), (gx, q.1)], (gx + 8.0, (p.1 + q.1) / 2.0))
-            } else {
-                let gy = (fy + fh + ty) / 2.0;
                 (
-                    vec![(p.0, gy), (q.0, gy)],
-                    (p.0.min(q.0) + 12.0, gy - LINE - 4.0),
+                    start,
+                    end,
+                    vec![(gx, p.1), (gx, q.1)],
+                    (gx + 8.0, (p.1 + q.1) / 2.0),
+                )
+            } else {
+                // One below the other: out sideways to the nearest edge, down the
+                // margin, and in sideways to the target, as in the team's specs; it
+                // never runs through the middle of a screenshot.
+                let left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
+                let mx = if left {
+                    fx.min(tx) - 25.0
+                } else {
+                    (fx + fw).max(tx + tw) + 25.0
+                };
+                let out = |r: (f64, f64, f64, f64)| {
+                    (if left { r.0 - 4.0 } else { r.0 + r.2 + 4.0 }, mid(r).1)
+                };
+                let sp = start_at.map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), out);
+                let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), out);
+                let text_w = link.label.as_deref().map_or(0.0, |t| text_width(t, SMALL));
+                let lx = if left { mx - 10.0 - text_w } else { mx + 10.0 };
+                (
+                    Target::Point(sp.0, sp.1),
+                    Target::Point(ep.0, ep.1),
+                    vec![(mx, sp.1), (mx, ep.1)],
+                    (lx, (sp.1 + ep.1) / 2.0),
                 )
             };
             let (arrow, _) = self.scene.add_flow_via(&start, &via, &end, color, None)?;
@@ -1219,23 +1316,54 @@ fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
 
-/// "New many2one field "Approver" (x_approver_id) from res.users", as in the team's
-/// specs, then its rule lines.
+/// The team's format for a new field: its name and label, then one indented line
+/// per rule that applies.
 fn field_note(f: &NewField) -> String {
     let mut words = f
         .field_type
         .split([' ', '(', ')'])
         .filter(|w| !w.is_empty());
     let kind = words.next().unwrap_or("field");
-    let from = words
-        .next()
-        .map(|m| format!(" from {m}"))
+    let relation = words.next().map(|m| format!(" → {m}")).unwrap_or_default();
+    let mut lines = vec![
+        format!("[NEW] {} (\"{}\")", f.technical, f.label),
+        format!("    type: {kind}{relation}"),
+    ];
+    for (key, value) in [
+        ("required", &f.required),
+        ("default", &f.default),
+        ("invisible", &f.invisible),
+        ("readonly", &f.readonly),
+        ("domain", &f.domain),
+        ("compute", &f.compute),
+        ("", &f.extra),
+    ] {
+        if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+            lines.push(if key.is_empty() {
+                format!("    {v}")
+            } else {
+                format!("    {key}: {v}")
+            });
+        }
+    }
+    lines.join("\n")
+}
+
+/// The same for a new button.
+fn button_note(b: &NewButton) -> String {
+    let kind = if b.smart { "smart button" } else { "button" };
+    let method = b
+        .method
+        .as_deref()
+        .map(|m| format!(" ({m})"))
         .unwrap_or_default();
-    let mut lines = vec![format!(
-        "New {kind} field \"{}\" ({}){from}",
-        f.label, f.technical
-    )];
-    lines.extend(f.extra.clone());
+    let mut lines = vec![format!("[NEW] {kind} \"{}\"{method}", b.label)];
+    for (key, value) in [("invisible", &b.invisible), ("action", &b.action)] {
+        if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
+            lines.push(format!("    {key}: {v}"));
+        }
+    }
+    lines.extend(b.lines.iter().map(|l| format!("    {l}")));
     lines.join("\n")
 }
 
