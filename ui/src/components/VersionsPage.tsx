@@ -119,7 +119,7 @@ export default function VersionsPage() {
                 {d && <small>{downloadText(d)}</small>}
               </div>
               {(inProgress(v.version) || busy[v.version]) && <span className="spinner" aria-hidden="true" />}
-              {!own && canEnterprise && v.community.state === "ready" && v.enterprise.state !== "ready" && (
+              {canEnterprise && v.community.state === "ready" && v.enterprise.state !== "ready" && (
                 <button
                   className="btn btn-small"
                   disabled={!!busy[v.version] || inProgress(v.version)}

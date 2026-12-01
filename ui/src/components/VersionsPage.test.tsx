@@ -294,6 +294,21 @@ describe("VersionsPage", () => {
     expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("17.0", "community");
   });
 
+  it("adds Enterprise next to Community the person already had in their own folder", async () => {
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: true,
+      unreachable: false,
+    });
+    render(<VersionsPage />);
+    // 19.0 is Community from the person's own folder (odev), without Enterprise.
+    const own = await screen.findByRole("group", { name: "Odoo 19.0" });
+    await userEvent.click(await within(own).findByRole("button", { name: "Add Enterprise" }));
+    expect(mocked.downloadOdoo).toHaveBeenCalledWith("19.0", "enterprise");
+    expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("19.0", "community");
+  });
+
   it("offers to connect GitHub, only for downloading", async () => {
     render(<VersionsPage />);
     const github = await screen.findByRole("group", { name: "GitHub" });
