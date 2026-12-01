@@ -65,9 +65,14 @@ function downloadText(d: Download): string {
 export default function VersionsPage() {
   const versions = useOdooVersions();
   const [adding, setAdding] = useState("");
-  const { downloads, download, inProgress } = useOdooDownloads(versions.reload);
+  const { downloads, download, addEnterprise, inProgress } = useOdooDownloads(versions.reload);
   const { busy, error, update, remove, chooseFolders } = useVersionActions(versions.reload);
   const { github, connect } = useGithub();
+  // Enterprise is downloaded only when the GitHub account can read it; the person
+  // may still choose Community only.
+  const [communityOnly, setCommunityOnly] = useState(false);
+  const canEnterprise = !!github?.enterprise;
+  const withEnterprise = canEnterprise && !communityOnly;
 
   const here = new Set(versions.downloaded.map((v) => v.version));
   // Versions being downloaded show in the list right away, before they are here.
@@ -114,6 +119,15 @@ export default function VersionsPage() {
                 {d && <small>{downloadText(d)}</small>}
               </div>
               {(inProgress(v.version) || busy[v.version]) && <span className="spinner" aria-hidden="true" />}
+              {!own && canEnterprise && v.community.state === "ready" && v.enterprise.state !== "ready" && (
+                <button
+                  className="btn btn-small"
+                  disabled={!!busy[v.version] || inProgress(v.version)}
+                  onClick={() => addEnterprise(v.version)}
+                >
+                  Add Enterprise
+                </button>
+              )}
               <button
                 className="btn btn-small"
                 disabled={!!busy[v.version] || inProgress(v.version) || own}
@@ -175,6 +189,13 @@ export default function VersionsPage() {
                 ? "Connected: versions can be downloaded and are updated every week."
                 : "Optional: only needed to download versions. A window shows a code for github.com/login/device."}
             </small>
+            {github?.connected && (
+              <small>
+                {github.enterprise
+                  ? "Odoo Enterprise: this account has access."
+                  : "Odoo Enterprise: no access with this account. Only Community can be downloaded (ask Odoo to give this GitHub account access to odoo/enterprise)."}
+              </small>
+            )}
           </div>
           {github && !github.connected && (
             <button className="btn btn-small" disabled={!github.installed} onClick={connect}>
@@ -200,17 +221,35 @@ export default function VersionsPage() {
           <div className="settings-row">
             <div className="settings-row-text">
               <span>Download now</span>
-              <small>
-                Community, then Enterprise if your GitHub account has access. Or use a folder you already have
-                (e.g. from odev).
-              </small>
+              <small>Or use a folder you already have (e.g. from odev).</small>
+              <div className="edition-choice" role="radiogroup" aria-label="Editions to download">
+                <label>
+                  <input
+                    type="radio"
+                    name="editions"
+                    checked={withEnterprise}
+                    disabled={!canEnterprise}
+                    onChange={() => setCommunityOnly(false)}
+                  />
+                  Community + Enterprise
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="editions"
+                    checked={!withEnterprise}
+                    onChange={() => setCommunityOnly(true)}
+                  />
+                  Community only
+                </label>
+              </div>
             </div>
             <VersionPicker versions={addable} value={adding} onChange={setAdding} />
             <button
               className="btn btn-small"
               disabled={!adding}
               onClick={() => {
-                download(adding);
+                download(adding, withEnterprise);
                 setAdding("");
               }}
             >

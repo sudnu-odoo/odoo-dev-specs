@@ -8,8 +8,14 @@ export type DownloadStep = {
   progress: number | null;
   message: string;
 };
-/** A version being downloaded: each edition's step; `listed` once the list was refreshed. */
-export type Download = Partial<Record<Edition, DownloadStep>> & { listed?: boolean };
+/**
+ * A version being downloaded: each edition's step; `withEnterprise` when Enterprise
+ * follows Community; `listed` once the list was refreshed.
+ */
+export type Download = Partial<Record<Edition, DownloadStep>> & {
+  withEnterprise?: boolean;
+  listed?: boolean;
+};
 
 const STARTING: DownloadStep = { state: "starting", progress: null, message: "" };
 const failed = (e: unknown): DownloadStep => ({ state: "failed", progress: null, message: String(e) });
@@ -17,8 +23,8 @@ const isOver = (s?: DownloadStep) => !!s && s.state !== "starting" && s.state !=
 
 /**
  * Downloads started from the app: Community first (Odoo runs from it), then
- * Enterprise, each with the progress the app reports; then `reload` once, so the
- * list shows the version.
+ * Enterprise when asked, each with the progress the app reports; or Enterprise alone
+ * for a version that has only Community. Then `reload` once, so the list shows it.
  */
 export function useOdooDownloads(reload: () => Promise<void> | void) {
   const [downloads, setDownloads] = useState<Record<string, Download>>({});
@@ -40,11 +46,13 @@ export function useOdooDownloads(reload: () => Promise<void> | void) {
 
   useEffect(() => {
     for (const [version, d] of Object.entries(downloads)) {
-      if (d.community?.state === "done" && !d.enterprise) {
+      if (d.withEnterprise && d.community?.state === "done" && !d.enterprise) {
         change(version, { enterprise: STARTING });
         api.downloadOdoo(version, "enterprise").catch((e) => change(version, { enterprise: failed(e) }));
       }
-      const over = isOver(d.community) && (d.community?.state !== "done" || isOver(d.enterprise));
+      const over = d.community
+        ? isOver(d.community) && (d.community.state !== "done" || !d.withEnterprise || isOver(d.enterprise))
+        : isOver(d.enterprise);
       if (over && !d.listed) {
         change(version, { listed: true });
         reload();
@@ -53,9 +61,18 @@ export function useOdooDownloads(reload: () => Promise<void> | void) {
   }, [downloads, change, reload]);
 
   const download = useCallback(
-    (version: string) => {
-      change(version, { community: STARTING, enterprise: undefined, listed: false });
+    (version: string, withEnterprise = true) => {
+      change(version, { community: STARTING, enterprise: undefined, withEnterprise, listed: false });
       api.downloadOdoo(version, "community").catch((e) => change(version, { community: failed(e) }));
+    },
+    [change],
+  );
+
+  /** Enterprise alone, for a version that already has Community. */
+  const addEnterprise = useCallback(
+    (version: string) => {
+      change(version, { community: undefined, enterprise: STARTING, withEnterprise: true, listed: false });
+      api.downloadOdoo(version, "enterprise").catch((e) => change(version, { enterprise: failed(e) }));
     },
     [change],
   );
@@ -66,5 +83,5 @@ export function useOdooDownloads(reload: () => Promise<void> | void) {
     return !!d && [d.community, d.enterprise].some((s) => s && !isOver(s));
   };
 
-  return { downloads, download, inProgress };
+  return { downloads, download, addEnterprise, inProgress };
 }

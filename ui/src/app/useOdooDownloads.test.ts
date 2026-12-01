@@ -48,6 +48,30 @@ describe("useOdooDownloads", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it("downloads Community only when asked, without trying Enterprise", async () => {
+    const reload = vi.fn(async () => {});
+    const { result } = renderHook(() => useOdooDownloads(reload));
+    await waitFor(() => expect(mocked.onSetupProgress).toHaveBeenCalled());
+    act(() => result.current.download("18.0", false));
+    send("community:18.0", "done");
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("18.0", "enterprise");
+    expect(result.current.downloads["18.0"].enterprise).toBeUndefined();
+  });
+
+  it("adds Enterprise to a version that has only Community", async () => {
+    const reload = vi.fn(async () => {});
+    const { result } = renderHook(() => useOdooDownloads(reload));
+    await waitFor(() => expect(mocked.onSetupProgress).toHaveBeenCalled());
+    act(() => result.current.addEnterprise("17.0"));
+    expect(mocked.downloadOdoo).toHaveBeenCalledWith("17.0", "enterprise");
+    expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("17.0", "community");
+    expect(result.current.inProgress("17.0")).toBe(true);
+    send("enterprise:17.0", "done");
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(result.current.inProgress("17.0")).toBe(false);
+  });
+
   it("stops after Community when it fails, and says why", async () => {
     mocked.downloadOdoo.mockRejectedValueOnce("GitHub refused");
     const reload = vi.fn(async () => {});

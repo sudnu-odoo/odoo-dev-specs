@@ -33,6 +33,12 @@ const ready = { state: "ready", linked: false } as const;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocked.githubStatus.mockResolvedValue({
+    installed: true,
+    connected: false,
+    enterprise: false,
+    unreachable: false,
+  });
   mocked.odooVersions.mockResolvedValue({
     downloadsFolder: "/home/me/odoo-versions",
     downloaded: [
@@ -148,7 +154,14 @@ describe("VersionsPage", () => {
   });
 
   it("downloads Community then Enterprise, showing each one's progress until it is ready", async () => {
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: true,
+      unreachable: false,
+    });
     render(<VersionsPage />);
+    expect(await screen.findByRole("radio", { name: "Community + Enterprise" })).toBeChecked();
     await choose("18.0", ["18.0"]);
     await userEvent.click(screen.getByRole("button", { name: "Download" }));
     expect(mocked.downloadOdoo).toHaveBeenCalledWith("18.0", "community");
@@ -201,6 +214,84 @@ describe("VersionsPage", () => {
     const add = screen.getByRole("button", { name: "Download" }).parentElement!;
     await userEvent.click(within(add).getByRole("button", { name: "Use a folder…" }));
     expect(mocked.useOdooFolder).toHaveBeenCalledWith("18.0", "community", "/home/me/odoo-18");
+  });
+
+  it("says whether the GitHub account can download Odoo Enterprise", async () => {
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: true,
+      unreachable: false,
+    });
+    const { unmount } = render(<VersionsPage />);
+    const github = await screen.findByRole("group", { name: "GitHub" });
+    await waitFor(() => expect(github).toHaveTextContent("Odoo Enterprise: this account has access"));
+    unmount();
+
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: false,
+      unreachable: false,
+    });
+    render(<VersionsPage />);
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "GitHub" })).toHaveTextContent(
+        "Odoo Enterprise: no access with this account",
+      ),
+    );
+    // Then only Community can be downloaded.
+    const enterprise = await screen.findByRole("radio", { name: "Community + Enterprise" });
+    expect(enterprise).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Community only" })).toBeChecked();
+  });
+
+  it("downloads Community only when chosen", async () => {
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: true,
+      unreachable: false,
+    });
+    render(<VersionsPage />);
+    await choose("18.0");
+    await userEvent.click(await screen.findByRole("radio", { name: "Community only" }));
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(mocked.downloadOdoo).toHaveBeenCalledWith("18.0", "community");
+    act(() =>
+      progress({ key: "community:18.0", task: { state: "done", progress: null, message: "Ready." } }),
+    );
+    await waitFor(() => expect(mocked.odooVersions).toHaveBeenCalledTimes(2));
+    expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("18.0", "enterprise");
+  });
+
+  it("adds Enterprise to a downloaded version that has only Community", async () => {
+    mocked.githubStatus.mockResolvedValue({
+      installed: true,
+      connected: true,
+      enterprise: true,
+      unreachable: false,
+    });
+    mocked.odooVersions.mockResolvedValue({
+      downloadsFolder: "/home/me/odoo-versions",
+      downloaded: [
+        {
+          version: "17.0",
+          community: ready,
+          enterprise: { state: "missing" },
+          updated: Date.now(),
+          sizeBytes: 1024 ** 3,
+          communityPath: "/home/me/odoo-versions/17.0/odoo",
+          enterprisePath: null,
+          pythonReady: true,
+        },
+      ],
+    });
+    render(<VersionsPage />);
+    const row = await screen.findByRole("group", { name: "Odoo 17.0" });
+    await userEvent.click(await within(row).findByRole("button", { name: "Add Enterprise" }));
+    expect(mocked.downloadOdoo).toHaveBeenCalledWith("17.0", "enterprise");
+    expect(mocked.downloadOdoo).not.toHaveBeenCalledWith("17.0", "community");
   });
 
   it("offers to connect GitHub, only for downloading", async () => {

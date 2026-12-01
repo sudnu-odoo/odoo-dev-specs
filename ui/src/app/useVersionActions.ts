@@ -60,7 +60,12 @@ export function useVersionActions(reload: () => Promise<void>) {
 
 /** Whether downloading from GitHub is possible; checked again when the person comes back. */
 export function useGithub() {
-  const [github, setGithub] = useState<{ installed: boolean; connected: boolean } | null>(null);
+  const [github, setGithub] = useState<{
+    installed: boolean;
+    connected: boolean;
+    enterprise: boolean;
+    unreachable?: boolean;
+  } | null>(null);
   useEffect(() => {
     const check = () => api.githubStatus().then(setGithub, () => {});
     check();
