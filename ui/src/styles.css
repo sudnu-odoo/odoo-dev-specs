@@ -1037,23 +1037,8 @@ dialog.modal .settings-panel {
   font-size: var(--fs-xs);
   color: var(--muted);
 }
-.edition-choice {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-top: 6px;
-  font-size: var(--fs-xs);
-}
-.edition-choice label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-.edition-choice input:disabled + *,
-.edition-choice label:has(input:disabled) {
-  color: var(--muted);
-  cursor: not-allowed;
+.settings-actions {
+  justify-content: flex-end;
 }
 .settings-muted {
   color: var(--muted);

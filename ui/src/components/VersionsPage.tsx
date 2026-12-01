@@ -193,7 +193,7 @@ export default function VersionsPage() {
               <small>
                 {github.enterprise
                   ? "Odoo Enterprise: this account has access."
-                  : "Odoo Enterprise: no access with this account. Only Community can be downloaded (ask Odoo to give this GitHub account access to odoo/enterprise)."}
+                  : "Odoo Enterprise: no access with this account, so only Community can be downloaded."}
               </small>
             )}
           </div>
@@ -218,55 +218,69 @@ export default function VersionsPage() {
         ) : addable.length === 0 ? (
           <div className="settings-row settings-muted">Every version Odoo publishes is here.</div>
         ) : (
-          <div className="settings-row">
-            <div className="settings-row-text">
-              <span>Download now</span>
-              <small>Or use a folder you already have (e.g. from odev).</small>
-              <div className="edition-choice" role="radiogroup" aria-label="Editions to download">
-                <label>
-                  <input
-                    type="radio"
-                    name="editions"
-                    checked={withEnterprise}
-                    disabled={!canEnterprise}
-                    onChange={() => setCommunityOnly(false)}
-                  />
+          <>
+            <div className="settings-row">
+              <div className="settings-row-text">
+                <span>Version</span>
+                <small>
+                  Downloaded from GitHub, or taken from a folder you already have (e.g. from odev).
+                </small>
+              </div>
+              <VersionPicker versions={addable} value={adding} onChange={setAdding} />
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-text">
+                <span>Editions</span>
+                <small>
+                  {canEnterprise
+                    ? "Enterprise needs Community: both are downloaded, one after the other."
+                    : "Enterprise needs a GitHub account with access to Odoo Enterprise."}
+                </small>
+              </div>
+              <div className="segmented" role="radiogroup" aria-label="Editions to download">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={withEnterprise}
+                  disabled={!canEnterprise}
+                  onClick={() => setCommunityOnly(false)}
+                >
                   Community + Enterprise
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="editions"
-                    checked={!withEnterprise}
-                    onChange={() => setCommunityOnly(true)}
-                  />
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!withEnterprise}
+                  onClick={() => setCommunityOnly(true)}
+                >
                   Community only
-                </label>
+                </button>
               </div>
             </div>
-            <VersionPicker versions={addable} value={adding} onChange={setAdding} />
-            <button
-              className="btn btn-small"
-              disabled={!adding}
-              onClick={() => {
-                download(adding, withEnterprise);
-                setAdding("");
-              }}
-            >
-              Download
-            </button>
-            <button
-              className="btn btn-small"
-              disabled={!adding}
-              onClick={async () => {
-                const version = adding;
-                setAdding("");
-                await chooseFolders(version);
-              }}
-            >
-              Use a folder…
-            </button>
-          </div>
+            <div className="settings-row settings-actions">
+              <button
+                className="btn btn-small"
+                disabled={!adding}
+                onClick={async () => {
+                  const version = adding;
+                  setAdding("");
+                  await chooseFolders(version);
+                }}
+              >
+                Use a folder…
+              </button>
+              <button
+                className="btn btn-small btn-primary"
+                disabled={!adding}
+                onClick={() => {
+                  download(adding, withEnterprise);
+                  setAdding("");
+                }}
+              >
+                Download
+              </button>
+            </div>
+          </>
         )}
       </div>
     </>
