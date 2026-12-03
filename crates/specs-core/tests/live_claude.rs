@@ -507,3 +507,63 @@ async fn real_claude_maps_an_attached_client_report() {
     )
     .unwrap();
 }
+
+/// Any request, to try the skill by hand: SPEC_PROMPT is the request, SPEC_ANSWER
+/// what to say if the assistant asks first, SPEC_OUT where to save the drawing.
+#[tokio::test]
+#[ignore = "calls the real Claude Code; run by hand with SPEC_PROMPT, SPEC_ANSWER and SPEC_OUT"]
+async fn real_claude_specs_a_request_given_by_hand() {
+    let (Ok(prompt), Ok(out)) = (std::env::var("SPEC_PROMPT"), std::env::var("SPEC_OUT")) else {
+        return;
+    };
+    let answer = std::env::var("SPEC_ANSWER").unwrap_or_else(|_| "Please draw the spec.".into());
+    let hosting = std::env::var("SPEC_HOSTING").unwrap_or_else(|_| "online".into());
+    let mcp =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/specs-mcp");
+    let runtime = odoo_runtime::runtime::Runtime::new(
+        odoo_runtime::runtime::Runtime::default_root(),
+        Default::default(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::new(dir.path());
+    ws.create_project("P").unwrap();
+    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    ws.set_hosting("P", &id, Some(&hosting)).unwrap();
+    ws.set_version("P", &id, Some("19.0")).unwrap();
+    let claude = ClaudeConfig {
+        diagram_tools: Some(mcp),
+        runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
+        read_dirs: runtime.source_dirs_for("19.0"),
+        model: None,
+        effort: None,
+        ..real_claude()
+    };
+    let built = |ws: &Workspace| {
+        ws.read_transcript("P", &id).unwrap().iter().any(
+            |e| matches!(e, TranscriptEntry::Tool { name, .. } if name.ends_with("spec_build")),
+        )
+    };
+    let started = std::time::Instant::now();
+    let mut done = turn(&ws, &id, &claude, &prompt).await;
+    for _ in 0..2 {
+        if built(&ws)
+            || !matches!(
+                done,
+                ChatEvent::Finished {
+                    is_error: false,
+                    ..
+                }
+            )
+        {
+            break;
+        }
+        done = turn(&ws, &id, &claude, &answer).await;
+    }
+    runtime.stop_all().unwrap();
+    for e in ws.read_transcript("P", &id).unwrap() {
+        eprintln!("{e:?}");
+    }
+    eprintln!("took {:?}; finished: {done:?}", started.elapsed());
+    std::fs::write(&out, ws.read_scene("P", &id).unwrap()).unwrap();
+    assert!(built(&ws));
+}
