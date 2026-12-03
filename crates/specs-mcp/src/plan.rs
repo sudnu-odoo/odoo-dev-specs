@@ -713,6 +713,24 @@ impl Placed {
     }
 }
 
+/// The open pop-up `a` is on, if any.
+fn dialog_around(map: &[crate::browser::Element], a: anchors::Area) -> Option<anchors::Area> {
+    map.iter()
+        .find(|e| e.kind == "dialog" && e.name == "dialog")
+        .filter(|d| {
+            a.x >= d.x - 1.0
+                && a.y >= d.y - 1.0
+                && a.x + a.w <= d.x + d.w + 1.0
+                && a.y + a.h <= d.y + d.h + 1.0
+        })
+        .map(|d| anchors::Area {
+            x: d.x,
+            y: d.y,
+            w: d.w,
+            h: d.h,
+        })
+}
+
 /// How far (canvas units) a note above the screenshot may slide sideways from the
 /// button it points at before its arrow would cut across the screen.
 const MAX_TOP_DRIFT: f64 = 400.0;
@@ -812,6 +830,10 @@ struct Builder<'a> {
     /// apart.
     ports: Vec<(f64, f64)>,
 }
+
+/// How far a link may run inside a screen to reach its element; farther, it stops
+/// at the screen's border, level with the outlined element.
+const MAX_LINK_INSIDE: f64 = 150.0;
 
 /// How far apart two arrows running side by side are.
 const LANE_GAP: f64 = 22.0;
@@ -1188,12 +1210,15 @@ impl Builder<'_> {
             }
             bottom = bottom.max(self.bottom(&id));
             let Some(a) = n.area else { continue };
+            // Something on a pop-up: the arrow stops at the pop-up's border, level
+            // with it, instead of crossing the pop-up (it is outlined anyway).
+            let edge = dialog_around(&shot.map, a).unwrap_or(a);
             let (tx, ty) = match side {
                 _ if n.spilled => (a.x + a.w / 2.0, a.y),
-                Side::Top => (a.x + a.w / 2.0, a.y),
-                Side::Bottom => (a.x + a.w / 2.0, a.y + a.h),
-                Side::Left => (a.x, a.y + a.h / 2.0),
-                Side::Right => (a.x + a.w, a.y + a.h / 2.0),
+                Side::Top => (a.x + a.w / 2.0, edge.y),
+                Side::Bottom => (a.x + a.w / 2.0, edge.y + edge.h),
+                Side::Left => (edge.x, a.y + a.h / 2.0),
+                Side::Right => (edge.x + edge.w, a.y + a.h / 2.0),
             };
             let tip = Target::OnImage {
                 image: image.clone(),
@@ -1340,10 +1365,19 @@ impl Builder<'_> {
             // Side by side: from the element's right side (or the screen's right edge)
             // to the target's left side (or the next screen's left edge).
             let (sx, sy) = start_at.map_or((fx + fw + 6.0, fy + fh / 2.0), |r| {
-                (r.0 + r.2 + 4.0, mid(r).1)
+                if fx + fw - (r.0 + r.2) > MAX_LINK_INSIDE {
+                    (fx + fw + 6.0, mid(r).1)
+                } else {
+                    (r.0 + r.2 + 4.0, mid(r).1)
+                }
             });
-            let (ex, ey) =
-                end_at.map_or((tx - 6.0, sy.clamp(ty, ty + th)), |r| (r.0 - 4.0, mid(r).1));
+            let (ex, ey) = end_at.map_or((tx - 6.0, sy.clamp(ty, ty + th)), |r| {
+                if r.0 - tx > MAX_LINK_INSIDE {
+                    (tx - 6.0, mid(r).1)
+                } else {
+                    (r.0 - 4.0, mid(r).1)
+                }
+            });
             let ((sx, sy), (ex, ey)) = (self.free_port((sx, sy)), self.free_port((ex, ey)));
             (Target::Point(sx, sy), Target::Point(ex, ey))
         } else {
@@ -1391,11 +1425,30 @@ impl Builder<'_> {
                 // margin, and in sideways to the target, as in the team's specs; it
                 // never runs through the middle of a screenshot.
                 let left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
-                let out = |r: (f64, f64, f64, f64)| {
-                    (if left { r.0 - 4.0 } else { r.0 + r.2 + 4.0 }, mid(r).1)
+                // Out of an element to the screen's edge; from deep inside the
+                // screen, from the edge itself (the element is outlined), so the
+                // arrow does not run across the screen.
+                let out = |r: (f64, f64, f64, f64), img: (f64, f64, f64, f64)| {
+                    let (edge, inner) = if left {
+                        (img.0, r.0)
+                    } else {
+                        (img.0 + img.2, r.0 + r.2)
+                    };
+                    let x = if (inner - edge).abs() > MAX_LINK_INSIDE {
+                        edge
+                    } else {
+                        inner
+                    };
+                    (if left { x - 4.0 } else { x + 4.0 }, mid(r).1)
                 };
-                let sp = start_at.map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), out);
-                let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), out);
+                let from_img = (fx, fy, fw, fh);
+                let to_img = (tx, ty, tw, th);
+                let sp = start_at.map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), |r| {
+                    out(r, from_img)
+                });
+                let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), |r| {
+                    out(r, to_img)
+                });
                 let (sp, ep) = (self.free_port(sp), self.free_port(ep));
                 let mx = if left {
                     self.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)

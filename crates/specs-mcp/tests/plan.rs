@@ -1175,3 +1175,107 @@ fn method_report_and_group_names_are_flagged_but_field_names_are_fine() {
     assert!(w.contains("group_discount_per_so_line"), "{w}");
     assert!(!w.contains("x_department_id"), "{w}");
 }
+
+/// How far each arrow runs across the screenshot (canvas units).
+fn across_image(all: &[serde_json::Value]) -> Vec<f64> {
+    let img = all.iter().find(|e| e["type"] == "image").unwrap();
+    let n = |e: &serde_json::Value, k: &str| e[k].as_f64().unwrap();
+    let (x0, y0) = (n(img, "x"), n(img, "y"));
+    let (x1, y1) = (x0 + n(img, "width"), y0 + n(img, "height"));
+    all.iter()
+        .filter(|e| e["type"] == "arrow")
+        .map(|a| {
+            let p: Vec<(f64, f64)> = a["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| {
+                    (
+                        n(a, "x") + q[0].as_f64().unwrap(),
+                        n(a, "y") + q[1].as_f64().unwrap(),
+                    )
+                })
+                .collect();
+            p.windows(2)
+                .map(|w| {
+                    let len = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+                    (0..100)
+                        .filter(|i| {
+                            let t = *i as f64 / 100.0;
+                            let (x, y) = (
+                                w[0].0 + (w[1].0 - w[0].0) * t,
+                                w[0].1 + (w[1].1 - w[0].1) * t,
+                            );
+                            x > x0 && x < x1 && y > y0 && y < y1
+                        })
+                        .count() as f64
+                        * len
+                        / 100.0
+                })
+                .sum()
+        })
+        .collect()
+}
+
+#[test]
+fn a_note_about_a_pop_up_points_at_its_border() {
+    let mut shot = quotation();
+    shot.map.push(el(
+        "dialog",
+        "dialog",
+        "Approval needed",
+        300.0,
+        250.0,
+        840.0,
+        300.0,
+    ));
+    shot.map
+        .push(el("dialog", "", "Ok", 700.0, 500.0, 60.0, 30.0));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1",
+            "notes": [{"anchor": "dialog:Ok", "lines": ["Shown when Confirm is clicked"]}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let across = across_image(&live(&scene));
+    assert!(across.iter().all(|d| *d < 350.0), "{across:?}");
+}
+
+#[test]
+fn a_link_from_deep_inside_a_screen_leaves_from_its_border() {
+    let shot = || {
+        let mut s = quotation();
+        s.map
+            .push(el("field", "x_mid", "Mid", 620.0, 500.0, 120.0, 24.0));
+        s
+    };
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "one", "page": "/odoo/sales/1"},
+            {"name": "two", "page": "/odoo/sales/1"}]}],
+        "links": [{"from": "one", "from_anchor": "field:x_mid", "to": "two", "to_anchor": "field:x_mid", "label": "copied"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let shots: HashMap<String, ShotData> =
+        [("one".to_string(), shot()), ("two".to_string(), shot())]
+            .into_iter()
+            .collect();
+    build(&mut scene, &p, &shots).unwrap();
+    let all = live(&scene);
+    for img in all.iter().filter(|e| e["type"] == "image") {
+        let only: Vec<serde_json::Value> = all
+            .iter()
+            .filter(|e| e["type"] != "image" || e["id"] == img["id"])
+            .cloned()
+            .collect();
+        let across = across_image(&only);
+        assert!(across.iter().all(|d| *d < 200.0), "{across:?}");
+    }
+}
