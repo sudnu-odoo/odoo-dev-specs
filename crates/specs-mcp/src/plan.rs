@@ -319,6 +319,23 @@ fn plain(lines: &[String]) -> Result<()> {
         let expression = ["==", "!=", ">=", "<=", " > ", " < ", "[(", "('", "&&", "||"]
             .iter()
             .any(|op| line.contains(op));
+        let lower = line.to_lowercase();
+        if let Some(words) = [
+            "automation rule",
+            "server action",
+            "scheduled action",
+            "odoo online",
+            "odoo.sh",
+            "base_automation",
+            "ir.actions",
+        ]
+        .iter()
+        .find(|w| lower.contains(*w))
+        {
+            anyhow::bail!(
+                "\"{line}\" says how it is built ({words}): the drawing shows what the user sees and does. Say how it is built in the chat."
+            );
+        }
         let internal = line
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
             .find(|w| {
@@ -713,6 +730,29 @@ impl Placed {
     }
 }
 
+/// A box on the canvas: x, y, width, height.
+type Rect = (f64, f64, f64, f64);
+/// A straight line on the canvas, from one point to another.
+type Segment = ((f64, f64), (f64, f64));
+
+/// Whether the straight line a-b passes through the box (no margin).
+fn through_box(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+    (1..50).any(|i| {
+        let t = f64::from(i) / 50.0;
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        x > r.0 && x < r.0 + r.2 && y > r.1 && y < r.1 + r.3
+    })
+}
+
+/// Whether the straight line a-b passes through the box.
+fn through(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+    (1..50).any(|i| {
+        let t = f64::from(i) / 50.0;
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        x > r.0 - 4.0 && x < r.0 + r.2 + 4.0 && y > r.1 - 4.0 && y < r.1 + r.3 + 4.0
+    })
+}
+
 /// The open pop-up `a` is on, if any.
 fn dialog_around(map: &[crate::browser::Element], a: anchors::Area) -> Option<anchors::Area> {
     map.iter()
@@ -738,7 +778,7 @@ const MAX_TOP_DRIFT: f64 = 400.0;
 /// Many header buttons with notes do not fit in one row above the screenshot: the
 /// later ones would slide far from their button and their arrows cut across the
 /// screen. Those go to the nearest side column instead, level with the header.
-fn spill_crowded_top_notes(notes: &mut [Placed], scale: f64, pw: f64) {
+fn spill_crowded_top_notes(notes: &mut [Placed], scale: f64) {
     let mut top: Vec<usize> = (0..notes.len())
         .filter(|&i| notes[i].side == Side::Top && notes[i].area.is_some())
         .collect();
@@ -750,11 +790,9 @@ fn spill_crowded_top_notes(notes: &mut [Placed], scale: f64, pw: f64) {
         let ideal = cx * scale - n.width / 2.0;
         let nx = ideal.max(next);
         if nx - ideal > MAX_TOP_DRIFT {
-            n.side = if cx < pw / 2.0 {
-                Side::Left
-            } else {
-                Side::Right
-            };
+            // The ones that do not fit are the right-most: from the right side
+            // their arrows pass over no other button.
+            n.side = Side::Right;
             n.spilled = true;
         } else {
             next = nx + n.width + 30.0;
@@ -771,6 +809,8 @@ fn free_spot(
     image: (f64, f64, f64, f64),
     obstacles: &[(f64, f64, f64, f64)],
     taken: &[(f64, f64, f64, f64)],
+    arrows: &[Segment],
+    corridors: &[Rect],
 ) -> Option<((f64, f64), Side)> {
     let (ex, ey, ew, eh) = element;
     let gap = 40.0;
@@ -787,13 +827,33 @@ fn free_spot(
         let m = 6.0;
         x < r.0 + r.2 + m && x + w > r.0 - m && y < r.1 + r.3 + m && y + h > r.1 - m
     };
-    candidates.into_iter().find(|&((x, y), _)| {
+    candidates.into_iter().find(|&((x, y), side)| {
+        // Where its arrow will end: the element's edge on the note's side.
+        let tip = match side {
+            Side::Right => (ex + ew, ey + eh / 2.0),
+            Side::Left => (ex, ey + eh / 2.0),
+            Side::Bottom => (ex + ew / 2.0, ey + eh),
+            Side::Top => (ex + ew / 2.0, ey),
+        };
         x >= image.0 + 8.0
             && y >= image.1 + 8.0
             && x + w <= image.0 + image.2 - 8.0
             && y + h <= image.1 + image.3 - 8.0
             && !obstacles.iter().any(|r| hits(r, (x, y)))
             && !taken.iter().any(|r| hits(r, (x, y)))
+            // Not on an arrow already drawn, and its own arrow over no other note.
+            && !arrows.iter().any(|&(a, b)| through(a, b, (x, y, w, h)))
+            && {
+                let own = ((x + w / 2.0, y + h / 2.0), tip);
+                !taken.iter().any(|r| through(own.0, own.1, *r))
+                    && !corridors.iter().any(|r| through_box(own.0, own.1, *r))
+                    && crossing_arrows(
+                        &std::iter::once(vec![own.0, own.1])
+                            .chain(arrows.iter().map(|a| vec![a.0, a.1]))
+                            .collect::<Vec<_>>(),
+                    )
+                    .is_empty()
+            }
     })
 }
 
@@ -1021,7 +1081,7 @@ impl Builder<'_> {
                 ph,
             ));
         }
-        spill_crowded_top_notes(&mut notes, scale, pw);
+        spill_crowded_top_notes(&mut notes, scale);
         let on = |side: Side| notes.iter().filter(move |n| n.side == side);
         let left_width = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
         let ix = if left_width > 0.0 {
@@ -1074,7 +1134,23 @@ impl Builder<'_> {
         notes.sort_by(|a, b| a.order().total_cmp(&b.order()));
         let mut next_x = [x, x]; // [top row, bottom row]
         let mut free = [iy, iy]; // [right column, left column]
-        let mut spill_top = [f64::INFINITY; 2];
+                                 // Header notes moved to the right side: the right-most button's note lowest,
+                                 // each one further left above it, so their arrows do not cross.
+        let mut spill_y: HashMap<usize, f64> = HashMap::new();
+        let mut spilled: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].spilled).collect();
+        spilled.sort_by(|&a, &b| {
+            let cx = |i: usize| notes[i].center().map_or(0.0, |c| c.0);
+            cx(b).total_cmp(&cx(a))
+        });
+        let mut above = f64::INFINITY;
+        for i in spilled {
+            let n = &notes[i];
+            let want = n.area.map_or(iy, |a| iy + a.y * scale) - n.height - 8.0;
+            let y = want.min(above - n.height - 12.0);
+            above = y;
+            spill_y.insert(i, y);
+        }
+        let mut bends = [0usize; 2];
         // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
         // top of the right column.
         let failed = shot.map.iter().any(|e| e.text.starts_with("popup-failed"));
@@ -1128,7 +1204,21 @@ impl Builder<'_> {
             })
             .collect();
         let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
-        for n in &notes {
+        let mut inside_arrows: Vec<((f64, f64), (f64, f64))> = Vec::new();
+        // Where the arrows of side notes will run (from their element out to the
+        // screenshot's edge): a note put inside the screenshot keeps out of them.
+        let corridors: Vec<Option<(f64, f64, f64, f64)>> = notes
+            .iter()
+            .map(|n| {
+                let e = on_canvas(n.area?);
+                match n.side {
+                    Side::Right => Some((e.0 + e.2, e.1, ix + iw - (e.0 + e.2), e.3)),
+                    Side::Left => Some((ix, e.1, e.0 - ix, e.3)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (i, n) in notes.iter().enumerate() {
             let (cx, cy) = n
                 .center()
                 .map_or((0.0, 0.0), |(cx, cy)| (ix + cx * scale, iy + cy * scale));
@@ -1141,13 +1231,25 @@ impl Builder<'_> {
                     Side::Right => free[0] - (cy - LINE / 2.0) > 60.0,
                     Side::Left => free[1] - (cy - LINE / 2.0) > 60.0,
                 };
+            let others: Vec<(f64, f64, f64, f64)> = corridors
+                .iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .filter_map(|(_, c)| *c)
+                .collect();
             let inside = n.area.filter(|_| crowded).and_then(|a| {
                 free_spot(
                     on_canvas(a),
                     (n.width, n.height),
                     (ix, iy, iw, ih),
-                    &obstacles,
+                    &obstacles
+                        .iter()
+                        .chain(others.iter())
+                        .copied()
+                        .collect::<Vec<_>>(),
                     &taken,
+                    &inside_arrows,
+                    &others,
                 )
             });
             // Else the other side, when it has room level with the element (the left
@@ -1161,6 +1263,16 @@ impl Builder<'_> {
             };
             let (nx, ny) = if let Some(((x, y), _)) = inside {
                 taken.push((x, y, n.width, n.height));
+                if let Some(a) = n.area {
+                    let e = on_canvas(a);
+                    let tip = match side {
+                        Side::Right => (e.0 + e.2, e.1 + e.3 / 2.0),
+                        Side::Left => (e.0, e.1 + e.3 / 2.0),
+                        Side::Bottom => (e.0 + e.2 / 2.0, e.1 + e.3),
+                        Side::Top => (e.0 + e.2 / 2.0, e.1),
+                    };
+                    inside_arrows.push(((x + n.width / 2.0, y + n.height / 2.0), tip));
+                }
                 (x, y)
             } else {
                 match side {
@@ -1180,14 +1292,10 @@ impl Builder<'_> {
                         let ny = match n.area {
                             // A header note: above the button's top, so its arrow
                             // runs over the header, not through it.
-                            Some(a) if n.spilled => {
-                                // Each next one (a button further along) goes above
-                                // the last, so their arrows do not cross.
-                                let ny = (iy + a.y * scale - n.height - 8.0)
-                                    .min(spill_top[col] - n.height - 12.0);
-                                spill_top[col] = ny;
-                                ny
-                            }
+                            Some(a) if n.spilled => spill_y
+                                .get(&i)
+                                .copied()
+                                .unwrap_or(iy + a.y * scale - n.height - 8.0),
                             Some(_) => (cy - LINE / 2.0).max(free[col]),
                             None => free[col],
                         };
@@ -1225,8 +1333,32 @@ impl Builder<'_> {
                 x: tx,
                 y: ty,
             };
+            // A note in a side column pushed below its element (others took the
+            // spot level with it): out level with its first line, along its own
+            // lane in the gap, then in level with the element. The first pushed
+            // note's lane is nearest the notes, so the arrows never cross.
+            let (_, tip_y) = self.on_image(&image, tx, ty)?;
+            let first_line = ny + LINE / 2.0;
+            let pushed = inside.is_none()
+                && !n.spilled
+                && matches!(side, Side::Left | Side::Right)
+                && (first_line - tip_y).abs() > 12.0;
+            let via = if pushed {
+                let col = usize::from(side == Side::Left);
+                let k = bends[col] as f64;
+                bends[col] += 1;
+                let step = (NOTES_GAP - 16.0) / 6.0;
+                let lane = if side == Side::Right {
+                    (nx - 8.0 - k * step).max(ix + iw + 6.0)
+                } else {
+                    (nx + n.width + 8.0 + k * step).min(ix - 6.0)
+                };
+                vec![(lane, first_line), (lane, tip_y)]
+            } else {
+                Vec::new()
+            };
             self.made
-                .push(self.scene.add_pointer(&id, &tip, Some(n.color))?);
+                .push(self.scene.add_pointer_via(&id, &via, &tip, Some(n.color))?);
             if n.outline {
                 let corner = Target::OnImage {
                     image: image.clone(),
@@ -1315,12 +1447,9 @@ impl Builder<'_> {
             );
         };
         let color = self.next_color();
-        if link.from_anchor.is_none() && link.to_anchor.is_none() {
-            let arrow = self.scene.add_arrow(&from, &to, link.label.as_deref())?;
-            self.scene.style_line(&arrow, color, true)?;
-            self.made.push(arrow);
-            return Ok(());
-        }
+        // Screen to screen (no element named): dashed, routed like the others so
+        // it never cuts across notes.
+        let whole = link.from_anchor.is_none() && link.to_anchor.is_none();
         // From an element of one screen (the button clicked, a field copied) to the
         // next screen or to an element of it (the status, the field filled): both are
         // outlined and the arrow runs from one to the other, as in a mapping.
@@ -1424,31 +1553,60 @@ impl Builder<'_> {
                 // One below the other: out sideways to the nearest edge, down the
                 // margin, and in sideways to the target, as in the team's specs; it
                 // never runs through the middle of a screenshot.
-                let left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
                 // Out of an element to the screen's edge; from deep inside the
                 // screen, from the edge itself (the element is outlined), so the
                 // arrow does not run across the screen.
-                let out = |r: (f64, f64, f64, f64), img: (f64, f64, f64, f64)| {
-                    let (edge, inner) = if left {
-                        (img.0, r.0)
-                    } else {
-                        (img.0 + img.2, r.0 + r.2)
-                    };
-                    let x = if (inner - edge).abs() > MAX_LINK_INSIDE {
-                        edge
-                    } else {
-                        inner
-                    };
-                    (if left { x - 4.0 } else { x + 4.0 }, mid(r).1)
-                };
                 let from_img = (fx, fy, fw, fh);
                 let to_img = (tx, ty, tw, th);
-                let sp = start_at.map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), |r| {
-                    out(r, from_img)
-                });
-                let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), |r| {
-                    out(r, to_img)
-                });
+                let route = |this: &Self, left: bool| {
+                    let out = |r: (f64, f64, f64, f64), img: (f64, f64, f64, f64)| {
+                        let (edge, inner) = if left {
+                            (img.0, r.0)
+                        } else {
+                            (img.0 + img.2, r.0 + r.2)
+                        };
+                        let x = if (inner - edge).abs() > MAX_LINK_INSIDE {
+                            edge
+                        } else {
+                            inner
+                        };
+                        (if left { x - 4.0 } else { x + 4.0 }, mid(r).1)
+                    };
+                    let sp = start_at
+                        .map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), |r| {
+                            out(r, from_img)
+                        });
+                    let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), |r| {
+                        out(r, to_img)
+                    });
+                    let mx = if left {
+                        this.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)
+                    } else {
+                        this.free_lane((fx + fw).max(tx + tw) + 25.0, LANE_GAP, sp.1, ep.1, None)
+                    };
+                    (sp, ep, mx)
+                };
+                // The nearest side, unless the other one crosses fewer notes.
+                let near_left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
+                let texts: Vec<(f64, f64, f64, f64)> = self
+                    .made
+                    .iter()
+                    .filter(|id| self.scene.is_text(id))
+                    .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
+                    .collect();
+                let hits = |(sp, ep, mx): ((f64, f64), (f64, f64), f64)| {
+                    let path = [sp, (mx, sp.1), (mx, ep.1), ep];
+                    texts
+                        .iter()
+                        .filter(|r| path.windows(2).any(|w| through(w[0], w[1], **r)))
+                        .count()
+                };
+                let left = if hits(route(self, !near_left)) < hits(route(self, near_left)) {
+                    !near_left
+                } else {
+                    near_left
+                };
+                let (sp, ep, _) = route(self, left);
                 let (sp, ep) = (self.free_port(sp), self.free_port(ep));
                 let mx = if left {
                     self.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)
@@ -1479,6 +1637,9 @@ impl Builder<'_> {
             ));
             return Ok(());
         };
+        if whole {
+            self.scene.style_line(&arrow, color, true)?;
+        }
         self.made.push(arrow);
         self.made.extend(label);
         Ok(())
@@ -1572,6 +1733,50 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        // Texts, arrows through them, arrows crossing, notes on top of each other.
+        let texts: Vec<(&str, String, Rect)> = els
+            .iter()
+            .filter(|e| e["type"] == "text")
+            .map(|e| {
+                (
+                    e["id"].as_str().unwrap_or_default(),
+                    e["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(30)
+                        .collect(),
+                    (num(e, "x"), num(e, "y"), num(e, "width"), num(e, "height")),
+                )
+            })
+            .collect();
+        let starts: Vec<&str> = els
+            .iter()
+            .filter(|e| e["type"] == "arrow")
+            .map(|e| e["startBinding"]["elementId"].as_str().unwrap_or_default())
+            .collect();
+        for (points, own) in arrows.iter().zip(&starts) {
+            for (id, text, r) in &texts {
+                let inner = (r.0 + 3.0, r.1 + 3.0, r.2 - 6.0, r.3 - 6.0);
+                if id != own && points.windows(2).any(|w| through_box(w[0], w[1], inner)) {
+                    found.push(format!("An arrow runs through the text \"{text}\": move that note (`side`) or point at another element."));
+                }
+            }
+        }
+        if !crossing_arrows(&arrows).is_empty() {
+            found.push("Two arrows cross: order the notes like what they point at, or set a note's `side`.".to_string());
+        }
+        for (i, a) in texts.iter().enumerate() {
+            for b in &texts[i + 1..] {
+                let (p, q) = (a.2, b.2);
+                if p.0 < q.0 + q.2 && q.0 < p.0 + p.2 && p.1 < q.1 + q.3 && q.1 < p.1 + p.3 {
+                    found.push(format!(
+                        "The texts \"{}\" and \"{}\" overlap: shorten one or move it (`side`).",
+                        a.1, b.1
+                    ));
+                }
+            }
+        }
         if !overlapping_arrows(&arrows).is_empty() {
             found.push("Two arrows run on the same line: point the notes or links at different elements, or set a note's `side`.".to_string());
         }
@@ -1618,6 +1823,28 @@ pub fn overlapping_arrows(arrows: &[Vec<(f64, f64)>]) -> Vec<(usize, usize)> {
                 })
             });
             if along {
+                found.push((i, j));
+            }
+        }
+    }
+    found
+}
+
+/// Pairs of arrows (given as their points) that cross each other.
+pub fn crossing_arrows(arrows: &[Vec<(f64, f64)>]) -> Vec<(usize, usize)> {
+    let turn = |p: (f64, f64), q: (f64, f64), r: (f64, f64)| {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    };
+    let cross = |a: (f64, f64), b: (f64, f64), c: (f64, f64), d: (f64, f64)| {
+        turn(a, b, c) * turn(a, b, d) < -1e-6 && turn(c, d, a) * turn(c, d, b) < -1e-6
+    };
+    let mut found = Vec::new();
+    for i in 0..arrows.len() {
+        for j in i + 1..arrows.len() {
+            let hit = arrows[i]
+                .windows(2)
+                .any(|s| arrows[j].windows(2).any(|t| cross(s[0], s[1], t[0], t[1])));
+            if hit {
                 found.push((i, j));
             }
         }

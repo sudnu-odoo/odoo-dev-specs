@@ -219,6 +219,7 @@ mod tests {
             "guides/spec-patterns.md",
             "[NEW] Approver (x_approver), many2one to res.users",
             "never method, report, group or setting names",
+            "never how it is built",
             "never code",
             "Reply in the language of the user's latest message",
             "Build the whole spec with one spec_build call",

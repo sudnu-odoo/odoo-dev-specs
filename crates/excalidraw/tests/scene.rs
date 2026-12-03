@@ -676,3 +676,35 @@ fn texts_are_told_apart_from_other_elements() {
     assert!(!s.is_text(&o));
     assert!(!s.is_text("nope"));
 }
+
+#[test]
+fn a_pointer_can_turn_corners_on_its_way() {
+    let (mut s, img) = scene_with_screenshot();
+    let note = s.add_text("New", at(700.0, 400.0), None, None);
+    let id = s
+        .add_pointer_via(
+            &note,
+            &[(650.0, 410.0), (650.0, 250.0)],
+            &Target::OnImage {
+                image: img,
+                x: 400.0,
+                y: 100.0,
+            },
+            None,
+        )
+        .unwrap();
+    let a = element(&s, &id);
+    let (x0, y0) = (a["x"].as_f64().unwrap(), a["y"].as_f64().unwrap());
+    let pts: Vec<(f64, f64)> = a["points"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| (x0 + p[0].as_f64().unwrap(), y0 + p[1].as_f64().unwrap()))
+        .collect();
+    assert_eq!(pts.len(), 4);
+    assert_eq!(pts[1], (650.0, 410.0));
+    assert_eq!(pts[2], (650.0, 250.0));
+    assert!((pts[3].0 - 300.0).abs() < 0.01 && (pts[3].1 - 250.0).abs() < 0.01);
+    assert!(a["roundness"].is_null(), "sharp corners");
+    assert_eq!(a["startBinding"]["elementId"], note.as_str());
+}

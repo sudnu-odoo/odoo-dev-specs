@@ -92,7 +92,7 @@ fn sample() -> SpecPlan {
     plan(json!({
         "title": "Delivery deadline on quotations",
         "need": "Sales want to promise a delivery date on each quotation.",
-        "context": ["Odoo Online 19.0", "Customers ask for a date before they sign."],
+        "context": ["Customers ask for a date before they sign."],
         "version": "19.0",
         "modules": ["sale_management"],
         "sections": [
@@ -677,9 +677,9 @@ fn no_arrow_is_drawn_round_a_screenshot_in_the_way() {
 }
 
 #[test]
-fn the_build_reports_arrows_that_cross_a_screenshot() {
-    // A plain link from the first to the third screen of a row is drawn straight: it
-    // crosses the middle screenshot, and the build says so, to be fixed.
+fn a_plain_link_over_another_screen_is_reported_not_drawn() {
+    // A plain link from the first to the third screen of a row would cross the
+    // middle screenshot: it is not drawn, and the build says so, to be fixed.
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "horizontal": true, "screens": [
@@ -691,10 +691,7 @@ fn the_build_reports_arrows_that_cross_a_screenshot() {
     let mut scene = Scene::parse(EMPTY).unwrap();
     let report = build(&mut scene, &p, &shots(&["a", "b", "c"])).unwrap();
     assert!(
-        report
-            .warnings
-            .iter()
-            .any(|w| w.contains("crosses screenshot b")),
+        report.warnings.iter().any(|w| w.contains("is not drawn")),
         "{:?}",
         report.warnings
     );
@@ -740,11 +737,12 @@ fn notes_spread_around_the_screenshot_without_overlapping() {
     let iy = image["y"].as_f64().unwrap();
     let bottom = iy + image["height"].as_f64().unwrap();
     let x_of = |t: &str| find_text(&all, t)["x"].as_f64().unwrap();
-    // Reject's note would slide too far right of its button: it goes to the left
-    // side, above the buttons.
+    // Reject's note would slide too far right of its button: it goes to the right
+    // side, above the buttons, where its arrow passes over no other button.
     let reject = find_text(&all, "New Button \"Reject\"");
     let ix = image["x"].as_f64().unwrap();
-    assert!(reject["x"].as_f64().unwrap() + reject["width"].as_f64().unwrap() < ix);
+    let iw = image["width"].as_f64().unwrap();
+    assert!(reject["x"].as_f64().unwrap() > ix + iw);
     assert!(reject["y"].as_f64().unwrap() + reject["height"].as_f64().unwrap() < iy + 120.0);
     for t in ["Confirm hidden", "New Button \"Ask\""] {
         let n = find_text(&all, t);
@@ -839,8 +837,8 @@ fn a_crowded_note_goes_in_empty_space_inside_the_screenshot() {
         &[("a".to_string(), shot)].into_iter().collect(),
     )
     .unwrap();
-    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let all = live(&scene);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let image = all.iter().find(|e| e["type"] == "image").unwrap();
     let right_edge = image["x"].as_f64().unwrap() + image["width"].as_f64().unwrap();
     let inside = (0..6)
@@ -1278,4 +1276,173 @@ fn a_link_from_deep_inside_a_screen_leaves_from_its_border() {
         let across = across_image(&only);
         assert!(across.iter().all(|d| *d < 200.0), "{across:?}");
     }
+}
+
+#[test]
+fn notes_pushed_below_their_field_reach_it_without_crossing_other_notes() {
+    // Four fields close together on the right: their notes stack down the right
+    // column, lower than their fields.
+    let mut shot = quotation();
+    let names = ["x_a", "x_b", "x_c", "x_d"];
+    for (i, n) in names.iter().enumerate() {
+        shot.map.push(el(
+            "field",
+            n,
+            n,
+            900.0,
+            400.0 + i as f64 * 30.0,
+            200.0,
+            24.0,
+        ));
+    }
+    let notes: Vec<_> = names
+        .iter()
+        .map(|n| json!({"anchor": format!("field:{n}"), "lines": [format!("{n} first line"), "second line", "third line"]}))
+        .collect();
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": notes}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let all = live(&scene);
+    let texts: Vec<&serde_json::Value> = all.iter().filter(|e| e["type"] == "text").collect();
+    let n = |e: &serde_json::Value, k: &str| e[k].as_f64().unwrap();
+    let arrows: Vec<&serde_json::Value> = all.iter().filter(|e| e["type"] == "arrow").collect();
+    for a in &arrows {
+        let pts: Vec<(f64, f64)> = a["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| {
+                (
+                    n(a, "x") + q[0].as_f64().unwrap(),
+                    n(a, "y") + q[1].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        let own = a["startBinding"]["elementId"].clone();
+        for t in texts.iter().filter(|t| t["id"] != own) {
+            let hit = pts.windows(2).any(|w| {
+                (1..50).any(|i| {
+                    let f = i as f64 / 50.0;
+                    let (x, y) = (
+                        w[0].0 + (w[1].0 - w[0].0) * f,
+                        w[0].1 + (w[1].1 - w[0].1) * f,
+                    );
+                    x > n(t, "x") + 2.0
+                        && x < n(t, "x") + n(t, "width") - 2.0
+                        && y > n(t, "y") + 2.0
+                        && y < n(t, "y") + n(t, "height") - 2.0
+                })
+            });
+            assert!(
+                !hit,
+                "an arrow runs through {} {} {}: {}",
+                t["text"], t["x"], t["y"], a["points"]
+            );
+        }
+    }
+    let lines: Vec<Vec<(f64, f64)>> = arrows
+        .iter()
+        .map(|a| {
+            a["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| {
+                    (
+                        n(a, "x") + q[0].as_f64().unwrap(),
+                        n(a, "y") + q[1].as_f64().unwrap(),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    assert!(
+        specs_mcp::plan::crossing_arrows(&lines).is_empty(),
+        "arrows cross"
+    );
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[test]
+fn crossing_arrows_are_found() {
+    use specs_mcp::plan::crossing_arrows;
+    let a = vec![(0.0, 0.0), (100.0, 100.0)];
+    let b = vec![(0.0, 100.0), (100.0, 0.0)];
+    let c = vec![(200.0, 0.0), (300.0, 0.0)];
+    assert_eq!(crossing_arrows(&[a.clone(), b]), vec![(0, 1)]);
+    assert!(crossing_arrows(&[a, c]).is_empty());
+}
+
+#[test]
+fn a_link_takes_the_side_where_it_crosses_no_note() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "one", "page": "/odoo/sales/1"},
+            {"name": "two", "page": "/odoo/sales/1",
+             "notes": [{"anchor": "field:validity_date", "lines": ["Expiration: a note level with the field"]}]}]}],
+        "links": [{"from": "one", "from_anchor": "action_confirm", "to": "two", "to_anchor": "field:validity_date"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(&mut scene, &p, &shots(&["one", "two"])).unwrap();
+    let all = live(&scene);
+    let n = |e: &serde_json::Value, k: &str| e[k].as_f64().unwrap();
+    let note = find_text(&all, "Expiration: a note");
+    for a in all
+        .iter()
+        .filter(|e| e["type"] == "arrow" && e["startBinding"].is_null())
+    {
+        let pts: Vec<(f64, f64)> = a["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|q| {
+                (
+                    n(a, "x") + q[0].as_f64().unwrap(),
+                    n(a, "y") + q[1].as_f64().unwrap(),
+                )
+            })
+            .collect();
+        let hit = pts.windows(2).any(|w| {
+            (1..50).any(|i| {
+                let f = i as f64 / 50.0;
+                let (x, y) = (
+                    w[0].0 + (w[1].0 - w[0].0) * f,
+                    w[0].1 + (w[1].1 - w[0].1) * f,
+                );
+                x > n(note, "x")
+                    && x < n(note, "x") + n(note, "width")
+                    && y > n(note, "y")
+                    && y < n(note, "y") + n(note, "height")
+            })
+        });
+        assert!(!hit, "the link runs through the note");
+    }
+}
+
+#[test]
+fn how_it_is_built_stays_out_of_the_drawing() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "text": ["Automation rule on sale.order when it is confirmed"],
+            "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": [
+                {"lines": ["A server action posts the message"]},
+                {"lines": ["Works on Odoo Online"]},
+                {"lines": ["Blocked until the manager approves"]}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &p, &shots(&["a"])).unwrap();
+    let w = report.warnings.join("\n");
+    for words in ["Automation rule", "server action", "Odoo Online"] {
+        assert!(w.contains(words), "{words}: {w}");
+    }
+    assert!(!w.contains("Blocked until"), "{w}");
 }

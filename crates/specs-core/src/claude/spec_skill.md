@@ -65,7 +65,7 @@ Before designing a spec (not for a quick question), read `guides/lessons.md` onc
 
 ## What a good spec looks like
 
-The reader is a business analyst and a developer who knows Odoo. Show, do not tell: every step is a screenshot (the button clicked, the pop-up, the next state, the menu opened), linked by arrows; text only says what a screen cannot. Section text is one or two short lines.
+The reader is a business analyst and a developer who knows Odoo. Show, do not tell: every step is a screenshot (the button clicked, the pop-up, the next state, the menu opened), linked by arrows; text only says what a screen cannot. Section text is one or two short lines. The drawing shows what the user sees and does, never how it is built: no automation rules, server actions, scheduled actions or hosting ("Odoo Online") in it; that goes in your chat answer.
 
 Technical names everywhere in notes, so the developer can code it: an existing field is written `Label (field_name)`, a new one `New many2one field "Label" (field_name) from model`, a formula with field names (`qty_invoiced > qty_received`), a button with its method when it exists.
 
@@ -96,7 +96,7 @@ Where the rule applies and what else it touches (from the impact check) go in yo
 ## Spec sections, in this order
 
 1. Title + one-line need.
-2. Business context (3 to 5 short lines): why the client needs it, and its hosting.
+2. Business context (3 to 5 short lines): why the client needs it. Not the hosting.
 3. AS-IS (when existing behaviour changes).
 4. TO-BE: one numbered section per requirement, flow or case ("1. Approval flow", "2. CASE: second purchase request").
 5. Test cases: "<role>: <action> -> <expected result>", including restricted and privileged users and corner cases; usually 5 to 10.

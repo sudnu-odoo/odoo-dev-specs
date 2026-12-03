@@ -320,16 +320,45 @@ impl Scene {
     /// Annotation arrow from a note (or any element) to a spot, e.g. a field on a
     /// screenshot. Red unless another colour is given. Returns the arrow id.
     pub fn add_pointer(&mut self, from: &str, to: &Target, color: Option<Color>) -> Result<String> {
+        self.add_pointer_via(from, &[], to, color)
+    }
+
+    /// Like [`Scene::add_pointer`], through these corners on the way (canvas
+    /// points), so it can go round other notes.
+    pub fn add_pointer_via(
+        &mut self,
+        from: &str,
+        via: &[(f64, f64)],
+        to: &Target,
+        color: Option<Color>,
+    ) -> Result<String> {
         let r = Rect::of(
             self.find_live(from)
                 .with_context(|| format!("There is no element with id {from}."))?,
         );
         let (tx, ty) = self.resolve(to)?;
-        let (sx, sy) = edge_towards(r, (tx, ty));
-        let mut arrow = base("arrow", sx, sy, (tx - sx).abs(), (ty - sy).abs());
-        arrow["points"] = json!([[0.0, 0.0], [tx - sx, ty - sy]]);
+        let (sx, sy) = edge_towards(r, via.first().copied().unwrap_or((tx, ty)));
+        let path: Vec<(f64, f64)> = std::iter::once((sx, sy))
+            .chain(via.iter().copied())
+            .chain(std::iter::once((tx, ty)))
+            .collect();
+        let (minx, maxx) = path
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let (miny, maxy) = path
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+        let mut arrow = base("arrow", sx, sy, maxx - minx, maxy - miny);
+        arrow["points"] = json!(path
+            .iter()
+            .map(|(x, y)| [x - sx, y - sy])
+            .collect::<Vec<_>>());
         arrow["strokeColor"] = json!(color.unwrap_or(Color::Red).stroke());
-        arrow["roundness"] = json!({ "type": 2 });
+        arrow["roundness"] = if via.is_empty() {
+            json!({ "type": 2 })
+        } else {
+            Value::Null
+        };
         arrow["startBinding"] = json!({ "elementId": from, "focus": 0, "gap": ARROW_GAP });
         arrow["endBinding"] = Value::Null;
         arrow["startArrowhead"] = Value::Null;
