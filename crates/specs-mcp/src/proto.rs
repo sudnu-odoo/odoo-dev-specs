@@ -316,7 +316,12 @@ const SETUP_JS: &str = r#"(async () => {
       const parent = await parentOf(f.model, type, f.name);
       undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype ' + f.name, model: f.model,
         inherit_id: parent, mode: 'extension', priority: 99,
-        arch: '<xpath expr="//field[@name=\'' + after + '\']" position="after"><field name="' + f.name + '"' +
+        arch: '<xpath expr="' + (type === 'form'
+            // A field inside a row (a date with its reminder): after the whole row,
+            // so the new field gets its own line with its label.
+            ? '(//field[@name=\'' + after + '\'])[1]/parent::div[parent::group] | (//field[@name=\'' + after + '\'])[1]'
+            : '//field[@name=\'' + after + '\']') +
+          '" position="after"><field name="' + f.name + '"' +
           (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
           (type === 'list' ? ' optional="show"' : '') + '/></xpath>' }]));
     };
@@ -559,6 +564,17 @@ mod tests {
             ..Default::default()
         });
         assert!(js.contains("CLEAR-CACHES"));
+    }
+
+    #[test]
+    fn a_new_form_field_goes_after_the_row_its_neighbour_is_in() {
+        let mut f = field("x_deadline", "date");
+        f.after = Some("date_planned".into());
+        let js = setup_js(&Prototype {
+            fields: vec![f],
+            ..Default::default()
+        });
+        assert!(js.contains("/parent::div[parent::group] | "), "{js}");
     }
 
     #[test]

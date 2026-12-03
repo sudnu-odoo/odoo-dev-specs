@@ -199,6 +199,10 @@ pub struct PageShot {
     #[serde(skip)]
     #[schemars(skip)]
     pub scenario: Option<browser::ShotScenario>,
+    /// Set by spec_build when no note points into the chatter.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub hide_chatter: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -580,6 +584,7 @@ impl DiagramServer {
                 },
                 out: self.session_dir.join(format!("screenshots/{stem}.png")),
                 scenario: page.scenario.clone(),
+                hide_chatter: page.hide_chatter,
             })
             .collect();
         let maps = browser::screenshots_prepared(&running.url(), &shots, prepare).await?;
@@ -644,6 +649,7 @@ impl DiagramServer {
                 name: s.name.clone(),
                 width: s.width,
                 height: s.height,
+                hide_chatter: !plan::needs_chatter(&p, s),
                 scenario: s.scenario.as_ref().map(|sc| browser::ShotScenario {
                     model: s.model.clone().unwrap_or_default(),
                     setup: (!sc.steps.is_empty()).then(|| {

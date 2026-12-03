@@ -319,6 +319,28 @@ fn plain(lines: &[String]) -> Result<()> {
         let expression = ["==", "!=", ">=", "<=", " > ", " < ", "[(", "('", "&&", "||"]
             .iter()
             .any(|op| line.contains(op));
+        let internal = line
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '.'))
+            .find(|w| {
+                [
+                    "action_",
+                    "button_",
+                    "print_",
+                    "group_",
+                    "_compute",
+                    "_onchange",
+                ]
+                .iter()
+                .any(|p| w.starts_with(p))
+                    || w.contains(".report_")
+                    || w.contains(".action_")
+                    || w.contains(".group_")
+            });
+        if let Some(name) = internal {
+            anyhow::bail!(
+                "\"{line}\" names \"{name}\": only models and fields keep technical names. Say the button, report or setting by its label."
+            );
+        }
         ensure!(
             !expression,
             "\"{line}\" is a code expression: say it in plain words for consultants and sales (e.g. \"cannot be changed once Approved\", \"only products that can be purchased\"); field names in brackets are fine."
@@ -452,6 +474,26 @@ fn proto_name(technical: &str) -> String {
     } else {
         format!("x_{clean}")
     }
+}
+
+/// Whether a screen's screenshot must show the chatter (activities, messages): only
+/// when a note or a link points into it. Elsewhere it is hidden, so the form takes
+/// the whole width and notes sit next to what they point at instead of their
+/// arrows crossing the chatter.
+pub fn needs_chatter(plan: &SpecPlan, screen: &Screen) -> bool {
+    let into = |a: &str| {
+        let a = a.trim().to_lowercase();
+        a.starts_with("activity:") || a.starts_with("message:") || a.contains("chatter")
+    };
+    screen
+        .notes
+        .iter()
+        .filter_map(|n| n.anchor.as_deref())
+        .any(into)
+        || plan.links.iter().any(|l| {
+            (l.from == screen.name && l.from_anchor.as_deref().is_some_and(into))
+                || (l.to == screen.name && l.to_anchor.as_deref().is_some_and(into))
+        })
 }
 
 pub fn screens(plan: &SpecPlan) -> Vec<&Screen> {
@@ -606,6 +648,9 @@ struct Placed {
     side: Side,
     width: f64,
     height: f64,
+    /// A header note moved to a side column: its arrow still ends on the top of
+    /// the button, not across the header.
+    spilled: bool,
 }
 
 impl Placed {
@@ -650,6 +695,7 @@ impl Placed {
             side,
             width,
             height,
+            spilled: false,
         }
     }
 
@@ -663,6 +709,37 @@ impl Placed {
             (None, _) => f64::INFINITY,
             (Some((cx, _)), Side::Top | Side::Bottom) => cx,
             (Some((_, cy)), _) => cy,
+        }
+    }
+}
+
+/// How far (canvas units) a note above the screenshot may slide sideways from the
+/// button it points at before its arrow would cut across the screen.
+const MAX_TOP_DRIFT: f64 = 400.0;
+
+/// Many header buttons with notes do not fit in one row above the screenshot: the
+/// later ones would slide far from their button and their arrows cut across the
+/// screen. Those go to the nearest side column instead, level with the header.
+fn spill_crowded_top_notes(notes: &mut [Placed], scale: f64, pw: f64) {
+    let mut top: Vec<usize> = (0..notes.len())
+        .filter(|&i| notes[i].side == Side::Top && notes[i].area.is_some())
+        .collect();
+    top.sort_by(|&a, &b| notes[a].order().total_cmp(&notes[b].order()));
+    let mut next = f64::NEG_INFINITY;
+    for i in top {
+        let n = &mut notes[i];
+        let cx = n.center().map_or(0.0, |c| c.0);
+        let ideal = cx * scale - n.width / 2.0;
+        let nx = ideal.max(next);
+        if nx - ideal > MAX_TOP_DRIFT {
+            n.side = if cx < pw / 2.0 {
+                Side::Left
+            } else {
+                Side::Right
+            };
+            n.spilled = true;
+        } else {
+            next = nx + n.width + 30.0;
         }
     }
 }
@@ -922,6 +999,7 @@ impl Builder<'_> {
                 ph,
             ));
         }
+        spill_crowded_top_notes(&mut notes, scale, pw);
         let on = |side: Side| notes.iter().filter(move |n| n.side == side);
         let left_width = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
         let ix = if left_width > 0.0 {
@@ -951,6 +1029,16 @@ impl Builder<'_> {
         } else {
             y
         };
+        // Header notes moved to a side stack upward from the header: keep room for
+        // them so they never reach into the screen above.
+        let spilled_h = |left: bool| {
+            notes
+                .iter()
+                .filter(|n| n.spilled && (n.side == Side::Left) == left)
+                .map(|n| n.height + 12.0)
+                .sum::<f64>()
+        };
+        let iy = iy.max(y + spilled_h(true).max(spilled_h(false)));
         let image = self.scene.add_image(&shot.png, at(ix, iy), Some(width))?;
         self.scene.set_source(&image, &shot.path)?;
         self.made.push(image.clone());
@@ -964,8 +1052,9 @@ impl Builder<'_> {
         notes.sort_by(|a, b| a.order().total_cmp(&b.order()));
         let mut next_x = [x, x]; // [top row, bottom row]
         let mut free = [iy, iy]; // [right column, left column]
-                                 // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
-                                 // top of the right column.
+        let mut spill_top = [f64::INFINITY; 2];
+        // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
+        // top of the right column.
         let failed = shot.map.iter().any(|e| e.text.starts_with("popup-failed"));
         if let Some(popup) = screen
             .scenario
@@ -1066,13 +1155,21 @@ impl Builder<'_> {
                     }
                     Side::Left | Side::Right => {
                         let col = usize::from(side == Side::Left);
-                        let want = if n.area.is_some() {
-                            cy - LINE / 2.0
-                        } else {
-                            free[col]
+                        let ny = match n.area {
+                            // A header note: above the button's top, so its arrow
+                            // runs over the header, not through it.
+                            Some(a) if n.spilled => {
+                                // Each next one (a button further along) goes above
+                                // the last, so their arrows do not cross.
+                                let ny = (iy + a.y * scale - n.height - 8.0)
+                                    .min(spill_top[col] - n.height - 12.0);
+                                spill_top[col] = ny;
+                                ny
+                            }
+                            Some(_) => (cy - LINE / 2.0).max(free[col]),
+                            None => free[col],
                         };
-                        let ny = want.max(free[col]);
-                        free[col] = ny + n.height + 16.0;
+                        free[col] = free[col].max(ny + n.height + 16.0);
                         let nx = if col == 1 {
                             ix - NOTES_GAP - n.width
                         } else {
@@ -1092,6 +1189,7 @@ impl Builder<'_> {
             bottom = bottom.max(self.bottom(&id));
             let Some(a) = n.area else { continue };
             let (tx, ty) = match side {
+                _ if n.spilled => (a.x + a.w / 2.0, a.y),
                 Side::Top => (a.x + a.w / 2.0, a.y),
                 Side::Bottom => (a.x + a.w / 2.0, a.y + a.h),
                 Side::Left => (a.x, a.y + a.h / 2.0),
@@ -1478,66 +1576,54 @@ fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
 
-/// A new field's note, readable by consultants and sales: its label and technical
-/// name, then one line per rule, in plain words.
+/// A new field's note, the team's short format: "[NEW] Approver (x_approver),
+/// many2one to res.users", then one short line per rule in plain words
+/// ("invisible when in Draft", "readonly once Approved").
 fn field_note(f: &NewField) -> String {
-    let mut lines = vec![
-        format!("[NEW] {} ({})", f.label, f.technical),
-        format!("    {}", plain_type(&f.field_type)),
-    ];
+    let mut lines = vec![format!(
+        "[NEW] {} ({}), {}",
+        f.label,
+        f.technical,
+        short_type(&f.field_type)
+    )];
     for (key, value) in [
         ("required", &f.required),
-        ("starts as", &f.default),
-        ("hidden", &f.invisible),
-        ("cannot be changed", &f.readonly),
-        ("only shows", &f.domain),
-        ("calculated", &f.compute),
+        ("default", &f.default),
+        ("invisible", &f.invisible),
+        ("readonly", &f.readonly),
+        ("limited to", &f.domain),
+        ("computed as", &f.compute),
         ("", &f.extra),
     ] {
         if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(if key.is_empty() {
-                format!("    {v}")
-            } else {
-                format!("    {key}: {v}")
-            });
+            lines.push(format!("{key} {}", v.trim()).trim().to_string());
         }
     }
     lines.join("\n")
 }
 
-/// "many2one (res.users)" -> "one record of res.users", "date" -> "a date".
-fn plain_type(field_type: &str) -> String {
+/// "many2one (res.users)" -> "many2one to res.users", "Date" -> "date".
+fn short_type(field_type: &str) -> String {
     let mut words = field_type.split([' ', '(', ')']).filter(|w| !w.is_empty());
     let kind = words.next().unwrap_or("field").to_lowercase();
-    let model = words.next();
-    match (kind.as_str(), model) {
-        ("many2one", Some(m)) => format!("one record of {m}"),
-        ("many2many", Some(m)) => format!("tags from {m}"),
-        ("one2many", Some(m)) => format!("lines of {m}"),
-        ("char", _) => "text".into(),
-        ("text" | "html", _) => "long text".into(),
-        ("integer", _) => "a whole number".into(),
-        ("float", _) => "a number".into(),
-        ("monetary", _) => "an amount".into(),
-        ("boolean", _) => "a checkbox".into(),
-        ("date", _) => "a date".into(),
-        ("datetime", _) => "a date and time".into(),
-        ("selection", _) => "a choice".into(),
-        ("binary", _) => "a file".into(),
-        _ => field_type.to_string(),
+    match words.next() {
+        Some(model) if kind.ends_with("2one") || kind.ends_with("2many") => {
+            format!("{kind} to {model}")
+        }
+        _ => kind,
     }
 }
 
 /// The same for a new button: no method names, they are for the developer's code.
 fn button_note(b: &NewButton) -> String {
-    let kind = if b.smart { "smart button" } else { "button" };
+    let kind = if b.smart { "Smart button" } else { "Button" };
     let mut lines = vec![format!("[NEW] {kind} \"{}\"", b.label)];
-    for (key, value) in [("hidden", &b.invisible), ("does", &b.action)] {
+    for (key, value) in [("invisible", &b.invisible), ("on click:", &b.action)] {
         if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
-            lines.push(format!("    {key}: {v}"));
+            lines.push(format!("{key} {}", v.trim()));
         }
     }
-    lines.extend(b.lines.iter().map(|l| format!("    {l}")));
+    lines.extend(b.lines.iter().cloned());
     lines.join("\n")
 }
 

@@ -476,7 +476,7 @@ fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
     let mut p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
-            "new_buttons": [{"label": "Ask Approval", "after": "action_confirm", "invisible": "except in Draft"}]}]}]
+            "new_buttons": [{"label": "Ask Approval", "after": "action_confirm", "invisible": "unless in Draft"}]}]}]
     }));
     specs_mcp::plan::auto_prototype(&mut p);
     let b = &p.prototype.as_ref().unwrap().buttons;
@@ -506,7 +506,7 @@ fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
     let all = texts(&scene);
     assert!(
         all.iter()
-            .any(|t| t.starts_with("[NEW] button \"Ask Approval\"\n    hidden:")),
+            .any(|t| t == "[NEW] Button \"Ask Approval\"\ninvisible unless in Draft"),
         "{all:?}"
     );
 }
@@ -740,11 +740,13 @@ fn notes_spread_around_the_screenshot_without_overlapping() {
     let iy = image["y"].as_f64().unwrap();
     let bottom = iy + image["height"].as_f64().unwrap();
     let x_of = |t: &str| find_text(&all, t)["x"].as_f64().unwrap();
-    for t in [
-        "Confirm hidden",
-        "New Button \"Ask\"",
-        "New Button \"Reject\"",
-    ] {
+    // Reject's note would slide too far right of its button: it goes to the left
+    // side, above the buttons.
+    let reject = find_text(&all, "New Button \"Reject\"");
+    let ix = image["x"].as_f64().unwrap();
+    assert!(reject["x"].as_f64().unwrap() + reject["width"].as_f64().unwrap() < ix);
+    assert!(reject["y"].as_f64().unwrap() + reject["height"].as_f64().unwrap() < iy + 120.0);
+    for t in ["Confirm hidden", "New Button \"Ask\""] {
         let n = find_text(&all, t);
         assert!(
             n["y"].as_f64().unwrap() + n["height"].as_f64().unwrap() < iy,
@@ -752,7 +754,6 @@ fn notes_spread_around_the_screenshot_without_overlapping() {
         );
     }
     assert!(x_of("Confirm hidden") < x_of("New Button \"Ask\""));
-    assert!(x_of("New Button \"Ask\"") < x_of("New Button \"Reject\""));
     assert!(find_text(&all, "Unit price")["y"].as_f64().unwrap() > bottom);
 }
 
@@ -865,7 +866,7 @@ fn a_new_field_note_lists_its_rules_in_plain_words() {
         "prototype": {"models": [{"model": "x_material_request", "label": "Material Request", "technical": "material.request"}]},
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_material_request/1", "model": "x_material_request",
             "new_fields": [{"near": "x_name", "label": "Request Date", "technical": "request_date", "type": "date",
-                "default": "today", "invisible": "while in Draft", "readonly": "once Approved"}]}]}]
+                "default": "today", "invisible": "when in Draft", "readonly": "once Approved"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     build(
@@ -877,7 +878,7 @@ fn a_new_field_note_lists_its_rules_in_plain_words() {
     let all = texts(&scene);
     assert!(
         all.iter().any(|t| t
-            == "[NEW] Request Date (request_date)\n    a date\n    starts as: today\n    hidden: while in Draft\n    cannot be changed: once Approved"),
+            == "[NEW] Request Date (request_date), date\ndefault today\ninvisible when in Draft\nreadonly once Approved"),
         "{all:?}"
     );
     assert!(
@@ -961,6 +962,10 @@ fn rules_written_as_code_are_flagged_for_plain_words() {
     .unwrap();
     let w = report.warnings.join("\n");
     assert!(w.contains("state != 'draft'"), "{w}");
+    assert!(
+        !w.contains("Request Date"),
+        "the field's own name is fine: {w}"
+    );
     assert!(w.contains("purchase_ok"), "{w}");
     assert!(w.contains("qty_invoiced > qty_received"), "{w}");
 }
@@ -992,7 +997,7 @@ fn a_new_field_type_is_said_in_plain_words() {
     let all = texts(&scene);
     assert!(
         all.iter()
-            .any(|t| t == "[NEW] Approver (x_approver)\n    one record of res.users"),
+            .any(|t| t == "[NEW] Approver (x_approver), many2one to res.users"),
         "{all:?}"
     );
 }
@@ -1077,4 +1082,96 @@ fn links_between_screens_side_by_side_take_their_own_lanes() {
         "{:?}",
         report.warnings
     );
+}
+
+#[test]
+fn header_notes_that_would_drift_far_from_their_button_go_to_a_side_instead() {
+    let mut shot = quotation();
+    let names = ["b1", "b2", "b3", "b4", "b5", "b6"];
+    for (i, n) in names.iter().enumerate() {
+        shot.map.push(el(
+            "button",
+            n,
+            n,
+            150.0 + i as f64 * 100.0,
+            120.0,
+            90.0,
+            30.0,
+        ));
+    }
+    let notes: Vec<_> = names
+        .iter()
+        .map(|n| json!({"anchor": format!("button:{n}"), "lines": [format!("{n}: a rather long note about this button")]}))
+        .collect();
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": notes}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let all = live(&scene);
+    let image = all.iter().find(|e| e["type"] == "image").unwrap();
+    let (iy, ih) = (
+        image["y"].as_f64().unwrap(),
+        image["height"].as_f64().unwrap(),
+    );
+    // The buttons' top, on the canvas: no arrow to them goes lower, so none cuts
+    // through the header or the form.
+    let buttons_top = iy + 120.0 * ih / 900.0;
+    for a in all.iter().filter(|e| e["type"] == "arrow") {
+        let y0 = a["y"].as_f64().unwrap();
+        for q in a["points"].as_array().unwrap() {
+            let y = y0 + q[1].as_f64().unwrap();
+            assert!(
+                y <= buttons_top + 1.0,
+                "an arrow goes down to {y}, buttons at {buttons_top}: {a}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_chatter_is_kept_only_where_a_note_or_link_points_into_it() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "form", "page": "/odoo/sales/1", "notes": [{"anchor": "row:validity_date", "lines": ["x"]}]},
+            {"name": "todo", "page": "/odoo/sales/1", "notes": [{"anchor": "activity:Grant Approval", "lines": ["x"]}]},
+            {"name": "linked", "page": "/odoo/sales/1"}]}],
+        "links": [{"from": "form", "to": "linked", "to_anchor": "message:Approved"}]
+    }));
+    let needs = |name: &str| {
+        let s = specs_mcp::plan::screens(&p)
+            .into_iter()
+            .find(|s| s.name == name)
+            .unwrap();
+        specs_mcp::plan::needs_chatter(&p, s)
+    };
+    assert!(!needs("form"));
+    assert!(needs("todo"));
+    assert!(needs("linked"));
+}
+
+#[test]
+fn method_report_and_group_names_are_flagged_but_field_names_are_fine() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "notes": [
+            {"anchor": "button:action_confirm", "lines": ["Confirm Order (button_confirm)", "hidden unless Approved"]},
+            {"lines": ["Purchase Order PDF (purchase.report_purchaseorder)"]},
+            {"lines": ["Discounts (group_discount_per_so_line)"]},
+            {"lines": ["Department (x_department_id), Total (amount_total)"]}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &p, &shots(&["a"])).unwrap();
+    let w = report.warnings.join("\n");
+    assert!(w.contains("button_confirm"), "{w}");
+    assert!(w.contains("purchase.report_purchaseorder"), "{w}");
+    assert!(w.contains("group_discount_per_so_line"), "{w}");
+    assert!(!w.contains("x_department_id"), "{w}");
 }

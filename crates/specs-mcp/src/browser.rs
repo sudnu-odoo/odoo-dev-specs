@@ -92,6 +92,11 @@ const READY_JS: &str = "(location.pathname.startsWith('/report/') \
     : !!document.querySelector('.o_action_manager > *, .o_home_menu')) \
     && !document.querySelector('.o_loading_indicator, .o_blockUI, .o_loading')";
 
+/// Hides a form's chatter: the sheet then takes the whole width.
+const HIDE_CHATTER_JS: &str = "(() => { const s = document.createElement('style'); \
+    s.textContent = '.o-mail-Form-chatter, .o-mail-ChatterContainer { display: none !important; }'; \
+    document.head.appendChild(s); return 'ok'; })()";
+
 /// Size of the browser window, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Viewport {
@@ -117,6 +122,8 @@ pub struct Shot {
     pub out: PathBuf,
     /// Put a copy of the record in a state first, and/or click a button once open.
     pub scenario: Option<ShotScenario>,
+    /// Hide the chatter, so the form takes the whole width.
+    pub hide_chatter: bool,
 }
 
 /// What to do around one screenshot (see [`crate::scenario`]).
@@ -158,6 +165,7 @@ pub async fn screenshot(base_url: &str, page: &str, viewport: Viewport, out: &Pa
             viewport,
             out: out.into(),
             scenario: None,
+            hide_chatter: false,
         }],
     )
     .await
@@ -392,6 +400,11 @@ async fn capture_one(
                 // The spec draws the pop-up itself instead.
                 problem.get_or_insert(format!("popup-failed: {opened}"));
             }
+        }
+
+        if shot.hide_chatter {
+            let _ = evaluate_settled(tab, HIDE_CHATTER_JS).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
         }
 
         // Positions are read just before and after the screenshot: if the page moved in

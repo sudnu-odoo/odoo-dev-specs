@@ -26,6 +26,13 @@ const FORM: &str = r#"<html><body style="margin:0"><div class="o_action_manager"
 <div class="o_field_widget" name="hidden_one" style="display:none">x</div>
 </div></div></body></html>"#;
 
+/// A form with its chatter beside it.
+const CHATTER: &str = r#"<html><head></head><body style="margin:0"><div class="o_action_manager"><div class="o_view_controller">
+<div class="o_field_widget" name="partner_id" style="position:absolute;left:50px;top:100px;width:200px;height:24px">Azure</div>
+<div class="o-mail-Form-chatter" style="position:absolute;left:600px;top:0;width:300px;height:400px">
+<div class="o-mail-Activity">Grant Approval</div></div>
+</div></div></body></html>"#;
+
 /// A report as /report/html serves it: no Odoo web client around it, and no fields,
 /// so its visible texts are what can be pointed at.
 const REPORT: &str = r#"<html><body style="margin:0"><main><div class="article"><div class="page">
@@ -59,6 +66,8 @@ fn fake_odoo() -> (String, Arc<Mutex<Vec<String>>>) {
             }
             let body = if request.contains(" /after") || request.contains(" /odoo/sales") {
                 AFTER
+            } else if request.contains(" /chatter") {
+                CHATTER
             } else if request.contains(" /form") {
                 FORM
             } else if request.contains(" /alert") {
@@ -165,6 +174,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
         },
         out: out.path().join(name),
         scenario: None,
+        hide_chatter: false,
     };
     let started = std::time::Instant::now();
     let maps = tokio::time::timeout(
@@ -243,6 +253,7 @@ async fn a_page_that_never_loads_fails_instead_of_hanging() {
         viewport: Viewport::default(),
         out: out.path().join(name),
         scenario: None,
+        hide_chatter: false,
     };
     let started = std::time::Instant::now();
     let result = tokio::time::timeout(
@@ -265,6 +276,7 @@ async fn a_dialog_on_the_page_does_not_block_the_screenshots() {
         viewport: Viewport::default(),
         out: out.path().join(name),
         scenario: None,
+        hide_chatter: false,
     };
     tokio::time::timeout(
         Duration::from_secs(60),
@@ -274,4 +286,30 @@ async fn a_dialog_on_the_page_does_not_block_the_screenshots() {
     .expect("hung on the dialog")
     .unwrap();
     assert!(out.path().join("b.png").is_file());
+}
+
+#[tokio::test]
+async fn the_chatter_is_hidden_when_asked() {
+    let (url, _) = fake_odoo();
+    let out = tempfile::tempdir().unwrap();
+    let shot = |name: &str, hide: bool| Shot {
+        page: "/chatter".into(),
+        viewport: Viewport {
+            width: 1000,
+            height: 700,
+        },
+        out: out.path().join(name),
+        scenario: None,
+        hide_chatter: hide,
+    };
+    let maps = tokio::time::timeout(
+        Duration::from_secs(90),
+        screenshots(&url, &[shot("with.png", false), shot("without.png", true)]),
+    )
+    .await
+    .expect("timed out")
+    .unwrap();
+    let has = |i: usize, kind: &str| maps[i].iter().any(|e| e.kind == kind);
+    assert!(has(0, "activity") && has(0, "field"));
+    assert!(!has(1, "activity") && has(1, "field"), "{:?}", maps[1]);
 }
