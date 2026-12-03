@@ -996,3 +996,85 @@ fn a_new_field_type_is_said_in_plain_words() {
         "{all:?}"
     );
 }
+
+/// The vertical runs of every arrow, as (x, y_top, y_bottom).
+fn vertical_runs(all: &[serde_json::Value]) -> Vec<Vec<(f64, f64, f64)>> {
+    all.iter()
+        .filter(|e| e["type"] == "arrow")
+        .map(|a| {
+            let (x0, y0) = (a["x"].as_f64().unwrap(), a["y"].as_f64().unwrap());
+            let pts: Vec<(f64, f64)> = a["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| (x0 + q[0].as_f64().unwrap(), y0 + q[1].as_f64().unwrap()))
+                .collect();
+            pts.windows(2)
+                .filter(|w| (w[0].0 - w[1].0).abs() < 0.5 && (w[0].1 - w[1].1).abs() > 1.0)
+                .map(|w| (w[0].0, w[0].1.min(w[1].1), w[0].1.max(w[1].1)))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn links_down_the_same_margin_take_their_own_lanes() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "draft", "page": "/odoo/sales/1"},
+            {"name": "ready", "page": "/odoo/sales/1"}]}],
+        "links": [
+            {"from": "draft", "from_anchor": "action_confirm", "to": "ready", "to_anchor": "validity_date", "label": "Confirm"},
+            {"from": "draft", "from_anchor": "action_confirm", "to": "ready", "label": "Also"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &p, &shots(&["draft", "ready"])).unwrap();
+    let runs: Vec<(f64, f64, f64)> = vertical_runs(&live(&scene)).into_iter().flatten().collect();
+    for (i, a) in runs.iter().enumerate() {
+        for b in &runs[i + 1..] {
+            let shared = (a.0 - b.0).abs() < 8.0 && a.1 < b.2 && b.1 < a.2;
+            assert!(!shared, "two arrows run on the same line: {a:?} {b:?}");
+        }
+    }
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("same line")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn arrows_running_on_the_same_line_are_found() {
+    use specs_mcp::plan::overlapping_arrows;
+    let down = vec![(0.0, 0.0), (0.0, 100.0)];
+    let beside = vec![(3.0, 50.0), (3.0, 200.0)];
+    let apart = vec![(40.0, 0.0), (40.0, 100.0)];
+    let across = vec![(-50.0, 50.0), (50.0, 50.0)];
+    let along = vec![(10.0, 52.0), (80.0, 52.0)];
+    assert_eq!(overlapping_arrows(&[down.clone(), beside]), vec![(0, 1)]);
+    assert!(overlapping_arrows(&[down.clone(), apart]).is_empty());
+    // Crossing is fine, running along each other is not.
+    assert!(overlapping_arrows(&[down, across.clone()]).is_empty());
+    assert_eq!(overlapping_arrows(&[across, along]), vec![(0, 1)]);
+}
+
+#[test]
+fn links_between_screens_side_by_side_take_their_own_lanes() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "horizontal": true, "screens": [
+            {"name": "draft", "page": "/odoo/sales/1"},
+            {"name": "ready", "page": "/odoo/sales/1"}]}],
+        "links": [
+            {"from": "draft", "from_anchor": "action_confirm", "to": "ready", "to_anchor": "validity_date", "label": "Confirm"},
+            {"from": "draft", "from_anchor": "action_confirm", "to": "ready", "to_anchor": "validity_date", "label": "Again"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &p, &shots(&["draft", "ready"])).unwrap();
+    assert!(
+        !report.warnings.iter().any(|w| w.contains("same line")),
+        "{:?}",
+        report.warnings
+    );
+}

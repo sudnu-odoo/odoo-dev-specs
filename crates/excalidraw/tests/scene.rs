@@ -666,3 +666,13 @@ fn tagged_elements_are_found_again_and_measured_together() {
     assert_eq!((x, y), (0.0, 0.0));
     assert!(w > 100.0 && h > 300.0);
 }
+
+#[test]
+fn texts_are_told_apart_from_other_elements() {
+    let mut s = empty();
+    let t = s.add_text("One", at(0.0, 0.0), None, None);
+    let o = s.add_outline((0.0, 0.0, 10.0, 10.0));
+    assert!(s.is_text(&t));
+    assert!(!s.is_text(&o));
+    assert!(!s.is_text("nope"));
+}

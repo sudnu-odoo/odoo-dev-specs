@@ -659,6 +659,11 @@ impl Scene {
             .collect()
     }
 
+    /// Whether a live element is a text.
+    pub fn is_text(&self, id: &str) -> bool {
+        self.find_live(id).is_some_and(|e| e["type"] == "text")
+    }
+
     /// The box (x, y, width, height) around the given live elements.
     pub fn bounds(&self, ids: &[String]) -> Option<(f64, f64, f64, f64)> {
         let rects: Vec<Rect> = ids

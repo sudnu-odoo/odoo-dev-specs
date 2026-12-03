@@ -531,6 +531,8 @@ pub fn build(
         painted: 0,
         missing: Vec::new(),
         placed_inside: Vec::new(),
+        lanes: Vec::new(),
+        ports: Vec::new(),
         new_models: plan
             .prototype
             .iter()
@@ -726,9 +728,76 @@ struct Builder<'a> {
     placed_inside: Vec<String>,
     /// New models: prototype name -> how the spec names it.
     new_models: HashMap<String, String>,
+    /// Vertical runs taken by link arrows, (x, y_top, y_bottom): the next link
+    /// takes its own lane so arrows never run on top of each other.
+    lanes: Vec<(f64, f64, f64)>,
+    /// Points where link arrows start or end, so two links on one element leave it
+    /// apart.
+    ports: Vec<(f64, f64)>,
 }
 
+/// How far apart two arrows running side by side are.
+const LANE_GAP: f64 = 22.0;
+
 impl Builder<'_> {
+    /// A free x for a vertical run from y0 to y1: from `x`, stepping by `step`
+    /// (outward from the screens), until no other link runs there and no text is
+    /// crossed. `limit` keeps a run between two screens inside their gap.
+    fn free_lane(&self, x: f64, step: f64, y0: f64, y1: f64, limit: Option<f64>) -> f64 {
+        let (y0, y1) = (y0.min(y1), y0.max(y1));
+        let texts: Vec<(f64, f64, f64, f64)> = self
+            .made
+            .iter()
+            .filter(|id| self.scene.is_text(id))
+            .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
+            .collect();
+        let free = |x: f64| {
+            !self
+                .lanes
+                .iter()
+                .any(|l| (l.0 - x).abs() < LANE_GAP - 2.0 && l.1 < y1 && y0 < l.2)
+                && !texts
+                    .iter()
+                    .any(|t| x > t.0 - 6.0 && x < t.0 + t.2 + 6.0 && t.1 < y1 && y0 < t.1 + t.3)
+        };
+        let mut lane = x;
+        for _ in 0..40 {
+            if limit.is_some_and(|l| (lane - l) * step.signum() > 0.0) {
+                break;
+            }
+            if free(lane) {
+                return lane;
+            }
+            lane += step;
+        }
+        // No room: at least do not sit on another link.
+        let mut lane = x;
+        while self
+            .lanes
+            .iter()
+            .any(|l| (l.0 - lane).abs() < LANE_GAP - 2.0 && l.1 < y1 && y0 < l.2)
+        {
+            lane += step;
+        }
+        lane
+    }
+
+    /// `p`, moved down (then up) until no other link starts or ends there.
+    fn free_port(&mut self, p: (f64, f64)) -> (f64, f64) {
+        let used = |q: (f64, f64)| {
+            self.ports
+                .iter()
+                .any(|u| (u.0 - q.0).abs() < 4.0 && (u.1 - q.1).abs() < 8.0)
+        };
+        let port = [0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0]
+            .iter()
+            .map(|d| (p.0, p.1 + d))
+            .find(|q| !used(*q))
+            .unwrap_or(p);
+        self.ports.push(port);
+        port
+    }
+
     /// The colour of the next element.
     fn next_color(&mut self) -> Color {
         self.painted += 1;
@@ -1177,6 +1246,7 @@ impl Builder<'_> {
             });
             let (ex, ey) =
                 end_at.map_or((tx - 6.0, sy.clamp(ty, ty + th)), |r| (r.0 - 4.0, mid(r).1));
+            let ((sx, sy), (ex, ey)) = (self.free_port((sx, sy)), self.free_port((ex, ey)));
             (Target::Point(sx, sy), Target::Point(ex, ey))
         } else {
             // One below the other: from the element's bottom to the target's top.
@@ -1209,7 +1279,9 @@ impl Builder<'_> {
             // Out of the first screen into the gap between the two, along it, then
             // into the next: the label sits in the gap, never on a screenshot.
             let (start, end, via, spot) = if beside {
-                let gx = (fx + fw + tx) / 2.0;
+                let centre = (fx + fw + tx) / 2.0;
+                let gx = self.free_lane(centre, LANE_GAP, p.1, q.1, Some(tx - 8.0));
+                self.lanes.push((gx, p.1.min(q.1), p.1.max(q.1)));
                 (
                     start,
                     end,
@@ -1221,16 +1293,18 @@ impl Builder<'_> {
                 // margin, and in sideways to the target, as in the team's specs; it
                 // never runs through the middle of a screenshot.
                 let left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
-                let mx = if left {
-                    fx.min(tx) - 25.0
-                } else {
-                    (fx + fw).max(tx + tw) + 25.0
-                };
                 let out = |r: (f64, f64, f64, f64)| {
                     (if left { r.0 - 4.0 } else { r.0 + r.2 + 4.0 }, mid(r).1)
                 };
                 let sp = start_at.map_or((if left { fx } else { fx + fw }, fy + fh * 0.9), out);
                 let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), out);
+                let (sp, ep) = (self.free_port(sp), self.free_port(ep));
+                let mx = if left {
+                    self.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)
+                } else {
+                    self.free_lane((fx + fw).max(tx + tw) + 25.0, LANE_GAP, sp.1, ep.1, None)
+                };
+                self.lanes.push((mx, sp.1.min(ep.1), sp.1.max(ep.1)));
                 let text_w = link.label.as_deref().map_or(0.0, |t| text_width(t, SMALL));
                 let lx = if left { mx - 10.0 - text_w } else { mx + 10.0 };
                 (
@@ -1286,6 +1360,7 @@ impl Builder<'_> {
             x > r.0 + 2.0 && x < r.0 + r.2 - 2.0 && y > r.1 + 2.0 && y < r.1 + r.3 - 2.0
         };
         let mut found = Vec::new();
+        let mut arrows: Vec<Vec<(f64, f64)>> = Vec::new();
         for e in &els {
             match e["type"].as_str() {
                 Some("text") => {
@@ -1318,6 +1393,7 @@ impl Builder<'_> {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    arrows.push(points.clone());
                     let (Some(first), Some(last)) = (points.first(), points.last()) else {
                         continue;
                     };
@@ -1345,6 +1421,9 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        if !overlapping_arrows(&arrows).is_empty() {
+            found.push("Two arrows run on the same line: point the notes or links at different elements, or set a note's `side`.".to_string());
+        }
         found.sort();
         found.dedup();
         self.warnings.extend(found);
@@ -1360,6 +1439,41 @@ impl Builder<'_> {
 }
 
 /// About how wide a text is drawn at this size.
+/// Pairs of arrows (given as their points) that run along each other on the same
+/// line for a while, so a reader cannot tell them apart. Crossing is fine.
+pub fn overlapping_arrows(arrows: &[Vec<(f64, f64)>]) -> Vec<(usize, usize)> {
+    // Straight runs: (vertical?, the fixed coordinate, from, to).
+    let runs = |pts: &Vec<(f64, f64)>| -> Vec<(bool, f64, f64, f64)> {
+        pts.windows(2)
+            .filter_map(|w| {
+                let (a, b) = (w[0], w[1]);
+                if (a.0 - b.0).abs() < 0.5 {
+                    Some((true, a.0, a.1.min(b.1), a.1.max(b.1)))
+                } else if (a.1 - b.1).abs() < 0.5 {
+                    Some((false, a.1, a.0.min(b.0), a.0.max(b.0)))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    let all: Vec<_> = arrows.iter().map(runs).collect();
+    let mut found = Vec::new();
+    for i in 0..all.len() {
+        for j in i + 1..all.len() {
+            let along = all[i].iter().any(|a| {
+                all[j].iter().any(|b| {
+                    a.0 == b.0 && (a.1 - b.1).abs() < 8.0 && a.3.min(b.3) - a.2.max(b.2) > 20.0
+                })
+            });
+            if along {
+                found.push((i, j));
+            }
+        }
+    }
+    found
+}
+
 fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
