@@ -337,13 +337,19 @@ impl Runtime {
         demo_data: bool,
     ) -> Result<String> {
         validate_version(version)?;
-        let existing = self
+        let mut candidates: Vec<DatabaseInfo> = self
             .list_databases()?
             .into_iter()
             .filter(|d| d.version == version && d.demo_data == demo_data)
-            .max_by(|a, b| {
-                (a.last_used, a.created_at, &a.name).cmp(&(b.last_used, b.created_at, &b.name))
-            });
+            .collect();
+        candidates.sort_by(|a, b| {
+            (b.last_used, b.created_at, &b.name).cmp(&(a.last_used, a.created_at, &a.name))
+        });
+        // A database with no Odoo in it (an interrupted creation, one made by hand)
+        // would fail every screenshot: skip it.
+        let existing = candidates
+            .into_iter()
+            .find(|d| self.installed_modules(&d.name).is_ok());
         if let Some(db) = existing {
             self.install_missing(&db.name, modules)?;
             return Ok(db.name);

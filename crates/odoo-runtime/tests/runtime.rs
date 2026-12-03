@@ -137,7 +137,10 @@ case "$last" in
     echo "psql $last" >> '{log}'
     new=$(echo "$last" | cut -d'"' -f2); old=$(echo "$last" | cut -d'"' -f4)
     echo "$new" >> '{dbs}'; cp '{d}/modules-'"$old" '{d}/modules-'"$new" 2>/dev/null; exit 0;;
-  *ir_module_module*) cat '{d}/modules-'"$db" 2>/dev/null; exit 0;;
+  *ir_module_module*)
+    # A database with no Odoo in it has no such table.
+    [ -e '{d}/empty-'"$db" ] && {{ echo 'ERROR:  relation "ir_module_module" does not exist' >&2; exit 1; }}
+    cat '{d}/modules-'"$db" 2>/dev/null; exit 0;;
 esac
 cat '{dbs}'"#,
                 d = d.display()
@@ -1009,6 +1012,17 @@ fn an_old_database_without_demo_data_is_not_picked_when_demo_data_is_wanted() {
     // Without demo data, an old one does.
     let plain = env.rt.database_for_version("19.0", &[], false).unwrap();
     assert!(plain.starts_with("specs_19_0_"), "{plain}");
+}
+
+#[test]
+fn an_empty_database_without_odoo_is_never_picked() {
+    let env = Env::new(&[], false);
+    let good = env.rt.create_database(&new_db("Good", &["sale"])).unwrap();
+    let empty = env.rt.create_database(&new_db("Empty", &["sale"])).unwrap();
+    env.rt.touch_database(&empty.name).unwrap();
+    std::fs::write(env.dir.path().join(format!("empty-{}", empty.name)), "").unwrap();
+    let chosen = env.rt.database_for_version("19.0", &[], true).unwrap();
+    assert_eq!(chosen, good.name, "the empty one is skipped");
 }
 
 // --- Versions: SSH, one repository per edition, a worktree per version ---
