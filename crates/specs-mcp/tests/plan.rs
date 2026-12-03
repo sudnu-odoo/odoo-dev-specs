@@ -158,7 +158,7 @@ fn builds_the_whole_spec_in_one_go_without_overlaps() {
         .any(|x| x.contains("[ ] 1. Salesperson") && x.contains("[ ] 2. Manager")));
     assert!(t
         .iter()
-        .any(|x| x.starts_with("[NEW] x_delivery_deadline (\"Delivery Deadline\")")));
+        .any(|x| x.starts_with("[NEW] Delivery Deadline (x_delivery_deadline)")));
     // Nothing is written over the screenshot: a field not prototyped is pointed at.
     assert!(!t
         .iter()
@@ -304,7 +304,7 @@ fn plan_mistakes_are_explained() {
     let long = plan(json!({"title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "S", "screens": [{"name": "a", "page": "/x",
             "notes": [{"lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9"]}]}]}]}));
-    assert!(validate(&long).unwrap_err().to_string().contains("8 lines"));
+    assert!(validate(&long).unwrap_err().to_string().contains("5 lines"));
     let code = plan(json!({"title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "S", "text": ["Then record.action_cancel()"]}]}));
     // Code-like wording does not block the build: it is built, with a note to fix.
@@ -357,7 +357,7 @@ fn a_prototyped_field_is_outlined_where_it_really_is() {
     );
     assert!(t
         .iter()
-        .any(|x| x.starts_with("[NEW] x_delivery_deadline (\"Delivery Deadline\")")));
+        .any(|x| x.starts_with("[NEW] Delivery Deadline (x_delivery_deadline)")));
     let all = live(&scene);
     assert!(all
         .iter()
@@ -378,7 +378,7 @@ fn notes_follow_the_order_of_what_they_point_at_so_arrows_do_not_cross() {
     let all = live(&scene);
     // Confirm (y 120) is above Expiration (y 300) on the screenshot.
     let button = find_text(&all, "Blocked if the")["y"].as_f64().unwrap();
-    let field = find_text(&all, "[NEW] x_delivery_deadline")["y"]
+    let field = find_text(&all, "[NEW] Delivery Deadline")["y"]
         .as_f64()
         .unwrap();
     assert!(
@@ -476,7 +476,7 @@ fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
     let mut p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
-            "new_buttons": [{"label": "Ask Approval", "after": "action_confirm", "lines": ["Invisible: if state != 'draft'"]}]}]}]
+            "new_buttons": [{"label": "Ask Approval", "after": "action_confirm", "invisible": "except in Draft"}]}]}]
     }));
     specs_mcp::plan::auto_prototype(&mut p);
     let b = &p.prototype.as_ref().unwrap().buttons;
@@ -506,7 +506,7 @@ fn a_new_button_is_prototyped_and_must_be_on_its_screenshot() {
     let all = texts(&scene);
     assert!(
         all.iter()
-            .any(|t| t.starts_with("[NEW] button \"Ask Approval\"\n    Invisible")),
+            .any(|t| t.starts_with("[NEW] button \"Ask Approval\"\n    hidden:")),
         "{all:?}"
     );
 }
@@ -849,7 +849,7 @@ fn a_crowded_note_goes_in_empty_space_inside_the_screenshot() {
 }
 
 #[test]
-fn a_new_field_note_lists_its_rules_in_the_teams_format() {
+fn a_new_field_note_lists_its_rules_in_plain_words() {
     let mut shot = quotation();
     shot.map.push(el(
         "field",
@@ -865,7 +865,7 @@ fn a_new_field_note_lists_its_rules_in_the_teams_format() {
         "prototype": {"models": [{"model": "x_material_request", "label": "Material Request", "technical": "material.request"}]},
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_material_request/1", "model": "x_material_request",
             "new_fields": [{"near": "x_name", "label": "Request Date", "technical": "request_date", "type": "date",
-                "default": "today", "invisible": "state == 'draft'", "readonly": "state == 'approved'"}]}]}]
+                "default": "today", "invisible": "while in Draft", "readonly": "once Approved"}]}]}]
     }));
     let mut scene = Scene::parse(EMPTY).unwrap();
     build(
@@ -877,12 +877,12 @@ fn a_new_field_note_lists_its_rules_in_the_teams_format() {
     let all = texts(&scene);
     assert!(
         all.iter().any(|t| t
-            == "[NEW] request_date (\"Request Date\")\n    type: date\n    default: today\n    invisible: state == 'draft'\n    readonly: state == 'approved'"),
+            == "[NEW] Request Date (request_date)\n    a date\n    starts as: today\n    hidden: while in Draft\n    cannot be changed: once Approved"),
         "{all:?}"
     );
     assert!(
         all.iter()
-            .any(|t| t == "[NEW] material.request (\"Material Request\")"),
+            .any(|t| t == "[NEW] Material Request (material.request)"),
         "{all:?}"
     );
 }
@@ -931,4 +931,68 @@ fn a_link_between_stacked_screens_runs_down_the_margin() {
     assert!(xs.iter().any(|x| *x < ix), "{xs:?} vs image at {ix}");
     let label = find_text(&all, "Confirm");
     assert!(label["x"].as_f64().unwrap() + label["width"].as_f64().unwrap() < ix);
+}
+
+#[test]
+fn rules_written_as_code_are_flagged_for_plain_words() {
+    let mut shot = quotation();
+    shot.map.push(el(
+        "field",
+        "request_date",
+        "Dec 1",
+        300.0,
+        380.0,
+        200.0,
+        24.0,
+    ));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "new_fields": [{"near": "validity_date", "label": "Request Date", "technical": "request_date", "type": "date",
+                "readonly": "state != 'draft'", "domain": "[('purchase_ok', '=', True)]"}],
+            "notes": [{"anchor": "row:validity_date", "lines": ["shown if qty_invoiced > qty_received"]}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let w = report.warnings.join("\n");
+    assert!(w.contains("state != 'draft'"), "{w}");
+    assert!(w.contains("purchase_ok"), "{w}");
+    assert!(w.contains("qty_invoiced > qty_received"), "{w}");
+}
+
+#[test]
+fn a_new_field_type_is_said_in_plain_words() {
+    let mut shot = quotation();
+    shot.map.push(el(
+        "field",
+        "x_approver",
+        "Mitchell",
+        300.0,
+        380.0,
+        200.0,
+        24.0,
+    ));
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "new_fields": [{"near": "validity_date", "label": "Approver", "technical": "x_approver", "type": "many2one (res.users)"}]}]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(
+        &mut scene,
+        &p,
+        &[("a".to_string(), shot)].into_iter().collect(),
+    )
+    .unwrap();
+    let all = texts(&scene);
+    assert!(
+        all.iter()
+            .any(|t| t == "[NEW] Approver (x_approver)\n    one record of res.users"),
+        "{all:?}"
+    );
 }

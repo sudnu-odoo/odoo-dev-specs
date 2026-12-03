@@ -126,10 +126,10 @@ pub struct NewButton {
     /// The method it calls, e.g. "action_ask_approval".
     #[serde(default)]
     pub method: Option<String>,
-    /// When it is hidden, as an Odoo expression, e.g. "state != 'draft'".
+    /// When it is hidden, in plain words, e.g. "except in Draft".
     #[serde(default)]
     pub invisible: Option<String>,
-    /// What a click does, e.g. "state = 'to_approve', activity for the team leader".
+    /// What a click does, in plain words, e.g. "status becomes To Approve, the team leader gets an activity".
     #[serde(default)]
     pub action: Option<String>,
     /// More rule lines if needed.
@@ -167,10 +167,10 @@ pub struct NewField {
     /// Field type, e.g. "date", "many2one (res.partner)".
     #[serde(rename = "type")]
     pub field_type: String,
-    /// Its rules, each optional, written as Odoo expressions: e.g. required
-    /// "state == 'submitted'", default "today", invisible "state == 'draft'",
-    /// readonly "state != 'draft'", domain "[('purchase_ok', '=', True)]", compute
-    /// "price_unit * product_qty".
+    /// Its rules, each optional, in plain words for consultants and sales (never code
+    /// expressions): required "once Submitted", default "today", invisible "while in
+    /// Draft", readonly "once Approved", domain "only products that can be purchased",
+    /// compute "unit price x quantity".
     #[serde(default)]
     pub required: Option<String>,
     #[serde(default)]
@@ -296,13 +296,13 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
 
 /// A note lists the rules of one element (invisible, read-only, domain, auto fill,
 /// formula…), so it may be longer than a line or two.
-const MAX_NOTE_LINES: usize = 8;
+const MAX_NOTE_LINES: usize = 5;
 
 /// Colours carry no meaning: each element (its outline, arrow and note) takes the
 /// next one, so neighbours differ. Orange is kept for conditions and cases.
 const PALETTE: [Color; 4] = [Color::Red, Color::Blue, Color::Green, Color::Purple];
 
-const MAX_TEXT_LINES: usize = 8;
+const MAX_TEXT_LINES: usize = 2;
 
 /// Business words, not code: the reader is a business analyst and a developer who
 /// knows Odoo, so "cancel this quotation", not "action_cancel()".
@@ -315,6 +315,13 @@ fn plain(lines: &[String]) -> Result<()> {
         ensure!(
             !code,
             "\"{line}\" reads like code: write it in business words (e.g. \"cancel this quotation\")."
+        );
+        let expression = ["==", "!=", ">=", "<=", " > ", " < ", "[(", "('", "&&", "||"]
+            .iter()
+            .any(|op| line.contains(op));
+        ensure!(
+            !expression,
+            "\"{line}\" is a code expression: say it in plain words for consultants and sales (e.g. \"cannot be changed once Approved\", \"only products that can be purchased\"); field names in brackets are fine."
         );
     }
     Ok(())
@@ -469,7 +476,48 @@ pub fn build(
                 .flat_map(|s| &s.screens)
                 .flat_map(|sc| sc.notes.iter().map(|n| &n.lines)),
         )
-        .filter_map(|lines| plain(lines).err().map(|e| format!("{e:#}")))
+        .cloned()
+        .chain(
+            plan.sections
+                .iter()
+                .flat_map(|s| &s.screens)
+                .flat_map(|sc| {
+                    let fields = sc.new_fields.iter().map(|f| {
+                        [
+                            &f.required,
+                            &f.default,
+                            &f.invisible,
+                            &f.readonly,
+                            &f.domain,
+                            &f.compute,
+                            &f.extra,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                    });
+                    let buttons = sc.new_buttons.iter().map(|b| {
+                        [&b.invisible, &b.action]
+                            .into_iter()
+                            .flatten()
+                            .cloned()
+                            .chain(b.lines.iter().cloned())
+                            .collect::<Vec<_>>()
+                    });
+                    fields.chain(buttons).collect::<Vec<_>>()
+                }),
+        )
+        .flat_map(|lines| {
+            lines
+                .iter()
+                .filter_map(|l| {
+                    plain(std::slice::from_ref(l))
+                        .err()
+                        .map(|e| format!("{e:#}"))
+                })
+                .collect::<Vec<_>>()
+        })
         .collect();
     let old = scene.tagged(TAG);
     if !old.is_empty() {
@@ -489,7 +537,7 @@ pub fn build(
             .flat_map(|p| &p.models)
             .map(|m| {
                 let name = m.technical.clone().unwrap_or_else(|| m.model.clone());
-                (m.model.clone(), format!("[NEW] {name} (\"{}\")", m.label))
+                (m.model.clone(), format!("[NEW] {} ({name})", m.label))
             })
             .collect(),
     };
@@ -1316,26 +1364,20 @@ fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }
 
-/// The team's format for a new field: its name and label, then one indented line
-/// per rule that applies.
+/// A new field's note, readable by consultants and sales: its label and technical
+/// name, then one line per rule, in plain words.
 fn field_note(f: &NewField) -> String {
-    let mut words = f
-        .field_type
-        .split([' ', '(', ')'])
-        .filter(|w| !w.is_empty());
-    let kind = words.next().unwrap_or("field");
-    let relation = words.next().map(|m| format!(" → {m}")).unwrap_or_default();
     let mut lines = vec![
-        format!("[NEW] {} (\"{}\")", f.technical, f.label),
-        format!("    type: {kind}{relation}"),
+        format!("[NEW] {} ({})", f.label, f.technical),
+        format!("    {}", plain_type(&f.field_type)),
     ];
     for (key, value) in [
         ("required", &f.required),
-        ("default", &f.default),
-        ("invisible", &f.invisible),
-        ("readonly", &f.readonly),
-        ("domain", &f.domain),
-        ("compute", &f.compute),
+        ("starts as", &f.default),
+        ("hidden", &f.invisible),
+        ("cannot be changed", &f.readonly),
+        ("only shows", &f.domain),
+        ("calculated", &f.compute),
         ("", &f.extra),
     ] {
         if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
@@ -1349,16 +1391,34 @@ fn field_note(f: &NewField) -> String {
     lines.join("\n")
 }
 
-/// The same for a new button.
+/// "many2one (res.users)" -> "one record of res.users", "date" -> "a date".
+fn plain_type(field_type: &str) -> String {
+    let mut words = field_type.split([' ', '(', ')']).filter(|w| !w.is_empty());
+    let kind = words.next().unwrap_or("field").to_lowercase();
+    let model = words.next();
+    match (kind.as_str(), model) {
+        ("many2one", Some(m)) => format!("one record of {m}"),
+        ("many2many", Some(m)) => format!("tags from {m}"),
+        ("one2many", Some(m)) => format!("lines of {m}"),
+        ("char", _) => "text".into(),
+        ("text" | "html", _) => "long text".into(),
+        ("integer", _) => "a whole number".into(),
+        ("float", _) => "a number".into(),
+        ("monetary", _) => "an amount".into(),
+        ("boolean", _) => "a checkbox".into(),
+        ("date", _) => "a date".into(),
+        ("datetime", _) => "a date and time".into(),
+        ("selection", _) => "a choice".into(),
+        ("binary", _) => "a file".into(),
+        _ => field_type.to_string(),
+    }
+}
+
+/// The same for a new button: no method names, they are for the developer's code.
 fn button_note(b: &NewButton) -> String {
     let kind = if b.smart { "smart button" } else { "button" };
-    let method = b
-        .method
-        .as_deref()
-        .map(|m| format!(" ({m})"))
-        .unwrap_or_default();
-    let mut lines = vec![format!("[NEW] {kind} \"{}\"{method}", b.label)];
-    for (key, value) in [("invisible", &b.invisible), ("action", &b.action)] {
+    let mut lines = vec![format!("[NEW] {kind} \"{}\"", b.label)];
+    for (key, value) in [("hidden", &b.invisible), ("does", &b.action)] {
         if let Some(v) = value.as_deref().filter(|v| !v.trim().is_empty()) {
             lines.push(format!("    {key}: {v}"));
         }
