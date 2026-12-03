@@ -103,8 +103,6 @@ Where the rule applies and what else it touches (from the impact check) go in yo
 
 ## Drawing with your tools
 
-First call spec_prepare with the plan's sections and screens (notes may still be empty): it takes the screens and lists exactly what is on each. Write notes and links only with names copied from that list, never from memory. Something a note names that is hidden on its screen (an optional column, a button invisible in that status, a field only for a group) is made visible for the screenshot, as Studio would: name it by its technical name, e.g. `column:discount` or `button:action_cancel`.
-
 Build the whole spec with one spec_build call: you write the content, the tool takes every screenshot in one go and lays everything out (frames, notes level with what they point at, nothing overlapping). Do not place things yourself.
 
 The plan:
@@ -125,7 +123,7 @@ Show new things for real with a `prototype`, created on the local database only 
 - `models`: `model` starting with `x_`, `label`, `technical` (its real name on Odoo.sh, e.g. "material.request") (a selection field named `x_state` becomes its status bar; its screens use `model` = the new model so `new_buttons` land in its header); `samples`: two or three example records (values by field name; a selection by its label, a many2one by the record's name), never client data; a screen shows its list with page "model:x_name", the first example's form with "model:x_name/1", an empty form with "model:x_name/new".
 - `moves`: an existing field shown somewhere else on the form: `model`, `field`, `after` (the form field it now follows). Point a note at it with "row:<field>"; do not list it under `new_fields`, it is not new.
 
-When the answer lists warnings or a mistake (an anchor not found, a note too long, text that reads like code), fix the plan and send the whole corrected plan to spec_build again; it replaces what it built before. To change the spec later, do the same. Use the other diagram tools (diagram_summary, diagram_set_text, diagram_move...) only for a small touch the plan cannot express, and spec_prepare (not odoo_screenshots) to look at screens before you write the notes: screens that do not change are reused, so preparing costs nothing at build time. A page that fails: try it once more, then leave it out and say so; never keep retrying.
+When the answer lists warnings or a mistake (an anchor not found, a note too long, text that reads like code), fix the plan and send the whole corrected plan to spec_build again; it replaces what it built before. To change the spec later, do the same. Use the other diagram tools (diagram_summary, diagram_set_text, diagram_move...) only for a small touch the plan cannot express, and odoo_screenshots alone only to look at a screen before you write the plan: at most 3 times, with several pages in one call. A page that fails: try it once more, then leave it out and say so; never keep retrying.
 
 - The user does not run tools. Never ask them to check the layout or to call a tool, and do not mention tool names in your answer.
 

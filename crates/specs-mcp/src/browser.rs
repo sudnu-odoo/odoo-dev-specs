@@ -127,7 +127,7 @@ pub struct Shot {
 }
 
 /// What to do around one screenshot (see [`crate::scenario`]).
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default)]
 pub struct ShotScenario {
     /// The record's model, for removing the copy afterwards.
     pub model: String,
@@ -307,22 +307,15 @@ async fn capture_each(
 ) -> Result<Vec<Vec<Element>>> {
     let mut maps = Vec::with_capacity(shots.len());
     for shot in shots {
-        // A slow page (Settings loads every app's section) gets a second try.
-        let first =
-            tokio::time::timeout(PAGE_TIMEOUT, capture_one(tab, base_url, shot, pages)).await;
-        let map = match first {
-            Ok(done) => Ok(done),
-            Err(_) => {
-                tokio::time::timeout(PAGE_TIMEOUT, capture_one(tab, base_url, shot, pages)).await
-            }
-        }
-        .map_err(|_| {
-            anyhow!(
-                "{} did not finish loading within {} s: leave it out or try another page.",
-                shot.page,
-                PAGE_TIMEOUT.as_secs()
-            )
-        })??;
+        let map = tokio::time::timeout(PAGE_TIMEOUT, capture_one(tab, base_url, shot, pages))
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "{} did not finish loading within {} s: leave it out or try another page.",
+                    shot.page,
+                    PAGE_TIMEOUT.as_secs()
+                )
+            })??;
         maps.push(map);
     }
     Ok(maps)
@@ -389,9 +382,8 @@ async fn capture_one(
                 .unwrap_or_default();
             ensure!(
                 clicked == "ok",
-                "{}: there is no button or tab \"{text}\" to click. On the page: {}.",
-                shot.page,
-                clicked.strip_prefix("missing: ").unwrap_or(&clicked)
+                "{}: there is no button \"{text}\" to click.",
+                shot.page
             );
             tokio::time::sleep(Duration::from_millis(800)).await;
             wait_until_drawn(tab).await;

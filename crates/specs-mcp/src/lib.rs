@@ -203,10 +203,6 @@ pub struct PageShot {
     #[serde(skip)]
     #[schemars(skip)]
     pub hide_chatter: bool,
-    /// Set by spec_build: the part of the prototype this screen's model shows.
-    #[serde(skip)]
-    #[schemars(skip)]
-    pub prototype: serde_json::Value,
 }
 
 #[derive(Debug, Clone)]
@@ -499,16 +495,6 @@ send the corrected plan. Anchors are names on the screen such as \"validity_date
         reply(self.build_spec(p).await)
     }
 
-    #[tool(
-        description = "Take the plan's screens (the same plan spec_build takes; notes may still \
-be empty) and list what is on each: the exact labels, buttons, columns and tabs to point at. \
-Call it first, then write notes and links only with what it lists. Screens are reused while \
-they do not change, so spec_build afterwards does not take them again."
-    )]
-    async fn spec_prepare(&self, Parameters(p): Parameters<plan::SpecPlan>) -> CallToolResult {
-        reply(self.prepare_spec(p).await)
-    }
-
     #[tool(description = "Delete elements, with their labels and attached arrows.")]
     async fn diagram_delete(&self, Parameters(p): Parameters<DeleteElements>) -> CallToolResult {
         self.edit(|scene| {
@@ -549,32 +535,6 @@ impl DiagramServer {
             .iter()
             .map(|page| file_stem(&page.name))
             .collect::<Result<_>>()?;
-        // A screen already taken with exactly the same inputs is reused: only the
-        // screens that changed are taken again (and Odoo is not even started when
-        // none did).
-        let (key_version, key_modules) = (version.to_string(), modules.to_vec());
-        let keys: Vec<String> = pages
-            .iter()
-            .map(|p| self.shot_key(version, modules, p))
-            .collect();
-        let cached: Vec<Option<(Shot, Vec<Element>)>> = pages
-            .iter()
-            .zip(&files)
-            .zip(&keys)
-            .map(|((page, stem), key)| self.cached_shot(page, stem, key))
-            .collect();
-        if cached.iter().all(Option::is_some) {
-            let database = session_database(&self.session_dir).unwrap_or_default();
-            let header = format!(
-                "Odoo screens unchanged since last taken ({database}). Place each with diagram_add_image; point at what is on it with `anchor`.\n"
-            );
-            let taken = files
-                .into_iter()
-                .zip(cached.into_iter().flatten())
-                .map(|(stem, (shot, map))| (stem, shot, map))
-                .collect();
-            return Ok((header, taken));
-        }
         let runtime = self
             .runtime
             .clone()
@@ -613,20 +573,21 @@ impl DiagramServer {
         .context("starting Odoo")??;
 
         fs::create_dir_all(self.session_dir.join("screenshots"))?;
-        let all: Vec<Shot> = pages
+        let shots: Vec<Shot> = pages
             .iter()
             .zip(&files)
-            .map(|(page, stem)| self.shot_of(page, stem))
+            .map(|(page, stem)| Shot {
+                page: page.page.clone(),
+                viewport: Viewport {
+                    width: page.width.unwrap_or(1440).clamp(320, 3840),
+                    height: page.height.unwrap_or(900).clamp(240, 2160),
+                },
+                out: self.session_dir.join(format!("screenshots/{stem}.png")),
+                scenario: page.scenario.clone(),
+                hide_chatter: page.hide_chatter,
+            })
             .collect();
-        let stale: Vec<Shot> = all
-            .iter()
-            .zip(&cached)
-            .filter(|(_, c)| c.is_none())
-            .map(|(s, _)| s.clone())
-            .collect();
-        let mut fresh = browser::screenshots_prepared(&running.url(), &stale, prepare)
-            .await?
-            .into_iter();
+        let maps = browser::screenshots_prepared(&running.url(), &shots, prepare).await?;
 
         let whose = if chosen {
             "the session's database, chosen by the user"
@@ -638,72 +599,14 @@ impl DiagramServer {
             running.database
         );
         let mut taken = Vec::new();
-        for (((shot, stem), page), old) in all.into_iter().zip(files).zip(pages).zip(cached) {
-            let map = match old {
-                Some((_, map)) => map,
-                None => {
-                    let map = fresh.next().context("A screenshot is missing.")?;
-                    write_atomic(
-                        &self.session_dir.join(format!("screenshots/{stem}.json")),
-                        serde_json::to_string(&map)?.as_bytes(),
-                    )?;
-                    // The key is written after the database is known (first time).
-                    write_atomic(
-                        &self.session_dir.join(format!("screenshots/{stem}.key")),
-                        self.shot_key(&key_version, &key_modules, page).as_bytes(),
-                    )?;
-                    map
-                }
-            };
+        for ((shot, stem), map) in shots.into_iter().zip(files).zip(maps) {
+            write_atomic(
+                &self.session_dir.join(format!("screenshots/{stem}.json")),
+                serde_json::to_string(&map)?.as_bytes(),
+            )?;
             taken.push((stem, shot, map));
         }
         Ok((header, taken))
-    }
-
-    /// Everything a screenshot depends on, hashed.
-    fn shot_key(&self, version: &str, modules: &[String], page: &PageShot) -> String {
-        use std::hash::{Hash, Hasher};
-        let version = session_version(&self.session_dir).unwrap_or_else(|| version.to_string());
-        let key = serde_json::json!([
-            page.page,
-            page.width,
-            page.height,
-            page.scenario,
-            page.hide_chatter,
-            page.prototype,
-            modules,
-            version,
-            session_database(&self.session_dir),
-        ]);
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        key.to_string().hash(&mut h);
-        format!("{:016x}", h.finish())
-    }
-
-    /// What is on the screen saved last time, when it was taken with the same key.
-    fn cached_shot(&self, page: &PageShot, stem: &str, key: &str) -> Option<(Shot, Vec<Element>)> {
-        let dir = self.session_dir.join("screenshots");
-        if fs::read_to_string(dir.join(format!("{stem}.key"))).ok()? != key
-            || !dir.join(format!("{stem}.png")).exists()
-        {
-            return None;
-        }
-        let map = serde_json::from_str(&fs::read_to_string(dir.join(format!("{stem}.json"))).ok()?)
-            .ok()?;
-        Some((self.shot_of(page, stem), map))
-    }
-
-    fn shot_of(&self, page: &PageShot, stem: &str) -> Shot {
-        Shot {
-            page: page.page.clone(),
-            viewport: Viewport {
-                width: page.width.unwrap_or(1440).clamp(320, 3840),
-                height: page.height.unwrap_or(900).clamp(240, 2160),
-            },
-            out: self.session_dir.join(format!("screenshots/{stem}.png")),
-            scenario: page.scenario.clone(),
-            hide_chatter: page.hide_chatter,
-        }
     }
 
     /// The knowledge graph of `version` (the session's when left out), built from its
@@ -724,116 +627,11 @@ impl DiagramServer {
         graph::load(&path)
     }
 
-    /// Take (or reuse) every screen of the plan and list what is on each, without
-    /// drawing: the labels and names to point at, read from the real screens.
-    async fn prepare_spec(&self, mut p: plan::SpecPlan) -> Result<String> {
-        let (database, shots) = self.plan_shots(&mut p).await?;
-        let mut answer = format!("Screens ready ({database}). Point notes and links only at what is listed, copied as is:\n");
-        for s in plan::screens(&p) {
-            if let Some(shot) = shots.get(&s.name) {
-                answer.push_str(&format!(
-                    "\n{} has: {}\n",
-                    s.name,
-                    anchors::available(&shot.map)
-                ));
-            }
-        }
-        Ok(answer)
-    }
-
-    /// Take every screen of the plan, reusing those that did not change. What notes
-    /// point at by name but is hidden on its screen (optional, invisible, only for a
-    /// group) is made visible, as Studio would, and its screens taken again.
-    async fn plan_shots(
-        &self,
-        p: &mut plan::SpecPlan,
-    ) -> Result<(String, std::collections::HashMap<String, plan::ShotData>)> {
-        plan::auto_prototype(p);
-        let reveals_path = self.session_dir.join("screenshots/reveals.json");
-        let mut revealed: Vec<proto::ProtoShow> = fs::read_to_string(&reveals_path)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
-        let shown = |p: &mut plan::SpecPlan, shows: &[proto::ProtoShow]| {
-            let proto = p.prototype.get_or_insert_with(Default::default);
-            for s in shows {
-                if !proto.shows.contains(s) {
-                    proto.shows.push(s.clone());
-                }
-            }
-        };
-        shown(p, &revealed);
-        let mut result = self.take_plan(p).await?;
-        let more: Vec<proto::ProtoShow> = plan::hidden_to_reveal(p, &result.1)
-            .into_iter()
-            .filter(|s| !revealed.contains(s))
-            .collect();
-        if !more.is_empty() {
-            revealed.extend(more);
-            fs::create_dir_all(self.session_dir.join("screenshots"))?;
-            write_atomic(&reveals_path, serde_json::to_string(&revealed)?.as_bytes())?;
-            shown(p, &revealed);
-            result = self.take_plan(p).await?;
-        }
-        Ok(result)
-    }
-
     /// Take every screen of the plan in one go, then lay the whole spec out.
     async fn build_spec(&self, mut p: plan::SpecPlan) -> Result<String> {
-        let (database, shots) = self.plan_shots(&mut p).await?;
+        plan::auto_prototype(&mut p);
         plan::validate(&p)?;
-        let _guard = self.lock.lock().await;
-        let mut scene = self.load()?;
-        let mut report = plan::build(&mut scene, &p, &shots)?;
-        // What a screenshot could not do (a scenario that failed) comes back as a warning.
-        for shot in shots.values() {
-            report.warnings.extend(
-                shot.map
-                    .iter()
-                    .filter(|e| e.kind == "warning")
-                    .map(|e| e.text.clone()),
-            );
-        }
-        write_atomic(&self.scene_path(), scene.to_json().as_bytes())?;
-        let mut answer = format!("Built the spec: {} elements.", report.elements);
-        if !database.is_empty() {
-            answer.push_str(&format!(" Screens from {database}."));
-        }
-        let builds = self
-            .builds
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        if report.warnings.is_empty() {
-            answer.push_str(" Nothing overlaps and every note found its target.");
-        } else if builds >= 2 {
-            answer.push_str("\nDone: no need to build again. Small things left, for your answer to mention if they matter:\n");
-            for w in &report.warnings {
-                answer.push_str(&format!("- {w}\n"));
-            }
-        } else {
-            answer.push_str("\nFix these, then call spec_build again with the corrected plan:\n");
-            for w in &report.warnings {
-                answer.push_str(&format!("- {w}\n"));
-            }
-            // Help with the anchor names, only for the screens a warning is about,
-            // each thing once.
-            for (name, shot) in &shots {
-                if report.warnings.iter().any(|w| w.contains(name.as_str())) {
-                    answer.push_str(&format!(
-                        "\n{name} has: {}\n",
-                        anchors::available(&shot.map)
-                    ));
-                }
-            }
-        }
-        Ok(answer)
-    }
-
-    async fn take_plan(
-        &self,
-        p: &plan::SpecPlan,
-    ) -> Result<(String, std::collections::HashMap<String, plan::ShotData>)> {
-        let screens = plan::screens(p);
+        let screens = plan::screens(&p);
         let mut stems = Vec::new();
         for s in &screens {
             let stem = file_stem(&s.name)?;
@@ -851,8 +649,7 @@ impl DiagramServer {
                 name: s.name.clone(),
                 width: s.width,
                 height: s.height,
-                hide_chatter: !plan::needs_chatter(p, s),
-                prototype: prototype_for(p.prototype.as_ref(), s.model.as_deref()),
+                hide_chatter: !plan::needs_chatter(&p, s),
                 scenario: s.scenario.as_ref().map(|sc| browser::ShotScenario {
                     model: s.model.clone().unwrap_or_default(),
                     setup: (!sc.steps.is_empty()).then(|| {
@@ -898,7 +695,45 @@ impl DiagramServer {
                 );
             }
         }
-        Ok((database, shots))
+        let _guard = self.lock.lock().await;
+        let mut scene = self.load()?;
+        let mut report = plan::build(&mut scene, &p, &shots)?;
+        // What a screenshot could not do (a scenario that failed) comes back as a warning.
+        for shot in shots.values() {
+            report.warnings.extend(
+                shot.map
+                    .iter()
+                    .filter(|e| e.kind == "warning")
+                    .map(|e| e.text.clone()),
+            );
+        }
+        write_atomic(&self.scene_path(), scene.to_json().as_bytes())?;
+        let mut answer = format!("Built the spec: {} elements.", report.elements);
+        if !database.is_empty() {
+            answer.push_str(&format!(" Screens from {database}."));
+        }
+        let builds = self
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        if report.warnings.is_empty() {
+            answer.push_str(" Nothing overlaps and every note found its target.");
+        } else if builds >= 2 {
+            answer.push_str("\nDone: no need to build again. Small things left, for your answer to mention if they matter:\n");
+            for w in &report.warnings {
+                answer.push_str(&format!("- {w}\n"));
+            }
+        } else {
+            answer.push_str("\nFix these, then call spec_build again with the corrected plan:\n");
+            for w in &report.warnings {
+                answer.push_str(&format!("- {w}\n"));
+            }
+            // Help with the anchor names: what each screen has.
+            for (name, shot) in &shots {
+                answer.push_str(&format!("\n{name}:\n{}\n", describe(&shot.map)));
+            }
+        }
+        Ok(answer)
     }
 
     /// Where `anchor` is on the screenshot shown by `image`, from the map saved with it.
@@ -965,20 +800,6 @@ fn session_version(session_dir: &Path) -> Option<String> {
     let text = fs::read_to_string(session_dir.join("session.json")).ok()?;
     let meta: serde_json::Value = serde_json::from_str(&text).ok()?;
     meta["version"].as_str().map(String::from)
-}
-
-/// The part of the prototype a screen of `model` depends on: what is on that model,
-/// and every new model (a screen may link to one).
-fn prototype_for(proto: Option<&proto::Prototype>, model: Option<&str>) -> serde_json::Value {
-    let Ok(serde_json::Value::Object(mut all)) = serde_json::to_value(proto) else {
-        return serde_json::Value::Null;
-    };
-    for (key, items) in all.iter_mut() {
-        if let (false, serde_json::Value::Array(items)) = (key == "models", items) {
-            items.retain(|i| i.get("model").and_then(|m| m.as_str()) == model);
-        }
-    }
-    serde_json::Value::Object(all)
 }
 
 fn file_stem(name: &str) -> Result<String> {

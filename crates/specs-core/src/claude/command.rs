@@ -222,8 +222,6 @@ mod tests {
             "never how it is built",
             "never code",
             "Reply in the language of the user's latest message",
-            "First call spec_prepare",
-            "never from memory",
             "Build the whole spec with one spec_build call",
             "prototype",
             "send the whole corrected plan to spec_build again",

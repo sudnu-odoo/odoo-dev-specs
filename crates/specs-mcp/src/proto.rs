@@ -42,17 +42,12 @@ pub struct Prototype {
     pub shows: Vec<ProtoShow>,
 }
 
-/// Something in a view that is hidden (optional column, invisible, only for a
-/// group), made visible for the screenshot, as Studio would.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ProtoShow {
-    /// Model of the form or list that holds it, e.g. "sale.order".
+    /// Model of the form or list that holds the column, e.g. "sale.order".
     pub model: String,
-    /// The field (or the button's name), e.g. "discount".
+    /// The column, e.g. "discount".
     pub field: String,
-    /// A button rather than a field.
-    #[serde(default)]
-    pub button: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -191,6 +186,11 @@ impl Prototype {
             }
         }
         for b in &self.buttons {
+            ensure!(
+                b.smart || b.after.is_some() || self.models.iter().any(|m| m.model == b.model),
+                "Button \"{}\": give `after` (the header button it comes after, e.g. \"action_confirm\") or set `smart`.",
+                b.label
+            );
             for name in [Some(&b.model), b.after.as_ref()].into_iter().flatten() {
                 ensure!(
                     name.chars()
@@ -336,23 +336,14 @@ const SETUP_JS: &str = r#"(async () => {
         arch: '<xpath expr="//field[@name=\'' + m.after + '\']" position="after">' +
           '<xpath expr="//field[@name=\'' + m.field + '\']" position="move"/></xpath>' }]));
     }
-    // Something hidden (optional column, invisible in this status, only for a group)
-    // made visible, as Studio would, in the form (and its lines) and in the list.
+    // A hidden optional column made visible, in the form's lines or in the list.
     for (const c of P.shows) {
-      const tag = c.button ? 'button' : 'field';
-      const paths = c.button
-        ? [['form', '//button'], ['list', '//button']]
-        : [['form', '//list//field'], ['form', '//tree//field'], ['form', '//field'], ['list', '//field']];
-      for (const [type, path] of paths) {
-        const lines = type === 'list' || path.startsWith('//list') || path.startsWith('//tree');
+      for (const [type, path] of [['form', '//list//field'], ['form', '//tree//field'], ['list', '//field']]) {
         try {
           undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype show ' + c.field, model: c.model,
             inherit_id: await parentOf(c.model, type, c.field), mode: 'extension', priority: 99,
-            arch: '<xpath expr="(' + path + '[@name=\'' + c.field + '\'])[1]" position="attributes">' +
-              '<attribute name="invisible">False</attribute>' +
-              (tag === 'field' && lines ? '<attribute name="column_invisible">False</attribute>' +
-                '<attribute name="optional">show</attribute>' : '') +
-              '<attribute name="groups"></attribute></xpath>' }]));
+            arch: '<xpath expr="' + path + '[@name=\'' + c.field + '\']" position="attributes">' +
+              '<attribute name="optional">show</attribute></xpath>' }]));
         } catch (e) { /* not in this view */ }
       }
       // Not in any view: nothing to show (the note then says the anchor is missing).
@@ -369,11 +360,7 @@ const SETUP_JS: &str = r#"(async () => {
           '" type="action" class="oe_stat_button" icon="fa-files-o"><div class="o_stat_info">' +
           '<span class="o_stat_value">' + esc(b.value || '') + '</span><span class="o_stat_text">' + esc(b.label) +
           '</span></div></button></xpath>'
-        : b.after
-        ? '<xpath expr="(//header/button[@name=\'' + b.after + '\'])[last()]" position="after"><button name="' + act +
-          '" type="action" string="' + esc(b.label) + '"/></xpath>'
-        // No place given: at the end of the header's buttons.
-        : '<xpath expr="//header" position="inside"><button name="' + act +
+        : '<xpath expr="(//header/button[@name=\'' + b.after + '\'])[last()]" position="after"><button name="' + act +
           '" type="action" string="' + esc(b.label) + '"/></xpath>';
       undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype button ' + b.label, model: b.model,
         inherit_id: await parentOf(b.model, 'form', 'the button ' + b.label), mode: 'extension', priority: 99, arch }]));
@@ -553,15 +540,18 @@ mod tests {
     }
 
     #[test]
-    fn a_button_without_a_place_goes_at_the_end_of_the_header() {
+    fn a_button_says_where_it_goes() {
         let p = |b| Prototype {
             buttons: vec![b],
             ..Default::default()
         };
         p(button(Some("action_confirm"), false)).validate().unwrap();
         p(button(None, true)).validate().unwrap();
-        p(button(None, false)).validate().unwrap();
-        assert!(setup_js(&p(button(None, false))).contains(r#"//header" position="inside"#));
+        assert!(p(button(None, false))
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("after"));
         assert!(p(button(Some("x']|//y"), false)).validate().is_err());
     }
 
@@ -629,20 +619,6 @@ mod tests {
         let js = setup_js(&p);
         assert!(js.contains("widget=\"statusbar\"") && js.contains("<header>"));
         assert!(js.contains("optional") && js.contains("\"discount\""));
-    }
-
-    #[test]
-    fn hidden_fields_and_buttons_are_made_visible_as_studio_would() {
-        let p: Prototype = serde_json::from_value(serde_json::json!({
-            "shows": [{"model": "sale.order", "field": "discount"},
-                {"model": "sale.order", "field": "action_cancel", "button": true}]
-        }))
-        .unwrap();
-        let js = setup_js(&p);
-        assert!(js.contains("<attribute name=\"invisible\">False</attribute>"));
-        assert!(js.contains("<attribute name=\"column_invisible\">False</attribute>"));
-        assert!(js.contains("<attribute name=\"groups\"></attribute>"));
-        assert!(js.contains("['form', '//button']"));
     }
 
     #[test]
