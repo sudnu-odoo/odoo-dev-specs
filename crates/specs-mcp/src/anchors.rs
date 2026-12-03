@@ -83,6 +83,9 @@ pub fn locate(elements: &[Element], anchor: &str) -> Result<Area> {
             .map(Area::of)
             .or_else(|| by_text(elements, wanted, None)),
     };
+    // Close enough: most of its words (by their stem) on one element of that kind,
+    // as UI tests "heal" a label that changed a little.
+    let found = found.or_else(|| close_match(elements, wanted, kind));
     match found {
         Some(area) => Ok(area),
         None => bail!(
@@ -150,8 +153,36 @@ fn by_text(elements: &[Element], wanted: &str, kind: Option<&str>) -> Option<Are
     })
 }
 
+/// Word stems: lower case, letters and digits, first 5 characters.
+fn stems(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric() && c != '%')
+        .filter(|w| !w.is_empty())
+        .map(|w| w.chars().take(5).collect())
+        .collect()
+}
+
+/// The element whose words cover at least two thirds of `wanted`'s (and at least
+/// two of them), best covered first.
+fn close_match(elements: &[Element], wanted: &str, kind: Option<&str>) -> Option<Area> {
+    let want = stems(wanted);
+    if want.len() < 2 {
+        return None;
+    }
+    elements
+        .iter()
+        .filter(|e| kind.is_none_or(|k| e.kind == k))
+        .filter_map(|e| {
+            let have = stems(&format!("{} {}", e.text, e.name.replace('_', " ")));
+            let shared = want.iter().filter(|w| have.contains(w)).count();
+            (shared >= 2 && shared * 3 >= want.len() * 2).then_some((shared, e))
+        })
+        .max_by_key(|(shared, _)| *shared)
+        .map(|(_, e)| Area::of(e))
+}
+
 /// A short list of what can be pointed at, to help the assistant pick a valid anchor.
-fn available(elements: &[Element]) -> String {
+pub fn available(elements: &[Element]) -> String {
     let mut names: Vec<String> = elements
         .iter()
         .filter(|e| e.kind != "text")
@@ -166,7 +197,8 @@ fn available(elements: &[Element]) -> String {
     if names.is_empty() {
         names = elements.iter().map(|e| format!("\"{}\"", e.text)).collect();
     }
-    names.dedup();
+    let mut seen = std::collections::HashSet::new();
+    names.retain(|n| seen.insert(n.clone()));
     let shown: Vec<String> = names.iter().take(40).cloned().collect();
     let more = names.len().saturating_sub(shown.len());
     if more > 0 {
@@ -192,6 +224,57 @@ mod tests {
             w,
             h,
         }
+    }
+
+    #[test]
+    fn a_close_enough_label_is_found_when_the_exact_one_is_not() {
+        let els = vec![
+            el(
+                "activity",
+                "",
+                "Tomorrow: \u{201c}Discount approval: 20%\u{201d} for Mitchell Admin",
+                900.0,
+                200.0,
+                300.0,
+                40.0,
+            ),
+            el("tab", "", "Other Information", 100.0, 500.0, 120.0, 30.0),
+            el(
+                "button",
+                "action_confirm",
+                "Confirm",
+                40.0,
+                120.0,
+                90.0,
+                30.0,
+            ),
+        ];
+        assert_eq!(
+            locate(&els, "activity:Approve discount 20%").unwrap().x,
+            900.0
+        );
+        assert_eq!(locate(&els, "tab:Other Info").unwrap().x, 100.0);
+        // Half the words is not enough: another button must not be outlined instead.
+        assert!(locate(&els, "button:Confirm Order").is_err());
+    }
+
+    #[test]
+    fn the_list_of_what_is_there_names_each_thing_once() {
+        let els: Vec<Element> = (0..6)
+            .map(|i| {
+                el(
+                    "cell",
+                    "price_unit",
+                    "10",
+                    0.0,
+                    f64::from(i) * 20.0,
+                    10.0,
+                    10.0,
+                )
+            })
+            .collect();
+        let e = locate(&els, "column:discount").unwrap_err().to_string();
+        assert_eq!(e.matches("cell:price_unit").count(), 1, "{e}");
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use anyhow::{bail, ensure, Result};
 use excalidraw::{Color, Placement, Scene, Target};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::anchors;
 use crate::browser::Element;
@@ -28,7 +28,7 @@ const SECTION_GAP: f64 = 100.0;
 const PANEL_PADDING: f64 = 30.0;
 const BLOCK_GAP: f64 = 60.0;
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct SpecPlan {
     /// The feature in a few words, e.g. "Delivery deadline on quotations".
     pub title: String,
@@ -55,7 +55,7 @@ pub struct SpecPlan {
     pub tests: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct Section {
     /// One requirement or business flow, in one plain frame; numbered for you,
     /// e.g. "Revise a quotation".
@@ -75,7 +75,7 @@ pub struct Section {
     pub horizontal: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct Screen {
     /// The case or condition this screen shows, in orange above it, e.g. "IF APPROVED",
     /// "CASE 2: created from a purchase order", "IF Unlock = TRUE".
@@ -110,7 +110,7 @@ pub struct Screen {
     pub new_buttons: Vec<NewButton>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct NewButton {
     /// Text on the button, e.g. "Ask Approval".
     pub label: String,
@@ -137,7 +137,7 @@ pub struct NewButton {
     pub lines: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct Note {
     /// "left" or "right" (default) of the screenshot: put a note on the side of what it
     /// points at, so arrows stay short.
@@ -152,7 +152,7 @@ pub struct Note {
     pub outline: Option<bool>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct NewField {
     /// Technical name of the existing field it goes next to, e.g. "validity_date".
     pub near: String,
@@ -187,7 +187,7 @@ pub struct NewField {
     pub extra: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct Link {
     /// Screen name the arrow starts from.
     pub from: String,
@@ -277,8 +277,8 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
             for note in &screen.notes {
                 if let Some(side) = note.side.as_deref() {
                     ensure!(
-                        side == "left" || side == "right",
-                        "A note on screen \"{}\" has side \"{side}\": use left or right.",
+                        ["left", "right", "top", "bottom"].contains(&side),
+                        "A note on screen \"{}\" has side \"{side}\": use left, right, top or bottom.",
                         screen.name
                     );
                 }
@@ -308,17 +308,37 @@ const MAX_TEXT_LINES: usize = 2;
 /// knows Odoo, so "cancel this quotation", not "action_cancel()".
 fn plain(lines: &[String]) -> Result<()> {
     for line in lines {
-        let code = line.contains("()")
-            || line.contains("record.")
-            || line.contains("self.")
-            || line.contains("env[");
+        // "self." as a word, not the end of "itself.".
+        let word_at = |w: &str| {
+            line.match_indices(w).any(|(i, _)| {
+                !line[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric)
+            })
+        };
+        let code =
+            line.contains("()") || word_at("record.") || word_at("self.") || line.contains("env[");
         ensure!(
             !code,
             "\"{line}\" reads like code: write it in business words (e.g. \"cancel this quotation\")."
         );
-        let expression = ["==", "!=", ">=", "<=", " > ", " < ", "[(", "('", "&&", "||"]
-            .iter()
-            .any(|op| line.contains(op));
+        // A menu path ("Sales > Configuration > Settings") is fine: a ">" between
+        // words starting with a capital.
+        let menu_step = |i: usize| {
+            let before = line[..i].trim_end().rsplit(' ').next().unwrap_or("");
+            let after = line[i + 3..].trim_start();
+            before.chars().next().is_some_and(char::is_uppercase)
+                && after.chars().next().is_some_and(char::is_uppercase)
+        };
+        let comparison = line
+            .match_indices(" > ")
+            .chain(line.match_indices(" < "))
+            .any(|(i, _)| !menu_step(i));
+        let expression = comparison
+            || ["==", "!=", ">=", "<=", "[(", "('", "&&", "||"]
+                .iter()
+                .any(|op| line.contains(op));
         let lower = line.to_lowercase();
         if let Some(words) = [
             "automation rule",
@@ -364,6 +384,66 @@ fn plain(lines: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// What notes and links point at by technical name but is not on its screenshot:
+/// most likely hidden (an optional column, invisible in that status, only for a
+/// group). Listed to be made visible, as Studio would, and taken again.
+pub fn hidden_to_reveal(
+    plan: &SpecPlan,
+    shots: &HashMap<String, ShotData>,
+) -> Vec<crate::proto::ProtoShow> {
+    let technical = |n: &str| {
+        !n.is_empty()
+            && n.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let mut found: Vec<crate::proto::ProtoShow> = Vec::new();
+    for screen in screens(plan) {
+        let (Some(model), Some(shot)) = (screen.model.as_deref(), shots.get(&screen.name)) else {
+            continue;
+        };
+        let anchors = screen
+            .notes
+            .iter()
+            .filter_map(|n| n.anchor.as_deref())
+            .chain(plan.links.iter().flat_map(|l| {
+                [
+                    (l.from == screen.name)
+                        .then_some(l.from_anchor.as_deref())
+                        .flatten(),
+                    (l.to == screen.name)
+                        .then_some(l.to_anchor.as_deref())
+                        .flatten(),
+                ]
+                .into_iter()
+                .flatten()
+            }));
+        for anchor in anchors {
+            if anchors::locate(&shot.map, anchor).is_ok() {
+                continue;
+            }
+            let (kind, name) = anchor.split_once(':').unwrap_or(("", anchor));
+            let name = name.trim();
+            let button = match kind {
+                "button" => true,
+                "" | "field" | "column" | "row" | "cell" | "label" => false,
+                _ => continue,
+            };
+            if !technical(name) {
+                continue;
+            }
+            let show = crate::proto::ProtoShow {
+                model: model.to_string(),
+                field: name.to_string(),
+                button,
+            };
+            if !found.contains(&show) {
+                found.push(show);
+            }
+        }
+    }
+    found
 }
 
 /// Every screen of the plan, in order.
@@ -439,6 +519,7 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
                 .then(|| crate::proto::ProtoShow {
                     model: model.clone(),
                     field: field.to_string(),
+                    button: false,
                 })
             })
         })
@@ -1611,8 +1692,9 @@ impl Builder<'_> {
                 .get(screen)
                 .and_then(|s| anchors::locate(&s.map, name).ok())
             else {
-                this.missing.push(format!(
-                    "The link {} -> {}: \"{name}\" is not on screen {screen} (an arrow must start and end on something real).",
+                // Drawn to the screen itself instead, so the build goes on.
+                this.warnings.push(format!(
+                    "The link {} -> {}: \"{name}\" is not on screen {screen}, so it goes to the screen itself.",
                     link.from, link.to
                 ));
                 return Ok(None);

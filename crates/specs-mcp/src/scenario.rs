@@ -5,10 +5,10 @@
 
 use anyhow::{bail, ensure, Result};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, JsonSchema)]
 pub struct Scenario {
     /// Steps on the copy, in order.
     #[serde(default)]
@@ -27,7 +27,7 @@ pub struct Scenario {
     pub open_form: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 pub struct Popup {
     /// e.g. "Validation Error".
     pub title: String,
@@ -57,7 +57,7 @@ pub fn popup_script(p: &Popup) -> String {
     )
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Step {
     /// Call one of the record's buttons, e.g. "action_confirm", "action_assign",
@@ -202,11 +202,17 @@ pub fn undo_script(model: &str, answer: &str) -> String {
 
 /// Script clicking the button (or link) whose text is `text`. Answers "ok" or "missing".
 pub fn click_script(text: &str) -> String {
+    // A button or a tab: the exact label first, then one starting with it, then one
+    // containing it. When none, what could be clicked, so the plan can be fixed.
     format!(
         "(() => {{ const want = {t}.trim().toLowerCase();
-  const all = [...document.querySelectorAll('button, a.btn, .o_statusbar_buttons button')];
-  const b = all.find(e => e.offsetParent && e.innerText.trim().toLowerCase() === want);
-  if (!b) return 'missing'; b.click(); return 'ok'; }})()",
+  const all = [...document.querySelectorAll('button, a.btn, .o_statusbar_buttons button, .nav-link, [role=tab]')]
+    .filter(e => e.offsetParent && e.innerText.trim());
+  const label = e => e.innerText.trim().toLowerCase();
+  const b = all.find(e => label(e) === want) || all.find(e => label(e).startsWith(want))
+    || all.find(e => label(e).includes(want));
+  if (!b) return 'missing: ' + [...new Set(all.map(e => e.innerText.trim()))].slice(0, 30).join(', ');
+  b.click(); return 'ok'; }})()",
         t = json!(text)
     )
 }

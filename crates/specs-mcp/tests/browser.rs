@@ -26,6 +26,13 @@ const FORM: &str = r#"<html><body style="margin:0"><div class="o_action_manager"
 <div class="o_field_widget" name="hidden_one" style="display:none">x</div>
 </div></div></body></html>"#;
 
+/// A form with tabs: the second one shows a field once clicked.
+const TABS: &str = r#"<html><body style="margin:0"><div class="o_action_manager"><div class="o_view_controller">
+<a class="nav-link" style="position:absolute;left:20px;top:20px" onclick="document.getElementById('x').style.display='block'">Other Information</a>
+<button style="position:absolute;left:220px;top:20px">Confirm</button>
+<div id="x" class="o_field_widget" name="client_order_ref" style="display:none;position:absolute;left:20px;top:80px;width:100px;height:20px">REF</div>
+</div></div></body></html>"#;
+
 /// A form with its chatter beside it.
 const CHATTER: &str = r#"<html><head></head><body style="margin:0"><div class="o_action_manager"><div class="o_view_controller">
 <div class="o_field_widget" name="partner_id" style="position:absolute;left:50px;top:100px;width:200px;height:24px">Azure</div>
@@ -66,6 +73,8 @@ fn fake_odoo() -> (String, Arc<Mutex<Vec<String>>>) {
             }
             let body = if request.contains(" /after") || request.contains(" /odoo/sales") {
                 AFTER
+            } else if request.contains(" /tabs") {
+                TABS
             } else if request.contains(" /chatter") {
                 CHATTER
             } else if request.contains(" /form") {
@@ -312,4 +321,47 @@ async fn the_chatter_is_hidden_when_asked() {
     let has = |i: usize, kind: &str| maps[i].iter().any(|e| e.kind == kind);
     assert!(has(0, "activity") && has(0, "field"));
     assert!(!has(1, "activity") && has(1, "field"), "{:?}", maps[1]);
+}
+
+#[tokio::test]
+async fn a_click_finds_a_tab_by_part_of_its_name_and_lists_what_is_there_when_not() {
+    let (url, _) = fake_odoo();
+    let out = tempfile::tempdir().unwrap();
+    let shot = |name: &str, click: &str| Shot {
+        page: "/tabs".into(),
+        viewport: Viewport {
+            width: 800,
+            height: 400,
+        },
+        out: out.path().join(name),
+        scenario: Some(specs_mcp::browser::ShotScenario {
+            click: Some(click.into()),
+            ..Default::default()
+        }),
+        hide_chatter: false,
+    };
+    let maps = tokio::time::timeout(
+        Duration::from_secs(90),
+        screenshots(&url, &[shot("a.png", "Other Info")]),
+    )
+    .await
+    .expect("timed out")
+    .unwrap();
+    assert!(
+        maps[0].iter().any(|e| e.name == "client_order_ref"),
+        "{:?}",
+        maps[0]
+    );
+    let err = tokio::time::timeout(
+        Duration::from_secs(90),
+        screenshots(&url, &[shot("b.png", "Ship Later")]),
+    )
+    .await
+    .expect("timed out")
+    .unwrap_err()
+    .to_string();
+    assert!(
+        err.contains("Other Information") && err.contains("Confirm"),
+        "{err}"
+    );
 }
