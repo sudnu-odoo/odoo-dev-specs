@@ -519,6 +519,68 @@ pub fn screens(plan: &SpecPlan) -> Vec<&Screen> {
 
 /// Replace what an earlier plan built with the layout of this one. Elements the user
 /// or the assistant added by hand are kept (below the new spec when they were there).
+/// Lay the spec out on the scene: title, context, sections, links. Returns the
+/// builder (to finish and check) and the y under the last section.
+fn draw<'a>(
+    scene: &'a mut Scene,
+    plan: &SpecPlan,
+    shots: &HashMap<String, ShotData>,
+    hints: Hints,
+    top: f64,
+) -> Result<(Builder<'a>, f64)> {
+    let mut b = Builder {
+        scene,
+        made: Vec::new(),
+        images: HashMap::new(),
+        warnings: Vec::new(),
+        painted: 0,
+        missing: Vec::new(),
+        placed_inside: Vec::new(),
+        lanes: Vec::new(),
+        ports: Vec::new(),
+        rows: Vec::new(),
+        hints,
+        learnt: Hints::default(),
+        new_models: plan
+            .prototype
+            .iter()
+            .flat_map(|p| &p.models)
+            .map(|m| {
+                let name = m.technical.clone().unwrap_or_else(|| m.model.clone());
+                (m.model.clone(), format!("[NEW] {} ({name})", m.label))
+            })
+            .collect(),
+    };
+    let mut y = top;
+    y = b.text(&plan.title, 0.0, y, TITLE, None) + 12.0;
+    y = b.text(&plan.need, 0.0, y, BODY, None) + 24.0;
+    if !plan.context.is_empty() {
+        y = b.text("Business context", 0.0, y, HEADING, None) + 12.0;
+        y = b.text(&plan.context.join("\n"), 0.0, y, BODY, None);
+    }
+    for (n, section) in plan.sections.iter().enumerate() {
+        let framed = plan.sections.len() > 1;
+        y = b.section(n + 1, section, y + SECTION_GAP, shots, framed)?;
+    }
+    // Shorter links first: they take the lanes nearest the screens, longer ones
+    // run outside them, so links never cross.
+    let at_screen = |name: &str| {
+        screens(plan)
+            .iter()
+            .position(|s| s.name == name)
+            .unwrap_or(0)
+    };
+    let mut order: Vec<usize> = (0..plan.links.len()).collect();
+    order.sort_by_key(|&i| {
+        let l = &plan.links[i];
+        at_screen(&l.from).abs_diff(at_screen(&l.to))
+    });
+    for i in order {
+        b.link(i, &plan.links[i], shots)?;
+    }
+    Ok((b, y))
+}
+
 pub fn build(
     scene: &mut Scene,
     plan: &SpecPlan,
@@ -582,40 +644,35 @@ pub fn build(
     if !old.is_empty() {
         scene.delete(&old)?;
     }
-    let mut b = Builder {
-        scene,
-        made: Vec::new(),
-        images: HashMap::new(),
-        warnings: Vec::new(),
-        painted: 0,
-        missing: Vec::new(),
-        placed_inside: Vec::new(),
-        lanes: Vec::new(),
-        ports: Vec::new(),
-        new_models: plan
-            .prototype
-            .iter()
-            .flat_map(|p| &p.models)
-            .map(|m| {
-                let name = m.technical.clone().unwrap_or_else(|| m.model.clone());
-                (m.model.clone(), format!("[NEW] {} ({name})", m.label))
-            })
-            .collect(),
+    // Passes on a copy learn where things land: the first how wide each screen's
+    // left column is (stacked screens then line up), the second, lined up, which
+    // side each link takes and where it enters a screen. The real one keeps notes
+    // off those spots.
+    let probe = |hints: Hints| -> Result<Hints> {
+        let mut copy = scene.clone();
+        let (b, _) = draw(&mut copy, plan, shots, hints, 0.0)?;
+        Ok(b.learnt)
     };
-    let mut y = 0.0;
-    y = b.text(&plan.title, 0.0, y, TITLE, None) + 12.0;
-    y = b.text(&plan.need, 0.0, y, BODY, None) + 24.0;
-    if !plan.context.is_empty() {
-        y = b.text("Business context", 0.0, y, HEADING, None) + 12.0;
-        y = b.text(&plan.context.join("\n"), 0.0, y, BODY, None);
+    let mut aligned = Hints::default();
+    let first = probe(Hints::default())?;
+    for section in plan.sections.iter().filter(|s| !s.horizontal) {
+        let widest = section
+            .screens
+            .iter()
+            .filter_map(|sc| first.left.get(&sc.name))
+            .copied()
+            .fold(0.0, f64::max);
+        for sc in &section.screens {
+            aligned.left.insert(sc.name.clone(), widest);
+        }
     }
-    for (n, section) in plan.sections.iter().enumerate() {
-        let framed = plan.sections.len() > 1;
-        y = b.section(n + 1, section, y + SECTION_GAP, shots, framed)?;
-    }
-    for link in &plan.links {
-        b.link(link, shots)?;
-    }
+    let second = probe(aligned.clone())?;
+    let hints = Hints {
+        left: aligned.left,
+        legs: second.legs,
+        sides: second.sides,
+    };
+    let (mut b, mut y) = draw(scene, plan, shots, hints, 0.0)?;
     if !plan.tests.is_empty() {
         y = b.text("Test cases", 0.0, y + SECTION_GAP, HEADING, None) + 12.0;
         let lines: Vec<String> = plan
@@ -869,6 +926,20 @@ fn shot_size(shot: &ShotData) -> (f64, f64) {
     (at(16), at(20))
 }
 
+/// What a first layout pass learns, for the real one: how far right each stacked
+/// screen goes (the widest left column of its section), where each link enters
+/// or leaves a screen (notes keep clear of those spots), and the side each link
+/// took.
+#[derive(Default, Clone)]
+struct Hints {
+    /// Screen name -> width kept for notes on its left.
+    left: HashMap<String, f64>,
+    /// Screen name -> (side, y on the screenshot in canvas units from its top).
+    legs: HashMap<String, Vec<(Side, f64)>>,
+    /// Link index -> (down the left margin?, in an outer lane beyond the notes?).
+    sides: HashMap<usize, (bool, bool)>,
+}
+
 struct Builder<'a> {
     scene: &'a mut Scene,
     made: Vec<String>,
@@ -889,6 +960,13 @@ struct Builder<'a> {
     /// Points where link arrows start or end, so two links on one element leave it
     /// apart.
     ports: Vec<(f64, f64)>,
+    /// Where notes' arrows end: a link entering the same screen keeps off their
+    /// height, so it does not run into them.
+    rows: Vec<(f64, f64)>,
+    /// From the first pass (empty during it).
+    hints: Hints,
+    /// What this pass learns, for the next.
+    learnt: Hints,
 }
 
 /// How far a link may run inside a screen to reach its element; farther, it stops
@@ -942,19 +1020,56 @@ impl Builder<'_> {
     }
 
     /// `p`, moved down (then up) until no other link starts or ends there.
-    fn free_port(&mut self, p: (f64, f64)) -> (f64, f64) {
+    /// `up`: the link comes from (or goes) above, so moving up keeps its lane off
+    /// a note's arrow ending at the same height.
+    fn free_port(&mut self, p: (f64, f64), up: bool) -> (f64, f64) {
         let used = |q: (f64, f64)| {
             self.ports
                 .iter()
-                .any(|u| (u.0 - q.0).abs() < 4.0 && (u.1 - q.1).abs() < 8.0)
+                .any(|u| (u.0 - q.0).abs() < 12.0 && (u.1 - q.1).abs() < 8.0)
+                || self
+                    .rows
+                    .iter()
+                    .any(|u| (u.0 - q.0).abs() < 700.0 && (u.1 - q.1).abs() < 8.0)
         };
-        let port = [0.0, 10.0, -10.0, 20.0, -20.0, 30.0, -30.0]
+        let sign = if up { -1.0 } else { 1.0 };
+        let port = [0.0, 10.0, 20.0, 30.0, -10.0, -20.0, -30.0]
             .iter()
-            .map(|d| (p.0, p.1 + d))
+            .map(|d| (p.0, p.1 + sign * d))
             .find(|q| !used(*q))
             .unwrap_or(p);
         self.ports.push(port);
         port
+    }
+
+    /// The points of every arrow made so far, on the canvas.
+    fn arrow_paths(&self) -> Vec<Vec<(f64, f64)>> {
+        let doc: serde_json::Value =
+            serde_json::from_str(&self.scene.to_json()).unwrap_or_default();
+        doc["elements"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e["type"] == "arrow" && e["isDeleted"] != true)
+            .filter(|e| self.made.iter().any(|m| e["id"] == m.as_str()))
+            .map(|e| {
+                let (x, y) = (
+                    e["x"].as_f64().unwrap_or(0.0),
+                    e["y"].as_f64().unwrap_or(0.0),
+                );
+                e["points"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|q| {
+                        (
+                            x + q[0].as_f64().unwrap_or(0.0),
+                            y + q[1].as_f64().unwrap_or(0.0),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// The colour of the next element.
@@ -1083,7 +1198,11 @@ impl Builder<'_> {
         }
         spill_crowded_top_notes(&mut notes, scale);
         let on = |side: Side| notes.iter().filter(move |n| n.side == side);
-        let left_width = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
+        let own_left = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
+        self.learnt.left.insert(screen.name.clone(), own_left);
+        // Stacked screens of a section line up on its widest left column, so the
+        // margin between them stays free for links.
+        let left_width = own_left.max(self.hints.left.get(&screen.name).copied().unwrap_or(0.0));
         let ix = if left_width > 0.0 {
             x + left_width + NOTES_GAP
         } else {
@@ -1151,6 +1270,12 @@ impl Builder<'_> {
             spill_y.insert(i, y);
         }
         let mut bends = [0usize; 2];
+        let legs = self
+            .hints
+            .legs
+            .get(&screen.name)
+            .cloned()
+            .unwrap_or_default();
         // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
         // top of the right column.
         let failed = shot.map.iter().any(|e| e.text.starts_with("popup-failed"));
@@ -1299,6 +1424,16 @@ impl Builder<'_> {
                             Some(_) => (cy - LINE / 2.0).max(free[col]),
                             None => free[col],
                         };
+                        // Off the spots where links enter this screen on this side.
+                        let mut ny = ny;
+                        while let Some(leg) = legs
+                            .iter()
+                            .filter(|(s, _)| *s == side)
+                            .map(|(_, y)| iy + y)
+                            .find(|y| *y > ny - 10.0 && *y < ny + n.height + 10.0)
+                        {
+                            ny = leg + 12.0;
+                        }
                         free[col] = free[col].max(ny + n.height + 16.0);
                         let nx = if col == 1 {
                             ix - NOTES_GAP - n.width
@@ -1359,6 +1494,9 @@ impl Builder<'_> {
             };
             self.made
                 .push(self.scene.add_pointer_via(&id, &via, &tip, Some(n.color))?);
+            // Links ending on the same element keep off this arrow's height.
+            let (tip_x, _) = self.on_image(&image, tx, ty)?;
+            self.rows.push((tip_x, tip_y));
             if n.outline {
                 let corner = Target::OnImage {
                     image: image.clone(),
@@ -1435,7 +1573,7 @@ impl Builder<'_> {
         }
     }
 
-    fn link(&mut self, link: &Link, shots: &HashMap<String, ShotData>) -> Result<()> {
+    fn link(&mut self, index: usize, link: &Link, shots: &HashMap<String, ShotData>) -> Result<()> {
         let (Some(from), Some(to)) = (
             self.images.get(&link.from).cloned(),
             self.images.get(&link.to).cloned(),
@@ -1507,7 +1645,10 @@ impl Builder<'_> {
                     (r.0 - 4.0, mid(r).1)
                 }
             });
-            let ((sx, sy), (ex, ey)) = (self.free_port((sx, sy)), self.free_port((ex, ey)));
+            let ((sx, sy), (ex, ey)) = (
+                self.free_port((sx, sy), ey < sy),
+                self.free_port((ex, ey), sy < ey),
+            );
             (Target::Point(sx, sy), Target::Point(ex, ey))
         } else {
             // One below the other: from the element's bottom to the target's top.
@@ -1558,7 +1699,42 @@ impl Builder<'_> {
                 // arrow does not run across the screen.
                 let from_img = (fx, fy, fw, fh);
                 let to_img = (tx, ty, tw, th);
-                let route = |this: &Self, left: bool| {
+                let texts: Vec<(f64, f64, f64, f64)> = self
+                    .made
+                    .iter()
+                    .filter(|id| self.scene.is_text(id))
+                    .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
+                    .collect();
+                // Where a lane starts: next to the screens (inner), or beyond the
+                // notes beside them (outer), so it crosses none of their arrows.
+                let lane_from = |left: bool, outer: bool, y0: f64, y1: f64| {
+                    let (y0, y1) = (y0.min(y1), y0.max(y1));
+                    let beside = texts.iter().filter(|t| t.1 < y1 && t.1 + t.3 > y0);
+                    if left {
+                        let edge = fx.min(tx);
+                        let notes = beside
+                            .filter(|t| t.0 + t.2 <= edge)
+                            .map(|t| t.0)
+                            .fold(edge, f64::min);
+                        if outer {
+                            notes - 25.0
+                        } else {
+                            edge - 25.0
+                        }
+                    } else {
+                        let edge = (fx + fw).max(tx + tw);
+                        let notes = beside
+                            .filter(|t| t.0 >= edge)
+                            .map(|t| t.0 + t.2)
+                            .fold(edge, f64::max);
+                        if outer {
+                            notes + 25.0
+                        } else {
+                            edge + 25.0
+                        }
+                    }
+                };
+                let route = |this: &Self, left: bool, outer: bool| {
                     let out = |r: (f64, f64, f64, f64), img: (f64, f64, f64, f64)| {
                         let (edge, inner) = if left {
                             (img.0, r.0)
@@ -1579,40 +1755,62 @@ impl Builder<'_> {
                     let ep = end_at.map_or((if left { tx } else { tx + tw }, ty + 20.0), |r| {
                         out(r, to_img)
                     });
-                    let mx = if left {
-                        this.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)
-                    } else {
-                        this.free_lane((fx + fw).max(tx + tw) + 25.0, LANE_GAP, sp.1, ep.1, None)
-                    };
+                    let step = if left { -LANE_GAP } else { LANE_GAP };
+                    let mx =
+                        this.free_lane(lane_from(left, outer, sp.1, ep.1), step, sp.1, ep.1, None);
                     (sp, ep, mx)
                 };
-                // The nearest side, unless the other one crosses fewer notes.
+                // The nearest side next to the screens, unless another way crosses
+                // fewer notes and arrows.
                 let near_left = start_at.is_none_or(|r| mid(r).0 < fx + fw / 2.0);
-                let texts: Vec<(f64, f64, f64, f64)> = self
-                    .made
-                    .iter()
-                    .filter(|id| self.scene.is_text(id))
-                    .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
-                    .collect();
+                let drawn: Vec<Vec<(f64, f64)>> = self.arrow_paths();
                 let hits = |(sp, ep, mx): ((f64, f64), (f64, f64), f64)| {
                     let path = [sp, (mx, sp.1), (mx, ep.1), ep];
-                    texts
+                    let through_texts = texts
                         .iter()
                         .filter(|r| path.windows(2).any(|w| through(w[0], w[1], **r)))
-                        .count()
+                        .count();
+                    let crossed = crossing_arrows(
+                        &std::iter::once(path.to_vec())
+                            .chain(drawn.iter().cloned())
+                            .collect::<Vec<_>>(),
+                    )
+                    .iter()
+                    .filter(|(i, _)| *i == 0)
+                    .count();
+                    through_texts * 2 + crossed
                 };
-                let left = if hits(route(self, !near_left)) < hits(route(self, near_left)) {
-                    !near_left
-                } else {
-                    near_left
+                let (left, outer) = match self.hints.sides.get(&index) {
+                    Some(&way) => way,
+                    None => [
+                        (near_left, false),
+                        (!near_left, false),
+                        (near_left, true),
+                        (!near_left, true),
+                    ]
+                    .into_iter()
+                    .min_by_key(|&(l, o)| hits(route(self, l, o)))
+                    .unwrap_or((near_left, false)),
                 };
-                let (sp, ep, _) = route(self, left);
-                let (sp, ep) = (self.free_port(sp), self.free_port(ep));
-                let mx = if left {
-                    self.free_lane(fx.min(tx) - 25.0, -LANE_GAP, sp.1, ep.1, None)
-                } else {
-                    self.free_lane((fx + fw).max(tx + tw) + 25.0, LANE_GAP, sp.1, ep.1, None)
-                };
+                self.learnt.sides.insert(index, (left, outer));
+                let (sp, ep, _) = route(self, left, outer);
+                let (sp, ep) = (
+                    self.free_port(sp, ep.1 < sp.1),
+                    self.free_port(ep, sp.1 < ep.1),
+                );
+                let side = if left { Side::Left } else { Side::Right };
+                self.learnt
+                    .legs
+                    .entry(link.from.clone())
+                    .or_default()
+                    .push((side, sp.1 - fy));
+                self.learnt
+                    .legs
+                    .entry(link.to.clone())
+                    .or_default()
+                    .push((side, ep.1 - ty));
+                let step = if left { -LANE_GAP } else { LANE_GAP };
+                let mx = self.free_lane(lane_from(left, outer, sp.1, ep.1), step, sp.1, ep.1, None);
                 self.lanes.push((mx, sp.1.min(ep.1), sp.1.max(ep.1)));
                 let text_w = link.label.as_deref().map_or(0.0, |t| text_width(t, SMALL));
                 let lx = if left { mx - 10.0 - text_w } else { mx + 10.0 };

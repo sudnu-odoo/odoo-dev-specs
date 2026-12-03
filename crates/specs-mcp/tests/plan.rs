@@ -1446,3 +1446,98 @@ fn how_it_is_built_stays_out_of_the_drawing() {
     }
     assert!(!w.contains("Blocked until"), "{w}");
 }
+
+/// Every arrow through a text it does not start from, and every pair of crossing
+/// arrows, on the canvas.
+fn tangles(all: &[serde_json::Value]) -> Vec<String> {
+    let n = |e: &serde_json::Value, k: &str| e[k].as_f64().unwrap();
+    let arrows: Vec<(&serde_json::Value, Vec<(f64, f64)>)> = all
+        .iter()
+        .filter(|e| e["type"] == "arrow")
+        .map(|a| {
+            let pts = a["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|q| {
+                    (
+                        n(a, "x") + q[0].as_f64().unwrap(),
+                        n(a, "y") + q[1].as_f64().unwrap(),
+                    )
+                })
+                .collect();
+            (a, pts)
+        })
+        .collect();
+    let mut found = Vec::new();
+    for (a, pts) in &arrows {
+        for t in all
+            .iter()
+            .filter(|e| e["type"] == "text" && e["id"] != a["startBinding"]["elementId"])
+        {
+            let hit = pts.windows(2).any(|w| {
+                (1..50).any(|i| {
+                    let f = i as f64 / 50.0;
+                    let (x, y) = (
+                        w[0].0 + (w[1].0 - w[0].0) * f,
+                        w[0].1 + (w[1].1 - w[0].1) * f,
+                    );
+                    x > n(t, "x") + 3.0
+                        && x < n(t, "x") + n(t, "width") - 3.0
+                        && y > n(t, "y") + 3.0
+                        && y < n(t, "y") + n(t, "height") - 3.0
+                })
+            });
+            if hit {
+                found.push(format!("through {}", t["text"]));
+            }
+        }
+    }
+    let lines: Vec<Vec<(f64, f64)>> = arrows.into_iter().map(|(_, p)| p).collect();
+    for (i, j) in specs_mcp::plan::crossing_arrows(&lines) {
+        found.push(format!("arrows {i} and {j} cross"));
+    }
+    found
+}
+
+#[test]
+fn stacked_screens_line_up_and_links_keep_clear_of_notes() {
+    // The second screen has notes on both sides, level with the field the links
+    // end on; the first has none on its left. Two links, one inside the other.
+    let shot = || {
+        let mut s = quotation();
+        s.map
+            .push(el("field", "x_right", "R", 1000.0, 300.0, 200.0, 24.0));
+        s
+    };
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "one", "page": "/odoo/sales/1"},
+            {"name": "two", "page": "/odoo/sales/1", "notes": [
+                {"anchor": "field:validity_date", "lines": ["Expiration: a long note on the left side"]},
+                {"anchor": "field:x_right", "lines": ["A note on the right side"]}]},
+            {"name": "three", "page": "/odoo/sales/1"}]}],
+        "links": [
+            {"from": "two", "from_anchor": "action_confirm", "to": "three", "to_anchor": "field:validity_date"},
+            {"from": "one", "from_anchor": "action_confirm", "to": "two", "to_anchor": "field:validity_date"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let shots: HashMap<String, ShotData> = ["one", "two", "three"]
+        .iter()
+        .map(|n| (n.to_string(), shot()))
+        .collect();
+    let report = build(&mut scene, &p, &shots).unwrap();
+    let all = live(&scene);
+    let xs: Vec<f64> = all
+        .iter()
+        .filter(|e| e["type"] == "image")
+        .map(|e| e["x"].as_f64().unwrap())
+        .collect();
+    assert!(
+        xs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5),
+        "lined up: {xs:?}"
+    );
+    assert_eq!(tangles(&all), Vec::<String>::new());
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
