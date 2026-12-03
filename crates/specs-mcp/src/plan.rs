@@ -655,16 +655,21 @@ pub fn build(
     };
     let mut aligned = Hints::default();
     let first = probe(Hints::default())?;
-    for section in plan.sections.iter().filter(|s| !s.horizontal) {
-        let widest = section
-            .screens
-            .iter()
-            .filter_map(|sc| first.left.get(&sc.name))
-            .copied()
-            .fold(0.0, f64::max);
-        for sc in &section.screens {
-            aligned.left.insert(sc.name.clone(), widest);
-        }
+    // Every stacked screen of the spec, whatever its section, lines up, so links
+    // between sections also find the margin free.
+    let stacked: Vec<&Screen> = plan
+        .sections
+        .iter()
+        .filter(|s| !s.horizontal)
+        .flat_map(|s| &s.screens)
+        .collect();
+    let widest = stacked
+        .iter()
+        .filter_map(|sc| first.left.get(&sc.name))
+        .copied()
+        .fold(0.0, f64::max);
+    for sc in stacked {
+        aligned.left.insert(sc.name.clone(), widest);
     }
     let second = probe(aligned.clone())?;
     let hints = Hints {
@@ -962,7 +967,7 @@ struct Builder<'a> {
     ports: Vec<(f64, f64)>,
     /// Where notes' arrows end: a link entering the same screen keeps off their
     /// height, so it does not run into them.
-    rows: Vec<(f64, f64)>,
+    rows: Vec<(f64, f64, f64)>,
     /// From the first pass (empty during it).
     hints: Hints,
     /// What this pass learns, for the next.
@@ -1030,12 +1035,12 @@ impl Builder<'_> {
                 || self
                     .rows
                     .iter()
-                    .any(|u| (u.0 - q.0).abs() < 700.0 && (u.1 - q.1).abs() < 8.0)
+                    .any(|u| (u.0 - q.0).abs() < 700.0 && q.1 > u.1 - 8.0 && q.1 < u.2 + 8.0)
         };
         let sign = if up { -1.0 } else { 1.0 };
-        let port = [0.0, 10.0, 20.0, 30.0, -10.0, -20.0, -30.0]
-            .iter()
-            .map(|d| (p.0, p.1 + sign * d))
+        let port = (0..=8)
+            .chain((1..=8).map(|i| -i))
+            .map(|i| (p.0, p.1 + sign * 10.0 * f64::from(i)))
             .find(|q| !used(*q))
             .unwrap_or(p);
         self.ports.push(port);
@@ -1496,7 +1501,8 @@ impl Builder<'_> {
                 .push(self.scene.add_pointer_via(&id, &via, &tip, Some(n.color))?);
             // Links ending on the same element keep off this arrow's height.
             let (tip_x, _) = self.on_image(&image, tx, ty)?;
-            self.rows.push((tip_x, tip_y));
+            let turn = via.first().map_or(tip_y, |v| v.1);
+            self.rows.push((tip_x, tip_y.min(turn), tip_y.max(turn)));
             if n.outline {
                 let corner = Target::OnImage {
                     image: image.clone(),
@@ -1649,6 +1655,17 @@ impl Builder<'_> {
                 self.free_port((sx, sy), ey < sy),
                 self.free_port((ex, ey), sy < ey),
             );
+            // Notes keep off where it leaves one screen and enters the next.
+            self.learnt
+                .legs
+                .entry(link.from.clone())
+                .or_default()
+                .push((Side::Right, sy - fy));
+            self.learnt
+                .legs
+                .entry(link.to.clone())
+                .or_default()
+                .push((Side::Left, ey - ty));
             (Target::Point(sx, sy), Target::Point(ex, ey))
         } else {
             // One below the other: from the element's bottom to the target's top.

@@ -1541,3 +1541,53 @@ fn stacked_screens_line_up_and_links_keep_clear_of_notes() {
     assert_eq!(tangles(&all), Vec::<String>::new());
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
+
+#[test]
+fn screens_of_different_sections_line_up_too() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [
+            {"title": "A", "screens": [{"name": "one", "page": "/odoo/sales/1"}]},
+            {"title": "B", "screens": [{"name": "two", "page": "/odoo/sales/1", "notes": [
+                {"anchor": "field:validity_date", "lines": ["Expiration: a long note on the left side"]}]}]}],
+        "links": [{"from": "one", "from_anchor": "action_confirm", "to": "two", "to_anchor": "field:validity_date"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    build(&mut scene, &p, &shots(&["one", "two"])).unwrap();
+    let all = live(&scene);
+    let xs: Vec<f64> = all
+        .iter()
+        .filter(|e| e["type"] == "image")
+        .map(|e| e["x"].as_f64().unwrap())
+        .collect();
+    assert!(
+        xs.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5),
+        "lined up: {xs:?}"
+    );
+    assert_eq!(tangles(&all), Vec::<String>::new());
+}
+
+#[test]
+fn a_link_between_screens_side_by_side_keeps_clear_of_notes_in_the_gap() {
+    let shot = || {
+        let mut s = quotation();
+        s.map
+            .push(el("field", "x_right", "R", 1200.0, 300.0, 200.0, 24.0));
+        s
+    };
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "horizontal": true, "screens": [
+            {"name": "one", "page": "/odoo/sales/1", "notes": [
+                {"anchor": "field:x_right", "lines": ["A note in the gap"]}]},
+            {"name": "two", "page": "/odoo/sales/1"}]}],
+        "links": [{"from": "one", "from_anchor": "field:x_right", "to": "two", "to_anchor": "field:validity_date"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let shots: HashMap<String, ShotData> =
+        [("one".to_string(), shot()), ("two".to_string(), shot())]
+            .into_iter()
+            .collect();
+    build(&mut scene, &p, &shots).unwrap();
+    assert_eq!(tangles(&live(&scene)), Vec::<String>::new());
+}
