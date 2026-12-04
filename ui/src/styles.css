@@ -2696,10 +2696,16 @@ dialog.modal:focus {
   border-bottom: 1px solid var(--border);
   margin-bottom: 8px;
 }
+.drawing-thumb {
+  overflow: hidden;
+  background: #fff;
+}
+/* A spec is a long storyboard: show its top (title and first screens), full width. */
 .drawing-thumb img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
 }
 .drawing-title,
 .drawing-card .context-hint {
@@ -2738,4 +2744,11 @@ dialog.modal:focus {
 }
 .tree-toggle {
   flex-shrink: 0;
+}
+
+.project-context-side .context-list li {
+  flex-wrap: wrap;
+}
+.project-context-side .context-list .context-name {
+  flex-basis: 100%;
 }

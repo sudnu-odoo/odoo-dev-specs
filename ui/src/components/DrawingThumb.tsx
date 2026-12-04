@@ -28,6 +28,8 @@ export default function DrawingThumb({ load, title }: DrawingThumbProps) {
           appState: { exportBackground: true, viewBackgroundColor: "#ffffff" },
           files: scene.files ?? {},
           exportPadding: 16,
+          // A card is too small to read the text: no fonts to embed, much faster.
+          skipInliningFonts: true,
         });
         const text = new XMLSerializer().serializeToString(svg);
         setSrc(URL.createObjectURL(new Blob([text], { type: "image/svg+xml" })));
