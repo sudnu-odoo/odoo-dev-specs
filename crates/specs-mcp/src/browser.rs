@@ -124,6 +124,8 @@ pub struct Shot {
     pub scenario: Option<ShotScenario>,
     /// Hide the chatter, so the form takes the whole width.
     pub hide_chatter: bool,
+    /// Fields the spec points at: when one is in a closed tab, that tab is opened.
+    pub want: Vec<String>,
 }
 
 /// What to do around one screenshot (see [`crate::scenario`]).
@@ -166,6 +168,7 @@ pub async fn screenshot(base_url: &str, page: &str, viewport: Viewport, out: &Pa
             out: out.into(),
             scenario: None,
             hide_chatter: false,
+            want: Vec::new(),
         }],
     )
     .await
@@ -367,6 +370,11 @@ async fn capture_one(
             }
             made = Some(answer);
         }
+        // A page with a #part (Settings of one app) on the page already open would be
+        // a jump inside it, which never "loads": start from a blank page.
+        if page.contains('#') {
+            let _ = tab.goto("about:blank").await;
+        }
         tab.goto(format!("{base_url}{page}"))
             .await
             .with_context(|| format!("Could not open {} in Chrome.", shot.page))?;
@@ -380,13 +388,27 @@ async fn capture_one(
                 .ok()
                 .and_then(|r| r.into_value().ok())
                 .unwrap_or_default();
-            ensure!(
-                clicked == "ok",
-                "{}: there is no button \"{text}\" to click.",
-                shot.page
-            );
-            tokio::time::sleep(Duration::from_millis(800)).await;
-            wait_until_drawn(tab).await;
+            if clicked == "ok" {
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                wait_until_drawn(tab).await;
+            } else {
+                // Taken without the click: the answer says so.
+                problem.get_or_insert(format!(
+                    "{}: shown without clicking, there is no button or tab \"{text}\" on it.",
+                    shot.page
+                ));
+            }
+        }
+        if !shot.want.is_empty() {
+            let opened: String = evaluate_settled(tab, &open_tab_js(&shot.want))
+                .await
+                .ok()
+                .and_then(|r| r.into_value().ok())
+                .unwrap_or_default();
+            if opened == "opened" {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                wait_until_drawn(tab).await;
+            }
         }
         if let Some(js) = shot.scenario.as_ref().and_then(|s| s.popup.as_deref()) {
             let opened: String = evaluate_settled(tab, js)
@@ -464,6 +486,24 @@ async fn capture_one(
         }
         Ok(found)
     }
+}
+
+/// Script opening the first notebook tab that shows a wanted field missing from the
+/// open one; answers "opened" or "none". Tabs are tried in order, and left on the
+/// first one that has it (or back on the first tab when none does).
+fn open_tab_js(want: &[String]) -> String {
+    let names = serde_json::to_string(want).unwrap_or_else(|_| "[]".into());
+    format!(
+        "(async () => {{ const want = {names}; \
+         const on = (n) => document.querySelector('.o_field_widget[name=\"' + n + '\"], div[name=\"' + n + '\"]'); \
+         const missing = want.filter((n) => !on(n)); \
+         if (!missing.length) return 'none'; \
+         const there = () => missing.some(on); \
+         const tabs = [...document.querySelectorAll('.o_notebook .nav-link')]; \
+         const first = tabs.find((t) => t.classList.contains('active')); \
+         for (const t of tabs) {{ t.click(); await new Promise((r) => setTimeout(r, 250)); if (there()) return 'opened'; }} \
+         if (first) first.click(); return 'none'; }})()"
+    )
 }
 
 /// How tall the screenshot needs to be: the lowest element plus a margin, at least

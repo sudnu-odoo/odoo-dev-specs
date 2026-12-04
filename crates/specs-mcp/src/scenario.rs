@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Scenario {
     /// Steps on the copy, in order.
     #[serde(default)]
@@ -27,7 +27,7 @@ pub struct Scenario {
     pub open_form: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Popup {
     /// e.g. "Validation Error".
     pub title: String,
@@ -57,7 +57,7 @@ pub fn popup_script(p: &Popup) -> String {
     )
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Step {
     /// Call one of the record's buttons, e.g. "action_confirm", "action_assign",

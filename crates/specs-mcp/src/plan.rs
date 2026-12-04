@@ -28,7 +28,7 @@ const SECTION_GAP: f64 = 100.0;
 const PANEL_PADDING: f64 = 30.0;
 const BLOCK_GAP: f64 = 60.0;
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct SpecPlan {
     /// The feature in a few words, e.g. "Delivery deadline on quotations".
     pub title: String,
@@ -55,7 +55,7 @@ pub struct SpecPlan {
     pub tests: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Section {
     /// One requirement or business flow, in one plain frame; numbered for you,
     /// e.g. "Revise a quotation".
@@ -75,7 +75,7 @@ pub struct Section {
     pub horizontal: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Screen {
     /// The case or condition this screen shows, in orange above it, e.g. "IF APPROVED",
     /// "CASE 2: created from a purchase order", "IF Unlock = TRUE".
@@ -110,7 +110,7 @@ pub struct Screen {
     pub new_buttons: Vec<NewButton>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct NewButton {
     /// Text on the button, e.g. "Ask Approval".
     pub label: String,
@@ -137,7 +137,7 @@ pub struct NewButton {
     pub lines: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Note {
     /// "left" or "right" (default) of the screenshot: put a note on the side of what it
     /// points at, so arrows stay short.
@@ -152,7 +152,7 @@ pub struct Note {
     pub outline: Option<bool>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct NewField {
     /// Technical name of the existing field it goes next to, e.g. "validity_date".
     pub near: String,
@@ -187,7 +187,7 @@ pub struct NewField {
     pub extra: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Link {
     /// Screen name the arrow starts from.
     pub from: String,
@@ -316,9 +316,10 @@ fn plain(lines: &[String]) -> Result<()> {
             !code,
             "\"{line}\" reads like code: write it in business words (e.g. \"cancel this quotation\")."
         );
-        let expression = ["==", "!=", ">=", "<=", " > ", " < ", "[(", "('", "&&", "||"]
+        let expression = ["==", "!=", ">=", "<=", " < ", "[(", "('", "&&", "||"]
             .iter()
-            .any(|op| line.contains(op));
+            .any(|op| line.contains(op))
+            || compares(line);
         let lower = line.to_lowercase();
         if let Some(words) = [
             "automation rule",
@@ -364,6 +365,104 @@ fn plain(lines: &[String]) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The fields a screen's notes point at and its new fields: the screenshot opens the
+/// tab that holds them.
+pub fn wanted_fields(screen: &Screen) -> Vec<String> {
+    let technical = |n: &str| {
+        !n.is_empty()
+            && n.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let mut want: Vec<String> = Vec::new();
+    let anchored = screen
+        .notes
+        .iter()
+        .filter_map(|n| n.anchor.as_deref())
+        .filter_map(|a| match a.split_once(':') {
+            Some(("field" | "row" | "label", name)) => Some(name.trim()),
+            None => Some(a.trim()),
+            _ => None,
+        });
+    for name in anchored.chain(screen.new_fields.iter().map(|f| f.technical.as_str())) {
+        if technical(name) && !want.iter().any(|w| w == name) {
+            want.push(name.to_string());
+        }
+    }
+    want
+}
+
+/// Whether " > " compares two things rather than walk a menu path such as
+/// "Employees > Departments" (a capitalised word on both sides).
+fn compares(line: &str) -> bool {
+    let parts: Vec<&str> = line.split(" > ").collect();
+    parts.windows(2).any(|w| {
+        let before = w[0].split_whitespace().last().unwrap_or("");
+        let after = w[1].split_whitespace().next().unwrap_or("");
+        let menu = |word: &str| word.chars().next().is_some_and(char::is_uppercase);
+        !(menu(before) && menu(after))
+    })
+}
+
+/// Comparisons with a number said in words ("Total > 5,000" becomes "Total above
+/// 5,000"), and what the layout cannot do dropped (a note side other than left or
+/// right): fixed here rather than sent back for a rebuild.
+pub fn heal(plan: &mut SpecPlan) {
+    fn words(text: &str) -> String {
+        let mut out = text.to_string();
+        for (op, word) in [
+            (">=", "at least"),
+            ("<=", "at most"),
+            (">", "above"),
+            ("<", "below"),
+        ] {
+            let pattern = format!(" {op} ");
+            let mut from = 0;
+            while let Some(at) = out[from..].find(&pattern).map(|i| i + from) {
+                let rest = &out[at + pattern.len()..];
+                let number = rest
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit() || "$€£¥".contains(c));
+                if number {
+                    out.replace_range(at..at + pattern.len(), &format!(" {word} "));
+                    from = at + word.len() + 2;
+                } else {
+                    from = at + pattern.len();
+                }
+            }
+        }
+        out
+    }
+    fn walk(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::String(s) => *s = words(s),
+            serde_json::Value::Array(items) => items.iter_mut().for_each(walk),
+            serde_json::Value::Object(map) => map.values_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    for note in plan
+        .sections
+        .iter_mut()
+        .flat_map(|s| &mut s.screens)
+        .flat_map(|s| &mut s.notes)
+    {
+        if note
+            .side
+            .as_deref()
+            .is_some_and(|s| s != "left" && s != "right")
+        {
+            note.side = None;
+        }
+    }
+    if let Ok(mut v) = serde_json::to_value(&*plan) {
+        walk(&mut v);
+        if let Ok(healed) = serde_json::from_value(v) {
+            *plan = healed;
+        }
+    }
 }
 
 /// Every screen of the plan, in order.
@@ -1611,8 +1710,8 @@ impl Builder<'_> {
                 .get(screen)
                 .and_then(|s| anchors::locate(&s.map, name).ok())
             else {
-                this.missing.push(format!(
-                    "The link {} -> {}: \"{name}\" is not on screen {screen} (an arrow must start and end on something real).",
+                this.warnings.push(format!(
+                    "The link {} -> {}: \"{name}\" is not on screen {screen}, so it goes to the screen itself: point it at something listed there.",
                     link.from, link.to
                 ));
                 return Ok(None);
