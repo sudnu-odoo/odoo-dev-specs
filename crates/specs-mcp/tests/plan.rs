@@ -1591,3 +1591,70 @@ fn a_link_between_screens_side_by_side_keeps_clear_of_notes_in_the_gap() {
     build(&mut scene, &p, &shots).unwrap();
     assert_eq!(tangles(&live(&scene)), Vec::<String>::new());
 }
+
+#[test]
+fn comparisons_with_numbers_are_put_in_words_and_impossible_sides_dropped() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "text": ["Orders with Total > 5,000 need approval"],
+            "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+                "notes": [{"anchor": "field:validity_date", "side": "top",
+                    "lines": ["blocked if a discount >= 15%", "reminder when < 3 days left", "only if Total <= 100"]}]}]}],
+        "tests": ["Order of 6,000 (Total > 5,000) -> needs approval"]
+    }));
+    specs_mcp::plan::heal(&mut p);
+    let s = &p.sections[0];
+    assert_eq!(s.text[0], "Orders with Total above 5,000 need approval");
+    let n = &s.screens[0].notes[0];
+    assert_eq!(n.side, None);
+    assert_eq!(
+        n.lines,
+        [
+            "blocked if a discount at least 15%",
+            "reminder when below 3 days left",
+            "only if Total at most 100"
+        ]
+    );
+    assert_eq!(
+        p.tests[0],
+        "Order of 6,000 (Total above 5,000) -> needs approval"
+    );
+    assert!(validate(&p).is_ok());
+}
+
+#[test]
+fn a_menu_path_is_plain_words_but_a_comparison_of_names_is_not() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "text": ["Managers come from Employees > Departments",
+            "shown if qty_invoiced > qty_received"]}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let w = build(&mut scene, &p, &shots(&[]))
+        .unwrap()
+        .warnings
+        .join("\n");
+    assert!(!w.contains("Employees > Departments"), "{w}");
+    assert!(w.contains("qty_invoiced > qty_received"), "{w}");
+}
+
+#[test]
+fn a_link_to_something_not_on_its_screen_goes_to_the_screen_and_is_reported() {
+    let p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [
+            {"name": "a", "page": "/odoo/sales/1", "model": "sale.order"},
+            {"name": "b", "page": "/odoo/sales/1", "model": "sale.order"}]}],
+        "links": [{"from": "a", "to": "b", "from_anchor": "button:action_confirm", "to_anchor": "activity:Approve it"}]
+    }));
+    let mut scene = Scene::parse(EMPTY).unwrap();
+    let report = build(&mut scene, &p, &shots(&["a", "b"])).expect("built, not refused");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("activity:Approve it")),
+        "{:?}",
+        report.warnings
+    );
+}

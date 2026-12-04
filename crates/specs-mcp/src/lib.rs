@@ -203,6 +203,10 @@ pub struct PageShot {
     #[serde(skip)]
     #[schemars(skip)]
     pub hide_chatter: bool,
+    /// Set by spec_build: fields the screen's notes point at, whose tab is opened.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub want: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -585,6 +589,7 @@ impl DiagramServer {
                 out: self.session_dir.join(format!("screenshots/{stem}.png")),
                 scenario: page.scenario.clone(),
                 hide_chatter: page.hide_chatter,
+                want: page.want.clone(),
             })
             .collect();
         let maps = browser::screenshots_prepared(&running.url(), &shots, prepare).await?;
@@ -629,6 +634,7 @@ impl DiagramServer {
 
     /// Take every screen of the plan in one go, then lay the whole spec out.
     async fn build_spec(&self, mut p: plan::SpecPlan) -> Result<String> {
+        plan::heal(&mut p);
         plan::auto_prototype(&mut p);
         plan::validate(&p)?;
         let screens = plan::screens(&p);
@@ -650,6 +656,7 @@ impl DiagramServer {
                 width: s.width,
                 height: s.height,
                 hide_chatter: !plan::needs_chatter(&p, s),
+                want: plan::wanted_fields(s),
                 scenario: s.scenario.as_ref().map(|sc| browser::ShotScenario {
                     model: s.model.clone().unwrap_or_default(),
                     setup: (!sc.steps.is_empty()).then(|| {

@@ -26,6 +26,20 @@ const FORM: &str = r#"<html><body style="margin:0"><div class="o_action_manager"
 <div class="o_field_widget" name="hidden_one" style="display:none">x</div>
 </div></div></body></html>"#;
 
+/// A form with a notebook: like Odoo, only the open tab's fields are on the page.
+const TABS: &str = r##"<html><body style="margin:0"><div class="o_action_manager"><div class="o_view_controller">
+<div class="o_field_widget" name="partner_id" style="position:absolute;left:50px;top:60px;width:200px;height:24px">Azure</div>
+<div class="o_notebook" style="position:absolute;left:20px;top:120px">
+<ul class="nav"><li><a class="nav-link active" href="#" onclick="show(0);return false">Order Lines</a></li>
+<li><a class="nav-link" href="#" onclick="show(1);return false">Approval</a></li></ul>
+<div id="page" style="width:600px;height:200px"></div></div>
+</div></div><script>
+const pages = ['<div class="o_field_widget" name="order_line" style="width:500px;height:40px">Lines</div>',
+  '<div class="o_field_widget" name="x_approved_by" style="width:200px;height:24px">Mitchell</div>'];
+function show(i) { document.getElementById('page').innerHTML = pages[i]; }
+show(0);
+</script></body></html>"##;
+
 /// A form with its chatter beside it.
 const CHATTER: &str = r#"<html><head></head><body style="margin:0"><div class="o_action_manager"><div class="o_view_controller">
 <div class="o_field_widget" name="partner_id" style="position:absolute;left:50px;top:100px;width:200px;height:24px">Azure</div>
@@ -66,6 +80,8 @@ fn fake_odoo() -> (String, Arc<Mutex<Vec<String>>>) {
             }
             let body = if request.contains(" /after") || request.contains(" /odoo/sales") {
                 AFTER
+            } else if request.contains(" /tabs") {
+                TABS
             } else if request.contains(" /chatter") {
                 CHATTER
             } else if request.contains(" /form") {
@@ -175,6 +191,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
         out: out.path().join(name),
         scenario: None,
         hide_chatter: false,
+        want: vec![],
     };
     let started = std::time::Instant::now();
     let maps = tokio::time::timeout(
@@ -254,6 +271,7 @@ async fn a_page_that_never_loads_fails_instead_of_hanging() {
         out: out.path().join(name),
         scenario: None,
         hide_chatter: false,
+        want: vec![],
     };
     let started = std::time::Instant::now();
     let result = tokio::time::timeout(
@@ -277,6 +295,7 @@ async fn a_dialog_on_the_page_does_not_block_the_screenshots() {
         out: out.path().join(name),
         scenario: None,
         hide_chatter: false,
+        want: vec![],
     };
     tokio::time::timeout(
         Duration::from_secs(60),
@@ -301,6 +320,7 @@ async fn the_chatter_is_hidden_when_asked() {
         out: out.path().join(name),
         scenario: None,
         hide_chatter: hide,
+        want: vec![],
     };
     let maps = tokio::time::timeout(
         Duration::from_secs(90),
@@ -312,4 +332,37 @@ async fn the_chatter_is_hidden_when_asked() {
     let has = |i: usize, kind: &str| maps[i].iter().any(|e| e.kind == kind);
     assert!(has(0, "activity") && has(0, "field"));
     assert!(!has(1, "activity") && has(1, "field"), "{:?}", maps[1]);
+}
+
+#[tokio::test]
+async fn the_tab_holding_a_wanted_field_is_opened_and_a_missing_click_is_only_reported() {
+    let (url, _) = fake_odoo();
+    let out = tempfile::tempdir().unwrap();
+    let shot = Shot {
+        page: "/tabs".into(),
+        viewport: Viewport {
+            width: 1000,
+            height: 700,
+        },
+        out: out.path().join("tabs.png"),
+        scenario: Some(specs_mcp::browser::ShotScenario {
+            click: Some("Other Info".into()),
+            ..Default::default()
+        }),
+        hide_chatter: false,
+        want: vec!["x_approved_by".into()],
+    };
+    let maps = tokio::time::timeout(Duration::from_secs(90), screenshots(&url, &[shot]))
+        .await
+        .expect("timed out")
+        .expect("taken, not refused");
+    let named = |name: &str| maps[0].iter().any(|e| e.name == name);
+    assert!(named("x_approved_by"), "{:?}", maps[0]);
+    assert!(
+        maps[0]
+            .iter()
+            .any(|e| e.kind == "warning" && e.text.contains("Other Info")),
+        "{:?}",
+        maps[0]
+    );
 }
