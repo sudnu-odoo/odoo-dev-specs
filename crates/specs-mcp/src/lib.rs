@@ -8,6 +8,7 @@ mod options;
 pub mod plan;
 pub mod proto;
 pub mod scenario;
+pub mod views;
 
 pub use options::{parse_args, Options};
 
@@ -183,6 +184,17 @@ pub struct Screenshots {
     pub modules: Vec<String>,
     /// Every page you need, taken in one go.
     pub pages: Vec<PageShot>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OdooViews {
+    /// Models whose screens you will show or point at, e.g. ["purchase.order", "account.move"].
+    pub models: Vec<String>,
+    /// Odoo version, e.g. "19.0" (the session's when left out).
+    pub version: Option<String>,
+    /// Modules the models need, e.g. ["purchase"]; missing ones are installed.
+    #[serde(default)]
+    pub modules: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -462,6 +474,17 @@ diagram_add_image."
     }
 
     #[tool(
+        description = "What the screens of each model really hold on the local Odoo, read from \
+Odoo's own views in seconds: every field, button, tab and list column, by its anchor and label, \
+the tab it is in, when it is hidden (a status, a hidden column) and what only a setting or some \
+users show. Call it once, with every model of the spec, before writing notes and links: point \
+only at what it lists, never at a name from memory."
+    )]
+    async fn odoo_views(&self, Parameters(p): Parameters<OdooViews>) -> CallToolResult {
+        reply(self.read_views(p).await)
+    }
+
+    #[tool(
         description = "Everything Odoo has on a model, in one step, from the whole source of the \
 session's version (all modules, Community and Enterprise): the fields each module adds, the \
 statuses, the buttons of its views, and the methods several modules override. Give `fields` to get \
@@ -524,21 +547,38 @@ impl DiagramServer {
         Ok(answer)
     }
 
-    /// Take the pages on the session's database (started if needed) and save each
-    /// PNG with the map of what is on it. Returns a header naming the database, and
-    /// per page its file stem, shot and map.
-    async fn shoot(
+    async fn read_views(&self, p: OdooViews) -> Result<String> {
+        ensure!(!p.models.is_empty(), "Give at least one model.");
+        let asked = p
+            .version
+            .clone()
+            .or_else(|| session_version(&self.session_dir))
+            .unwrap_or_else(|| "19.0".to_string());
+        let (running, version, _) = self.odoo(&asked, &p.modules).await?;
+        let models = p.models.clone();
+        tokio::task::spawn_blocking(move || {
+            let rpc = views::Rpc::login(&running.url(), &running.database)?;
+            let parts: Vec<String> = models
+                .iter()
+                .map(|m| {
+                    views::read(&rpc, m, &version)
+                        .unwrap_or_else(|e| format!("{m}: could not read its views ({e:#})."))
+                })
+                .collect();
+            anyhow::Ok(parts.join("\n\n"))
+        })
+        .await
+        .context("reading the views")?
+    }
+
+    /// The session's Odoo, started if needed: its database (the one the user chose,
+    /// else one of the version, made when there is none), the version it runs and
+    /// whether the user chose it.
+    async fn odoo(
         &self,
         version: &str,
         modules: &[String],
-        pages: &[PageShot],
-        prepare: Option<&browser::Prepare>,
-    ) -> Result<(String, Vec<(String, Shot, Vec<Element>)>)> {
-        ensure!(!pages.is_empty(), "Give at least one page.");
-        let files: Vec<String> = pages
-            .iter()
-            .map(|page| file_stem(&page.name))
-            .collect::<Result<_>>()?;
+    ) -> Result<(odoo_runtime::runtime::Running, String, bool)> {
         let runtime = self
             .runtime
             .clone()
@@ -575,6 +615,25 @@ impl DiagramServer {
         })
         .await
         .context("starting Odoo")??;
+        Ok((running, version, chosen))
+    }
+
+    /// Take the pages on the session's database (started if needed) and save each
+    /// PNG with the map of what is on it. Returns a header naming the database, and
+    /// per page its file stem, shot and map.
+    async fn shoot(
+        &self,
+        version: &str,
+        modules: &[String],
+        pages: &[PageShot],
+        prepare: Option<&browser::Prepare>,
+    ) -> Result<(String, Vec<(String, Shot, Vec<Element>)>)> {
+        ensure!(!pages.is_empty(), "Give at least one page.");
+        let files: Vec<String> = pages
+            .iter()
+            .map(|page| file_stem(&page.name))
+            .collect::<Result<_>>()?;
+        let (running, version, chosen) = self.odoo(version, modules).await?;
 
         fs::create_dir_all(self.session_dir.join("screenshots"))?;
         let shots: Vec<Shot> = pages
