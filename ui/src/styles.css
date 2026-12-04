@@ -2513,3 +2513,76 @@ dialog.modal:focus {
   color: var(--text);
   font-size: var(--fs-sm);
 }
+
+/* Project context dialog */
+.project-context {
+  max-width: 620px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+.project-context h2 {
+  margin-bottom: 4px;
+}
+.context-lead {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.context-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.context-section h3 {
+  margin: 0;
+  font-size: var(--fs-md, 14px);
+  font-weight: 600;
+}
+.context-instructions {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+.context-row-end {
+  display: flex;
+  width: 100%;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.context-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.context-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+.context-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.context-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-badge {
+  font-size: var(--fs-xs);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.context-buttons {
+  display: flex;
+  gap: 8px;
+}

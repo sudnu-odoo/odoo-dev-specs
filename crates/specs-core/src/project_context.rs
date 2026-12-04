@@ -1,0 +1,433 @@
+//! A project's context, read by every session of the project (like a Claude
+//! Desktop project): the person's instructions, files, and the client's own
+//! customizations (a Studio export or custom modules).
+//!
+//! ```text
+//! <root>/<Project>/.context/
+//!     instructions.md
+//!     attachments/   files (a PDF as its text, personal data removed)
+//!     modules/       the client's modules, customer records left out
+//! ```
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+
+use anyhow::{bail, ensure, Context, Result};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::fsutil::write_atomic;
+use crate::workspace::Workspace;
+
+const DIR: &str = ".context";
+const INSTRUCTIONS: &str = "instructions.md";
+const MODULES: &str = "modules";
+/// Files the AI can read as they are (a PDF is turned into text first).
+const READABLE: [&str; 11] = [
+    "md", "txt", "csv", "json", "xml", "py", "png", "jpg", "jpeg", "gif", "webp",
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProjectContext {
+    pub instructions: String,
+    pub files: Vec<ContextFile>,
+    pub modules: Vec<ContextModule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ContextFile {
+    /// As listed, e.g. "meeting notes.md" or "quotation.md" (from quotation.pdf).
+    pub name: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ModuleSource {
+    /// Made with Studio (data only).
+    Studio,
+    /// A custom module (may hold Python).
+    Module,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ContextModule {
+    pub name: String,
+    pub source: ModuleSource,
+    /// Records of business data (contacts, products...) left out when imported.
+    #[serde(default)]
+    pub removed_records: u32,
+}
+
+/// The project's context folder (created on first use).
+pub fn dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    let dir = ws.project_dir(project)?.join(DIR);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+pub fn modules_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    let dir = dir(ws, project)?.join(MODULES);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+fn files_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    let dir = dir(ws, project)?.join(crate::attachments::FOLDER);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
+    let root = dir(ws, project)?;
+    let instructions = fs::read_to_string(root.join(INSTRUCTIONS)).unwrap_or_default();
+    let mut files: Vec<ContextFile> = fs::read_dir(files_dir(ws, project)?)?
+        .flatten()
+        .filter(|e| e.path().is_file())
+        .map(|e| ContextFile {
+            name: e.file_name().to_string_lossy().into_owned(),
+            bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+        })
+        // A PDF's layout picture goes with its text.
+        .filter(|f| !f.name.ends_with("-layout.png"))
+        .collect();
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut modules: Vec<ContextModule> = fs::read_dir(modules_dir(ws, project)?)?
+        .flatten()
+        .filter(|e| e.path().join("__manifest__.py").is_file())
+        .map(|e| {
+            let info = fs::read_to_string(e.path().join(INFO))
+                .ok()
+                .and_then(|t| serde_json::from_str::<ContextModule>(&t).ok());
+            let name = e.file_name().to_string_lossy().into_owned();
+            info.map(|i| ContextModule {
+                name: name.clone(),
+                ..i
+            })
+            .unwrap_or(ContextModule {
+                source: source_of(&e.path()),
+                name,
+                removed_records: 0,
+            })
+        })
+        .collect();
+    modules.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(ProjectContext {
+        instructions,
+        files,
+        modules,
+    })
+}
+
+pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
+    write_atomic(
+        &dir(ws, project)?.join(INSTRUCTIONS),
+        text.trim().as_bytes(),
+    )
+}
+
+/// Add a file the AI can read: a PDF becomes its text (personal data removed),
+/// others are copied as they are.
+pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
+    let name = path
+        .file_name()
+        .context("That is not a file.")?
+        .to_string_lossy()
+        .into_owned();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let folder = files_dir(ws, project)?;
+    if ext == "pdf" {
+        let a = crate::attachments::attach_pdf(&dir(ws, project)?, path, &Default::default())?;
+        let name = Path::new(&a.text_file)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let bytes = fs::metadata(folder.join(&name))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        return Ok(ContextFile { name, bytes });
+    }
+    ensure!(
+        READABLE.contains(&ext.as_str()),
+        "The assistant cannot read .{ext} files. Add a PDF, a picture or a text file (md, txt, csv...)."
+    );
+    let target = folder.join(&name);
+    fs::copy(path, &target).with_context(|| format!("copying {}", path.display()))?;
+    Ok(ContextFile {
+        name,
+        bytes: fs::metadata(&target)?.len(),
+    })
+}
+
+pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
+    let name = plain_name(name)?;
+    let folder = files_dir(ws, project)?;
+    fs::remove_file(folder.join(name)).context("That file is not in the project.")?;
+    if let Some(stem) = name.strip_suffix(".md") {
+        let _ = fs::remove_file(folder.join(format!("{stem}-layout.png")));
+    }
+    Ok(())
+}
+
+/// Where a module's import details are kept, inside its folder.
+const INFO: &str = ".import.json";
+
+/// Import the client's customizations: a Studio export (.zip) or a folder holding
+/// custom modules (one module, or a repository of them). Records of business data
+/// (contacts, products, orders...) are left out: only how Odoo is customized stays.
+pub fn import_modules(ws: &Workspace, project: &str, path: &Path) -> Result<Vec<ContextModule>> {
+    let unpacked;
+    let source = if path.is_file() {
+        ensure!(
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("zip")),
+            "Choose a Studio export (.zip) or a folder of modules."
+        );
+        unpacked = tempdir()?;
+        let ok = Command::new("unzip")
+            .args([
+                "-qo".as_ref(),
+                path.as_os_str(),
+                "-d".as_ref(),
+                unpacked.as_os_str(),
+            ])
+            .status()
+            .context("Could not open the zip (is unzip installed?).")?
+            .success();
+        ensure!(ok, "Could not open the zip.");
+        unpacked.clone()
+    } else {
+        path.to_path_buf()
+    };
+    let found = find_modules(&source, 3);
+    if found.is_empty() {
+        if path.is_file() {
+            let _ = fs::remove_dir_all(&source);
+        }
+        bail!("No Odoo module there: a module is a folder with a __manifest__.py.");
+    }
+    let target_root = modules_dir(ws, project)?;
+    let mut imported = Vec::new();
+    for module in found {
+        let name = module
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let target = target_root.join(&name);
+        let _ = fs::remove_dir_all(&target);
+        let kind = source_of(&module);
+        let removed = copy_module(&module, &target)?;
+        let info = ContextModule {
+            name,
+            source: kind,
+            removed_records: removed,
+        };
+        write_atomic(&target.join(INFO), serde_json::to_string(&info)?.as_bytes())?;
+        imported.push(info);
+    }
+    if path.is_file() {
+        let _ = fs::remove_dir_all(&source);
+    }
+    imported.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(imported)
+}
+
+pub fn remove_module(ws: &Workspace, project: &str, name: &str) -> Result<()> {
+    let name = plain_name(name)?;
+    let dir = modules_dir(ws, project)?.join(name);
+    ensure!(dir.is_dir(), "That module is not in the project.");
+    fs::remove_dir_all(dir).context("removing the module")
+}
+
+/// What the AI is told with each message of the project's sessions, or `None`
+/// when the project has no context.
+pub fn prompt(ws: &Workspace, project: &str) -> Option<String> {
+    if project.trim().is_empty() {
+        return None;
+    }
+    let ctx = read(ws, project).ok()?;
+    if ctx.instructions.is_empty() && ctx.files.is_empty() && ctx.modules.is_empty() {
+        return None;
+    }
+    let root = dir(ws, project).ok()?;
+    let mut out = format!(
+        "[Project context, for every session of this client (folder {}):",
+        root.display()
+    );
+    if !ctx.instructions.is_empty() {
+        out.push_str(&format!("\nInstructions: {}", ctx.instructions));
+    }
+    if !ctx.files.is_empty() {
+        let names: Vec<&str> = ctx.files.iter().map(|f| f.name.as_str()).collect();
+        out.push_str(&format!(
+            "\nFiles in {}/: {} (read one when the question needs it).",
+            crate::attachments::FOLDER,
+            names.join(", ")
+        ));
+    }
+    if !ctx.modules.is_empty() {
+        let names: Vec<String> = ctx
+            .modules
+            .iter()
+            .map(|m| match m.source {
+                ModuleSource::Studio => format!("{} (Studio)", m.name),
+                ModuleSource::Module => m.name.clone(),
+            })
+            .collect();
+        out.push_str(&format!(
+            "\nThe client's customizations, in {MODULES}/: {}. They are part of the client's Odoo: \
+check them (fields, views, automations, overrides) before saying what exists or proposing a change, \
+and say when a request touches one.",
+            names.join(", ")
+        ));
+    }
+    out.push(']');
+    Some(out)
+}
+
+fn plain_name(name: &str) -> Result<&str> {
+    ensure!(
+        !name.is_empty() && !name.contains(['/', '\\']) && name != ".." && name != ".",
+        "Invalid name."
+    );
+    Ok(name)
+}
+
+fn tempdir() -> Result<PathBuf> {
+    let dir = std::env::temp_dir().join(format!("odoo-specs-import-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Module folders under `dir` (a folder with a __manifest__.py), not looking
+/// inside a module or into hidden folders.
+fn find_modules(dir: &Path, depth: u32) -> Vec<PathBuf> {
+    if dir.join("__manifest__.py").is_file() {
+        return vec![dir.to_path_buf()];
+    }
+    if depth == 0 {
+        return vec![];
+    }
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .map(|r| r.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    entries.sort();
+    entries
+        .into_iter()
+        .filter(|p| {
+            p.is_dir()
+                && !p
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .flat_map(|p| find_modules(&p, depth - 1))
+        .collect()
+}
+
+/// A module without Python code is data only, as Studio makes them.
+fn source_of(module: &Path) -> ModuleSource {
+    fn has_python(dir: &Path) -> bool {
+        fs::read_dir(dir).is_ok_and(|r| {
+            r.flatten().any(|e| {
+                let p = e.path();
+                if p.is_dir() {
+                    has_python(&p)
+                } else {
+                    p.extension().is_some_and(|x| x == "py")
+                        && p.file_name()
+                            .is_some_and(|n| n != "__manifest__.py" && n != "__init__.py")
+                }
+            })
+        })
+    }
+    if has_python(module) {
+        ModuleSource::Module
+    } else {
+        ModuleSource::Studio
+    }
+}
+
+/// Models whose records say how Odoo is customized, not who the client works with.
+fn is_customization(model: &str) -> bool {
+    model.starts_with("ir.")
+        || model.starts_with("base.automation")
+        || model.starts_with("mail.template")
+        || model.starts_with("mail.activity.type")
+        || model.starts_with("report.paperformat")
+        || model.starts_with("res.groups")
+        || model.starts_with("studio.")
+        || model.starts_with("web_studio.")
+        || model.starts_with("website.page")
+        || model.starts_with("product.attribute")
+        || model.starts_with("uom.")
+}
+
+/// Copy a module, leaving out records of business data; returns how many were left out.
+fn copy_module(from: &Path, to: &Path) -> Result<u32> {
+    fs::create_dir_all(to)?;
+    let mut removed = 0;
+    for entry in fs::read_dir(from)?.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let target = to.join(&name);
+        let lower = name.to_string_lossy().to_lowercase();
+        if path.is_dir() {
+            if lower.starts_with('.') || lower == "__pycache__" {
+                continue;
+            }
+            removed += copy_module(&path, &target)?;
+        } else if lower.ends_with(".xml") {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            let (clean, n) = without_business_records(&text);
+            removed += n;
+            fs::write(&target, clean)?;
+        } else if lower.ends_with(".csv") {
+            // A CSV file loads the records of the model it is named after.
+            let model = lower.trim_end_matches(".csv").replace('_', ".");
+            if is_customization(&model) {
+                fs::copy(&path, &target)?;
+            } else {
+                removed += fs::read_to_string(&path)
+                    .map(|t| t.lines().count().saturating_sub(1) as u32)
+                    .unwrap_or(0);
+            }
+        } else if !lower.ends_with(".pyc") {
+            fs::copy(&path, &target)?;
+        }
+    }
+    Ok(removed)
+}
+
+fn without_business_records(xml: &str) -> (String, u32) {
+    static RECORD: OnceLock<Regex> = OnceLock::new();
+    let re = RECORD.get_or_init(|| {
+        Regex::new(
+            r#"(?s)[ \t]*<record\b[^>]*\bmodel="([^"]+)"[^>]*?(?:/>|>.*?</record>)[ \t]*\n?"#,
+        )
+        .unwrap()
+    });
+    let mut removed = 0;
+    let clean = re.replace_all(xml, |c: &regex::Captures| {
+        if is_customization(&c[1]) {
+            c[0].to_string()
+        } else {
+            removed += 1;
+            String::new()
+        }
+    });
+    (clean.into_owned(), removed)
+}

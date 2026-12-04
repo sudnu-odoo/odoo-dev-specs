@@ -20,6 +20,8 @@ export interface SidebarProps {
   onDeleteSession: (ref: SessionRef) => void;
   /** Delete a project and all its sessions (asks first). */
   onDeleteProject: (project: string) => void;
+  /** Open the project's context: instructions, files, the client's customizations. */
+  onOpenProjectContext: (project: string) => void;
   /** Put a session in a project ("" = none), by drag and drop. */
   onMoveSession: (ref: SessionRef, project: string) => void;
   onRenameSession: (ref: SessionRef, title: string) => Promise<void>;
@@ -56,6 +58,7 @@ export default function Sidebar({
   onCreateSession,
   onDeleteSession,
   onDeleteProject,
+  onOpenProjectContext,
   onMoveSession,
   onRenameSession,
   onOpenSettings,
@@ -208,6 +211,7 @@ export default function Sidebar({
                   onCreateSession(p.name);
                 },
               },
+              { text: "Project context", icon: "pencil", run: () => onOpenProjectContext(p.name) },
               { text: "Delete project", icon: "trash", danger: true, run: () => onDeleteProject(p.name) },
             ]}
           />

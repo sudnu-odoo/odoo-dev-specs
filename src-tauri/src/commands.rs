@@ -207,6 +207,75 @@ pub fn pin_project(state: State<'_, AppState>, project: String, pinned: bool) ->
         .map_err(user_error)
 }
 
+/// What every session of a project reads: instructions, files, the client's modules.
+#[tauri::command]
+pub fn project_context(
+    state: State<'_, AppState>,
+    project: String,
+) -> CmdResult<specs_core::project_context::ProjectContext> {
+    specs_core::project_context::read(&state.workspace, &project).map_err(user_error)
+}
+
+#[tauri::command]
+pub fn set_project_instructions(
+    state: State<'_, AppState>,
+    project: String,
+    text: String,
+) -> CmdResult<()> {
+    specs_core::project_context::set_instructions(&state.workspace, &project, &text)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub async fn add_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<specs_core::project_context::ContextFile> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::add_file(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_file(&state.workspace, &project, &name).map_err(user_error)
+}
+
+/// Import a Studio export (.zip) or a folder of custom modules, without customer records.
+#[tauri::command]
+pub async fn import_project_modules(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<Vec<specs_core::project_context::ContextModule>> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::import_modules(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_module(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_module(&state.workspace, &project, &name)
+        .map_err(user_error)
+}
+
 #[tauri::command]
 pub fn rename_session(
     state: State<'_, AppState>,
@@ -667,6 +736,12 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             move_session,
             pin_session,
             pin_project,
+            project_context,
+            set_project_instructions,
+            add_project_file,
+            remove_project_file,
+            import_project_modules,
+            remove_project_module,
             load_session,
             load_scene,
             save_scene,

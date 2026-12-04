@@ -25,6 +25,21 @@ import { useAssistants } from "./app/useAssistants";
 import { useSpecPanel } from "./app/useSpecPanel";
 import SessionHeader from "./components/SessionHeader";
 import NewProjectDialog from "./components/NewProjectDialog";
+import ProjectContextDialog, { type ProjectContextActions } from "./components/ProjectContextDialog";
+import { api } from "./lib/api";
+import { pickFile } from "./lib/pickFile";
+import { pickFolder } from "./lib/pickFolder";
+
+const contextActions: ProjectContextActions = {
+  load: api.projectContext,
+  saveInstructions: api.setProjectInstructions,
+  addFile: api.addProjectFile,
+  removeFile: api.removeProjectFile,
+  importModules: api.importProjectModules,
+  removeModule: api.removeProjectModule,
+  pickFile,
+  pickFolder,
+};
 import SearchPalette from "./components/SearchPalette";
 import { useShortcut } from "./app/useShortcut";
 import { getTextSize, setTextSize, stepTextSize, useAppTextSize } from "./lib/textSize";
@@ -39,6 +54,7 @@ export default function App() {
   const app = useSpecsApp();
   const spec = useSpecPanel();
   const [dialog, setDialog] = useState<"search" | "project" | null>(null);
+  const [contextProject, setContextProject] = useState<string | null>(null);
   useShortcut("k", () => setDialog("search"));
   useShortcut("n", () => {
     setView("session");
@@ -196,6 +212,7 @@ export default function App() {
         }}
         onDeleteSession={app.deleteSession}
         onDeleteProject={app.deleteProject}
+        onOpenProjectContext={setContextProject}
         onRenameSession={app.renameSession}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -286,6 +303,13 @@ export default function App() {
             setView("session");
             app.open(ref);
           }}
+        />
+      )}
+      {contextProject && (
+        <ProjectContextDialog
+          project={contextProject}
+          actions={contextActions}
+          onClose={() => setContextProject(null)}
         />
       )}
       {dialog === "project" && (

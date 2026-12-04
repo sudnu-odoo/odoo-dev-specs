@@ -39,6 +39,7 @@ function setup(overrides: Partial<SidebarProps> = {}) {
     onCreateSession: vi.fn(),
     onDeleteSession: vi.fn(),
     onDeleteProject: vi.fn(),
+    onOpenProjectContext: vi.fn(),
     onNewProject: vi.fn(),
     onMoveSession: vi.fn(),
     onPinSession: vi.fn(),
@@ -154,6 +155,12 @@ describe("Sidebar", () => {
     expect(props.onDeleteProject).toHaveBeenCalledWith("Globex");
   });
 
+  it("opens a project's context from its header", async () => {
+    const props = setup();
+    await rowAction("Globex", "Project context");
+    expect(props.onOpenProjectContext).toHaveBeenCalledWith("Globex");
+  });
+
   it("guides the user when there are no sessions yet", () => {
     setup({ projects: [], selected: null });
     expect(screen.getByText(/Start with New session/)).toBeInTheDocument();
@@ -220,6 +227,7 @@ describe("Sidebar", () => {
       onCreateSession: vi.fn(),
       onDeleteSession: vi.fn(),
       onDeleteProject: vi.fn(),
+      onOpenProjectContext: vi.fn(),
       onMoveSession: vi.fn(),
       onPinSession: vi.fn(),
       onPinProject: vi.fn(),

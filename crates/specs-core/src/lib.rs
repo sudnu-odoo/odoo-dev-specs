@@ -10,6 +10,7 @@ pub mod events;
 mod fsutil;
 pub mod locate;
 pub mod models;
+pub mod project_context;
 pub mod providers;
 pub mod runner;
 pub mod search;

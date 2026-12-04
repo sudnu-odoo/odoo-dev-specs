@@ -51,6 +51,18 @@ pub fn with_hosting(text: &str, hosting: Option<&str>, version: Option<&str>) ->
     format!("{line}\n\n{text}")
 }
 
+/// The project's context (instructions, files, the client's customizations) goes
+/// after the hosting line, with every message, so a change reaches the AI at once.
+pub fn with_project(text: &str, context: Option<&str>) -> String {
+    match context {
+        Some(c) => match text.split_once("\n\n") {
+            Some((hosting, rest)) => format!("{hosting}\n{c}\n\n{rest}"),
+            None => format!("{c}\n\n{text}"),
+        },
+        None => text.to_string(),
+    }
+}
+
 /// Send `text` in a session and stream the reply to `on_event`.
 ///
 /// The closing [`ChatEvent::Finished`] is *returned* rather than streamed: it is
@@ -79,11 +91,18 @@ pub async fn send_message(
 
     // The AI is told where the client's Odoo runs with every message, so a change
     // of hosting during a session reaches it; the chat keeps only what was typed.
-    let text = &with_hosting(text, meta.hosting.as_deref(), meta.version.as_deref());
+    let text = &with_project(
+        &with_hosting(text, meta.hosting.as_deref(), meta.version.as_deref()),
+        crate::project_context::prompt(workspace, project).as_deref(),
+    );
+    let mut read_dirs = claude.read_dirs.clone();
+    if text.contains("[Project context") {
+        read_dirs.extend(crate::project_context::dir(workspace, project).ok());
+    }
     let spec = TurnSpec {
         session_id: meta.id.clone(),
         resume: meta.started,
-        read_dirs: claude.read_dirs.clone(),
+        read_dirs,
         model: claude.model.clone(),
         effort: claude.effort.clone(),
         diagram_tools: claude.diagram_tools.clone().map(|program| DiagramTools {

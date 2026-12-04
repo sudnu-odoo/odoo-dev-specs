@@ -1,6 +1,9 @@
 // Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
 // Components never call `invoke` directly.
 import type { Attachment } from "./bindings/Attachment";
+import type { ContextFile } from "./bindings/ContextFile";
+import type { ContextModule } from "./bindings/ContextModule";
+import type { ProjectContext } from "./bindings/ProjectContext";
 import type { GithubStatus } from "./bindings/GithubStatus";
 import type { SearchHit } from "./bindings/SearchHit";
 import { invoke } from "@tauri-apps/api/core";
@@ -40,6 +43,19 @@ export const api = {
   moveSession: (sessionId: string, project: string) => invoke<void>("move_session", { sessionId, project }),
   pinSession: (sessionId: string, pinned: boolean) => invoke<void>("pin_session", { sessionId, pinned }),
   pinProject: (project: string, pinned: boolean) => invoke<void>("pin_project", { project, pinned }),
+  /** What every session of a project reads: instructions, files, the client's modules. */
+  projectContext: (project: string) => invoke<ProjectContext>("project_context", { project }),
+  setProjectInstructions: (project: string, text: string) =>
+    invoke<void>("set_project_instructions", { project, text }),
+  addProjectFile: (project: string, path: string) =>
+    invoke<ContextFile>("add_project_file", { project, path }),
+  removeProjectFile: (project: string, name: string) =>
+    invoke<void>("remove_project_file", { project, name }),
+  /** A Studio export (.zip) or a folder of custom modules; customer records are left out. */
+  importProjectModules: (project: string, path: string) =>
+    invoke<ContextModule[]>("import_project_modules", { project, path }),
+  removeProjectModule: (project: string, name: string) =>
+    invoke<void>("remove_project_module", { project, name }),
   loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { ...ref }),
   loadScene: (ref: SessionRef) => invoke<string>("load_scene", { ...ref }),
   saveScene: (ref: SessionRef, scene: string) => invoke<void>("save_scene", { ...ref, scene }),
