@@ -414,6 +414,13 @@ fn compares(line: &str) -> bool {
 /// 5,000"), and what the layout cannot do dropped (a note side other than left or
 /// right): fixed here rather than sent back for a rebuild.
 pub fn heal(plan: &mut SpecPlan) {
+    // A new model always gets its name field (x_name): asking for it again fails.
+    if let Some(proto) = plan.prototype.as_mut() {
+        let new: Vec<String> = proto.models.iter().map(|m| m.model.clone()).collect();
+        proto
+            .fields
+            .retain(|f| !(f.name == "x_name" && new.contains(&f.model)));
+    }
     fn words(text: &str) -> String {
         let mut out = text.to_string();
         for (op, word) in [

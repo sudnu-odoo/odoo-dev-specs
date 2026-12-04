@@ -1702,3 +1702,24 @@ fn a_pop_ups_field_already_prototyped_on_its_own_model_is_not_copied_onto_the_sc
     assert_eq!(fields.len(), 1, "{fields:?}");
     assert_eq!(fields[0].model, "x_reject_wizard");
 }
+
+#[test]
+fn a_new_models_name_field_is_not_made_twice() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"models": [{"model": "x_reject_wizard", "label": "Reject"}],
+            "fields": [{"model": "x_reject_wizard", "name": "x_name", "label": "Name", "type": "char"},
+                       {"model": "x_reject_wizard", "name": "x_reason", "label": "Reason", "type": "text"}]},
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/purchase/5"}]}]
+    }));
+    specs_mcp::plan::heal(&mut p);
+    let names: Vec<_> = p
+        .prototype
+        .as_ref()
+        .unwrap()
+        .fields
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(names, ["x_reason"]);
+}
