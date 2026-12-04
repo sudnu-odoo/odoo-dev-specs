@@ -14,8 +14,6 @@ schemars = "1"
 odoo-runtime = { path = "../odoo-runtime" }
 chromiumoxide = "0.9"
 futures = "0.3"
-roxmltree = "0.20"
-ureq = { version = "2", features = ["json"] }
 tempfile.workspace = true
 
 [dev-dependencies]

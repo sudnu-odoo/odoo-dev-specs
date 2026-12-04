@@ -92,9 +92,7 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     // as a picture costs tens of thousands of tokens on every later step.
     a.extend([
         "--disallowedTools".to_string(),
-        // Screens are known from odoo_views (exact, in seconds) and taken by
-        // spec_build: no screenshots to look around.
-        format!("Read(./screenshots/**),mcp__{MCP_SERVER_NAME}__odoo_screenshots"),
+        "Read(./screenshots/**)".to_string(),
     ]);
     let session_flag = if spec.resume {
         "--resume"
@@ -192,7 +190,7 @@ mod tests {
                 "/home/u/.local/share/odoo-dev-specs/runtime"
             ])
         );
-        assert!(SYSTEM_PROMPT.contains("odoo_views"));
+        assert!(SYSTEM_PROMPT.contains("odoo_screenshots"));
     }
 
     #[test]
@@ -200,7 +198,7 @@ mod tests {
         let a = args(&spec(false));
         assert_eq!(
             value_after(&a, "--disallowedTools"),
-            Some("Read(./screenshots/**),mcp__specs__odoo_screenshots")
+            Some("Read(./screenshots/**)")
         );
     }
 
@@ -224,9 +222,6 @@ mod tests {
             "never how it is built",
             "never code",
             "Reply in the language of the user's latest message",
-            "never a tab: the tab holding the fields your notes point at",
-            "call odoo_views once with every model the spec shows",
-            "never at a name from memory",
             "Build the whole spec with one spec_build call",
             "prototype",
             "send the whole corrected plan to spec_build again",

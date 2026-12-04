@@ -103,7 +103,6 @@ async fn offers_the_diagram_tools() {
             "diagram_summary",
             "odoo_model",
             "odoo_screenshots",
-            "odoo_views",
             "odoo_where_used",
             "spec_build",
         ]
