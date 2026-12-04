@@ -183,7 +183,7 @@ async fn real_odoo_prototype_shows_new_tabs_setting_fields_and_main_form_fields(
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
     let client = Client.serve(client_io).await.unwrap();
-    let plan = json!({"title": "T", "need": "N", "version": "19.0", "modules": ["sale_management"],
+    let plan = json!({"title": "T", "need": "N", "version": "19.0", "modules": ["sale_management", "purchase"],
         "sections": [{"title": "R", "screens": [
             {"name": "quote", "page": "/odoo/sales/2", "model": "sale.order",
              "new_fields": [
@@ -193,7 +193,9 @@ async fn real_odoo_prototype_shows_new_tabs_setting_fields_and_main_form_fields(
             {"name": "lines", "page": "/odoo/sales/2", "model": "sale.order",
              "notes": [{"anchor": "column:discount", "lines": ["above 15% needs approval"]}]},
             {"name": "contact", "page": "/odoo/contacts/10", "model": "res.partner",
-             "new_fields": [{"near": "property_payment_term_id", "label": "Credit Hold", "technical": "x_credit_hold", "type": "boolean"}]}]}]});
+             "new_fields": [{"near": "credit_limit", "label": "Credit Hold", "technical": "x_credit_hold", "type": "boolean"}]},
+            {"name": "settings", "page": "/odoo/action-purchase.action_purchase_configuration", "model": "res.config.settings",
+             "new_fields": [{"near": "po_double_validation_amount", "label": "Finance Approver", "technical": "x_finance_approver", "type": "many2one (res.users)"}]}]}]});
     let started = std::time::Instant::now();
     let result = client
         .call_tool(
@@ -214,6 +216,11 @@ async fn real_odoo_prototype_shows_new_tabs_setting_fields_and_main_form_fields(
             .unwrap_or_default()
     };
     let (quote, lines, contact) = (map("quote"), map("lines"), map("contact"));
+    // Fields placed after one hidden with its whole block (credit limit, approval amount).
+    assert!(
+        map("settings").contains("x_finance_approver"),
+        "finance approver not on the settings: {text}"
+    );
     for name in ["x_approved_by", "x_approved_on"] {
         assert!(quote.contains(name), "{name} not on the quotation: {text}");
     }

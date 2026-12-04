@@ -316,6 +316,13 @@ const SETUP_JS: &str = r#"(async () => {
       if (!parents.length) throw new Error('No ' + type + ' view of ' + model + ' to add ' + what + ' to.');
       return parents[0];
     };
+    const hidden = '[not(self::page or self::notebook or self::sheet)]';
+    const hiddenAfter = (after) => {
+      const target = '(//field[@name=\'' + after + '\'][not(ancestor::field)])[1]';
+      const shown = target + '[not(ancestor::*[@invisible]' + hidden + ')]';
+      return target + '/ancestor::*[@invisible]' + hidden + '[last()] | ' +
+        shown + '/parent::div[parent::group] | ' + shown;
+    };
     const extend = async (f, type, after) => {
       const parent = await parentOf(f.model, type, f.name);
       undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype ' + f.name, model: f.model,
@@ -324,7 +331,9 @@ const SETUP_JS: &str = r#"(async () => {
             // A field inside a row (a date with its reminder): after the whole row,
             // so the new field gets its own line with its label.
             // Only a field of the main form: never one inside a sub-form (lines, contacts).
-            ? '(//field[@name=\'' + after + '\'][not(ancestor::field)])[1]/parent::div[parent::group] | (//field[@name=\'' + after + '\'][not(ancestor::field)])[1]'
+            // A field hidden with its whole block (a group or setting shown only when a
+            // box is ticked): after that block, so the new field is seen.
+            ? hiddenAfter(after)
             : '//field[@name=\'' + after + '\']') +
           '" position="after"><field name="' + f.name + '"' +
           (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
@@ -562,6 +571,15 @@ mod tests {
         assert!(js.contains("<group><group>"));
         // Tabs first: a field may be placed after one of the tab's fields.
         assert!(js.find("prototype tab").unwrap() < js.find("if (f.after) await extend").unwrap());
+    }
+
+    #[test]
+    fn a_field_after_one_in_a_hidden_block_goes_after_the_block_so_it_is_seen() {
+        let js = setup_js(&Prototype::default());
+        // e.g. after the credit limit, hidden with its whole group until a setting is on.
+        assert!(js.contains("'[not(self::page or self::notebook or self::sheet)]'"));
+        assert!(js.contains("'/ancestor::*[@invisible]' + hidden + '[last()] | '"));
+        assert!(js.contains("'[not(ancestor::*[@invisible]' + hidden + ')]'"));
     }
 
     #[test]

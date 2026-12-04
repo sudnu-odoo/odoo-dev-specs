@@ -1686,3 +1686,19 @@ fn a_new_field_in_a_new_tab_is_prototyped_in_that_tab() {
     assert_eq!(f.after, None);
     assert!(validate(&p).is_ok());
 }
+
+#[test]
+fn a_pop_ups_field_already_prototyped_on_its_own_model_is_not_copied_onto_the_screen() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"models": [{"model": "x_reject_wizard", "label": "Reject"}],
+            "fields": [{"model": "x_reject_wizard", "name": "x_reason", "label": "Reason", "type": "text"}]},
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/purchase/5", "model": "purchase.order",
+            "scenario": {"open_form": "x_reject_wizard"},
+            "new_fields": [{"near": "x_reason", "label": "Reason", "technical": "x_reason", "type": "text"}]}]}]
+    }));
+    specs_mcp::plan::auto_prototype(&mut p);
+    let fields = &p.prototype.as_ref().unwrap().fields;
+    assert_eq!(fields.len(), 1, "{fields:?}");
+    assert_eq!(fields[0].model, "x_reject_wizard");
+}
