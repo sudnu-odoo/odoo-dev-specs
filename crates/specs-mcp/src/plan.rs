@@ -570,14 +570,10 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
     for f in added {
         // Already made on another model (a pop-up's own field shown over this
         // screen): it belongs there, not on the screen's model.
-        if !proto
-            .fields
-            .iter()
-            .any(|p| {
-                p.name == f.name
-                    && (p.model == f.model || proto.models.iter().any(|m| m.model == p.model))
-            })
-        {
+        if !proto.fields.iter().any(|p| {
+            p.name == f.name
+                && (p.model == f.model || proto.models.iter().any(|m| m.model == p.model))
+        }) {
             proto.fields.push(f);
         }
     }
