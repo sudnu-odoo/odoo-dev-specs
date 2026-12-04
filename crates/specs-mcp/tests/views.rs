@@ -164,3 +164,66 @@ async fn real_odoo_views_list_what_the_screens_hold() {
     );
     assert!(text.contains("column:discount"), "{text}");
 }
+
+/// On the real local Odoo 19: a new tab, a setting-gated column and a field on a form
+/// with sub-forms are all on the screenshots, and admin's access is put back after.
+#[tokio::test]
+#[ignore]
+async fn real_odoo_prototype_shows_new_tabs_setting_fields_and_main_form_fields() {
+    use odoo_runtime::runtime::{Runtime, Tools};
+    use rmcp::ServiceExt;
+    let session = tempfile::tempdir().unwrap();
+    std::fs::write(
+        session.path().join(specs_mcp::SCENE_FILE),
+        r#"{"type":"excalidraw","elements":[],"files":{}}"#,
+    )
+    .unwrap();
+    let server = specs_mcp::DiagramServer::new(session.path())
+        .with_runtime(Runtime::for_app(Runtime::default_root(), Tools::default()));
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
+    let client = Client.serve(client_io).await.unwrap();
+    let plan = json!({"title": "T", "need": "N", "version": "19.0", "modules": ["sale_management"],
+        "sections": [{"title": "R", "screens": [
+            {"name": "quote", "page": "/odoo/sales/2", "model": "sale.order",
+             "new_fields": [
+                {"tab": "Approval", "label": "Approved By", "technical": "x_approved_by", "type": "many2one (res.users)"},
+                {"tab": "Approval", "label": "Approved On", "technical": "x_approved_on", "type": "date"}],
+             "notes": []},
+            {"name": "lines", "page": "/odoo/sales/2", "model": "sale.order",
+             "notes": [{"anchor": "column:discount", "lines": ["above 15% needs approval"]}]},
+            {"name": "contact", "page": "/odoo/contacts/10", "model": "res.partner",
+             "new_fields": [{"near": "property_payment_term_id", "label": "Credit Hold", "technical": "x_credit_hold", "type": "boolean"}]}]}]});
+    let started = std::time::Instant::now();
+    let result = client
+        .call_tool(
+            rmcp::model::CallToolRequestParams::new("spec_build")
+                .with_arguments(plan.as_object().cloned().unwrap()),
+        )
+        .await
+        .unwrap();
+    let text: String = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .collect();
+    println!("{text}\n--- {:?}", started.elapsed());
+    let map = |name: &str| {
+        std::fs::read_to_string(session.path().join(format!("screenshots/{name}.json")))
+            .unwrap_or_default()
+    };
+    let (quote, lines, contact) = (map("quote"), map("lines"), map("contact"));
+    for name in ["x_approved_by", "x_approved_on"] {
+        assert!(quote.contains(name), "{name} not on the quotation: {text}");
+    }
+    assert!(
+        lines.contains("\"discount\""),
+        "discount not on the lines: {text}"
+    );
+    assert!(
+        contact.contains("x_credit_hold"),
+        "credit hold not on the contact: {text}"
+    );
+    assert!(result.is_error != Some(true), "{text}");
+}

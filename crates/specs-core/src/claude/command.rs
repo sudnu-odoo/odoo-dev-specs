@@ -227,6 +227,8 @@ mod tests {
             "never a tab: the tab holding the fields your notes point at",
             "call odoo_views once with every model the spec shows",
             "never at a name from memory",
+            "or `tab` (a new tab it goes in",
+            "it is shown for the screenshot",
             "Build the whole spec with one spec_build call",
             "prototype",
             "send the whole corrected plan to spec_build again",

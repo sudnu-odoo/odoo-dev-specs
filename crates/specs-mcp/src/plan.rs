@@ -155,7 +155,12 @@ pub struct Note {
 #[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
 pub struct NewField {
     /// Technical name of the existing field it goes next to, e.g. "validity_date".
+    #[serde(default)]
     pub near: String,
+    /// Or a new tab it goes in, by its label, e.g. "Approval" (made after the
+    /// form's last tab, with the other new fields of that tab).
+    #[serde(default)]
+    pub tab: Option<String>,
     /// "below" (default) or "right" of that field.
     pub place: Option<String>,
     /// Label as the user will see it, e.g. "Delivery Deadline".
@@ -496,8 +501,9 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
                 },
                 field_type: kind,
                 relation,
-                after: Some(f.near.clone()),
+                after: (f.tab.is_none() && !f.near.is_empty()).then(|| f.near.clone()),
                 list_after: None,
+                tab: f.tab.clone(),
             });
         }
     }

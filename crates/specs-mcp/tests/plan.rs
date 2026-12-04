@@ -1671,3 +1671,18 @@ fn healing_keeps_everything_else_of_the_plan() {
     );
     assert_eq!(p.sections[1].screens[0].new_fields[0].near, "validity_date");
 }
+
+#[test]
+fn a_new_field_in_a_new_tab_is_prototyped_in_that_tab() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "new_fields": [{"tab": "Approval", "label": "Approved By", "technical": "x_approved_by",
+                "type": "many2one (res.users)"}]}]}]
+    }));
+    specs_mcp::plan::auto_prototype(&mut p);
+    let f = &p.prototype.as_ref().unwrap().fields[0];
+    assert_eq!(f.tab.as_deref(), Some("Approval"));
+    assert_eq!(f.after, None);
+    assert!(validate(&p).is_ok());
+}

@@ -115,6 +115,10 @@ pub struct ProtoField {
     pub after: Option<String>,
     /// Also show it as a list column, after this column, e.g. "date_order".
     pub list_after: Option<String>,
+    /// Or in a new tab of the form, by its label, e.g. "Approval": fields with the
+    /// same tab go together in it, after the form's last tab (as Studio does).
+    #[serde(default)]
+    pub tab: Option<String>,
 }
 
 /// A field type that can be made as data.
@@ -165,8 +169,8 @@ impl Prototype {
             }
             let on_new = new_models.contains(&f.model.as_str());
             ensure!(
-                on_new || f.after.is_some() || f.list_after.is_some(),
-                "Field {} is on an existing model: give `after` (the form field it is shown after) or `list_after`.",
+                on_new || f.after.is_some() || f.list_after.is_some() || f.tab.is_some(),
+                "Field {} is on an existing model: give `after` (the form field it is shown after), `tab` (a new tab) or `list_after`.",
                 f.name
             );
             for name in [
@@ -319,7 +323,8 @@ const SETUP_JS: &str = r#"(async () => {
         arch: '<xpath expr="' + (type === 'form'
             // A field inside a row (a date with its reminder): after the whole row,
             // so the new field gets its own line with its label.
-            ? '(//field[@name=\'' + after + '\'])[1]/parent::div[parent::group] | (//field[@name=\'' + after + '\'])[1]'
+            // Only a field of the main form: never one inside a sub-form (lines, contacts).
+            ? '(//field[@name=\'' + after + '\'][not(ancestor::field)])[1]/parent::div[parent::group] | (//field[@name=\'' + after + '\'][not(ancestor::field)])[1]'
             : '//field[@name=\'' + after + '\']') +
           '" position="after"><field name="' + f.name + '"' +
           (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
@@ -329,12 +334,66 @@ const SETUP_JS: &str = r#"(async () => {
       if (f.after) await extend(f, 'form', f.after);
       if (f.list_after) await extend(f, 'list', f.list_after);
     }
+    // New tabs, as Studio makes them: after the form's last tab (a new notebook when
+    // it has none), a two-column group with the tab's fields on the left.
+    const tabs = {};
+    for (const f of P.fields.filter((f) => !isNew(f.model) && f.tab && !f.after)) {
+      (tabs[f.model + '\u0000' + f.tab] = tabs[f.model + '\u0000' + f.tab] || []).push(f);
+    }
+    for (const [key, fields] of Object.entries(tabs)) {
+      const [model, tab] = key.split('\u0000');
+      const slug = tab.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const page = '<page string="' + esc(tab) + '" name="proto_tab_' + slug + '"><group><group>' +
+        fields.map((f) => '<field name="' + f.name + '"' + (f.type === 'many2many' ? ' widget="many2many_tags"' : '') + '/>').join('') +
+        '</group><group/></group></page>';
+      const parent = await parentOf(model, 'form', tab);
+      try {
+        undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype tab ' + tab, model, inherit_id: parent,
+          mode: 'extension', priority: 99,
+          arch: '<xpath expr="(//notebook/page[not(ancestor::field)])[last()]" position="after">' + page + '</xpath>' }]));
+      } catch (e) {
+        undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype tab ' + tab, model, inherit_id: parent,
+          mode: 'extension', priority: 99,
+          arch: '<xpath expr="//sheet" position="inside"><notebook>' + page + '</notebook></xpath>' }]));
+      }
+    }
     // An existing field shown somewhere else on the form.
     for (const m of P.moves) {
       undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype move ' + m.field, model: m.model,
         inherit_id: await parentOf(m.model, 'form', m.field), mode: 'extension', priority: 99,
         arch: '<xpath expr="//field[@name=\'' + m.after + '\']" position="after">' +
           '<xpath expr="//field[@name=\'' + m.field + '\']" position="move"/></xpath>' }]));
+    }
+    // What only a setting shows (Discounts on order lines, Units of Measure...): the
+    // view keeps it for an access group; admin gets that group for the screenshot.
+    const info = await (await fetch('/web/session/get_session_info', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call', params: {} }) })).json();
+    const uid = info.result && info.result.uid;
+    const granted = new Set();
+    for (const c of P.shows) {
+      if (!uid) break;
+      let archs = [];
+      try {
+        archs = await rpc('ir.ui.view', 'search_read', [[['model', '=', c.model], ['arch_db', 'ilike', 'name="' + c.field + '"']]], { fields: ['arch_db'] });
+      } catch (e) { continue; }
+      for (const a of archs) {
+        const xml = new DOMParser().parseFromString(a.arch_db, 'text/xml');
+        for (const node of xml.querySelectorAll('field[name="' + c.field + '"][groups]')) {
+          for (const g of node.getAttribute('groups').split(',').map((g) => g.trim()).filter((g) => g && !g.startsWith('!'))) {
+            if (granted.has(g)) continue;
+            granted.add(g);
+            if (await rpc('res.users', 'has_group', [[uid], g]).catch(() => true)) continue;
+            const [module, name] = g.split('.');
+            const found = await rpc('ir.model.data', 'search_read', [[['model', '=', 'res.groups'], ['module', '=', module], ['name', '=', name]]], { fields: ['res_id'], limit: 1 });
+            if (!found.length) continue;
+            const gid = found[0].res_id;
+            try { await rpc('res.users', 'write', [[uid], { group_ids: [[4, gid]] }]); }
+            catch (e) { await rpc('res.users', 'write', [[uid], { groups_id: [[4, gid]] }]); }
+            (undo.groups = undo.groups || []).push([uid, gid]);
+          }
+        }
+      }
     }
     // A hidden optional column made visible, in the form's lines or in the list.
     for (const c of P.shows) {
@@ -435,6 +494,14 @@ const UNDO_JS: &str = r#"(async () => {
   const U = __UNDO__ || {};
   __RPC__
   const errors = [];
+  // Access given to admin for the screenshot, taken back first.
+  for (const [uid, gid] of (U.groups || [])) {
+    try { await rpc('res.users', 'write', [[uid], { group_ids: [[3, gid]] }]); }
+    catch (e) {
+      try { await rpc('res.users', 'write', [[uid], { groups_id: [[3, gid]] }]); }
+      catch (e2) { errors.push(String((e2 && e2.message) || e2)); }
+    }
+  }
   const steps = [['ir.actions.act_window', U.actions], ['ir.ui.view', U.views], ['ir.actions.server', U.server],
     ...(U.access || []).map(([model, id]) => [model, [id]]),
     ['ir.model.fields', U.fields], ['ir.model', U.models]];
@@ -469,7 +536,49 @@ mod tests {
             selection: vec![],
             after: Some("validity_date".into()),
             list_after: None,
+            tab: None,
         }
+    }
+
+    #[test]
+    fn new_fields_can_go_in_a_new_tab_after_the_last_one_like_studio() {
+        let mut a = field("x_approved_by", "date");
+        a.after = None;
+        a.tab = Some("Approval".into());
+        let mut b = field("x_approved_on", "date");
+        b.after = None;
+        b.tab = Some("Approval".into());
+        let p = Prototype {
+            fields: vec![a, b],
+            ..Default::default()
+        };
+        assert!(p.validate().is_ok(), "a tab is enough to place a field");
+        let js = setup_js(&p);
+        // Any form: after its last tab, or in a new notebook when it has none.
+        assert!(js.contains("(//notebook/page[not(ancestor::field)])[last()]"));
+        assert!(js.contains("<notebook>"));
+        assert!(js.contains("<page string=\"' + esc(tab) + '\" name=\"proto_tab_"));
+        assert!(js.contains("<group><group>"));
+    }
+
+    #[test]
+    fn a_field_is_placed_after_the_main_forms_field_never_one_in_a_sub_form() {
+        let js = setup_js(&Prototype::default());
+        assert!(js.contains("//field[@name=\\'' + after + '\\'][not(ancestor::field)]"));
+    }
+
+    #[test]
+    fn what_a_setting_hides_is_shown_by_giving_admin_its_access_for_the_screenshot() {
+        let p = Prototype {
+            shows: vec![ProtoShow {
+                model: "sale.order".into(),
+                field: "discount".into(),
+            }],
+            ..Default::default()
+        };
+        let js = setup_js(&p);
+        assert!(js.contains("has_group") && js.contains("undo.groups"));
+        assert!(undo_js(r#"{"undo":{"groups":[[2,40]]}}"#).contains("U.groups"));
     }
 
     #[test]
