@@ -1,0 +1,186 @@
+import { useCallback, useEffect, useState } from "react";
+import Modal from "./Modal";
+import DrawingThumb from "./DrawingThumb";
+import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
+import type { ProjectInfo, SessionRef } from "../lib/types";
+import type { ProjectOverview } from "../lib/bindings/ProjectOverview";
+import type { ProjectFile } from "../lib/bindings/ProjectFile";
+import type { FileContent } from "../lib/bindings/FileContent";
+
+export interface ProjectPageActions extends ProjectContextActions {
+  overview: (project: string) => Promise<ProjectOverview>;
+  openFile: (project: string, sessionId: string | null, name: string) => Promise<FileContent>;
+  loadScene: (ref: SessionRef) => Promise<string>;
+}
+
+export interface ProjectPageProps {
+  project: ProjectInfo;
+  actions: ProjectPageActions;
+  onOpenSession: (ref: SessionRef) => void;
+  onNewSession: (project: string) => void;
+}
+
+type Tab = "sessions" | "drawings" | "files";
+
+function when(ms: number): string {
+  return new Date(ms).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+}
+
+/**
+ * A project's own page, like a Claude Desktop project: its sessions, a gallery of
+ * every drawing, every file (the project's and each session's), and on the side
+ * the context every session reads.
+ */
+export default function ProjectPage({ project, actions, onOpenSession, onNewSession }: ProjectPageProps) {
+  const name = project.name;
+  const [tab, setTab] = useState<Tab>("sessions");
+  const [overview, setOverview] = useState<ProjectOverview | null>(null);
+  const [viewing, setViewing] = useState<{
+    file: ProjectFile;
+    content: FileContent | null;
+    error?: string;
+  } | null>(null);
+
+  const refresh = useCallback(() => {
+    actions
+      .overview(name)
+      .then(setOverview)
+      .catch(() => setOverview({ drawings: [], files: [] }));
+  }, [actions, name]);
+  useEffect(refresh, [refresh, project.sessions.length]);
+
+  const sessions = [...project.sessions].sort((a, b) => b.updated_at - a.updated_at);
+  const drawings = overview?.drawings ?? [];
+  const files = overview?.files ?? [];
+
+  async function view(file: ProjectFile) {
+    setViewing({ file, content: null });
+    try {
+      setViewing({ file, content: await actions.openFile(name, file.sessionId, file.name) });
+    } catch (e) {
+      setViewing({ file, content: null, error: String(e) });
+    }
+  }
+
+  const tabs: [Tab, string, number][] = [
+    ["sessions", "Sessions", sessions.length],
+    ["drawings", "Drawings", drawings.length],
+    ["files", "Files", files.length],
+  ];
+
+  return (
+    <div className="project-page">
+      <div className="project-main">
+        <div className="project-head">
+          <h1>{name}</h1>
+          <button type="button" className="btn btn-primary" onClick={() => onNewSession(name)}>
+            New session
+          </button>
+        </div>
+        <div role="tablist" className="project-tabs">
+          {tabs.map(([id, label, count]) => (
+            <button
+              key={id}
+              role="tab"
+              type="button"
+              aria-selected={tab === id}
+              className="project-tab"
+              onClick={() => setTab(id)}
+            >
+              {label} <span className="project-count">{count}</span>
+            </button>
+          ))}
+        </div>
+
+        {tab === "sessions" && (
+          <ul className="project-list" aria-label="Sessions">
+            {sessions.length === 0 && <p className="context-hint">No sessions yet.</p>}
+            {sessions.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  className="project-row"
+                  onClick={() => onOpenSession({ project: name, sessionId: s.id })}
+                >
+                  <span className="context-name">{s.title}</span>
+                  <span className="context-hint">{when(s.updated_at)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {tab === "drawings" && (
+          <div className="drawing-grid" aria-label="Drawings">
+            {overview && drawings.length === 0 && <p className="context-hint">No drawings yet.</p>}
+            {drawings.map((d) => (
+              <button
+                key={d.sessionId}
+                type="button"
+                className="drawing-card"
+                onClick={() => onOpenSession({ project: name, sessionId: d.sessionId })}
+              >
+                <DrawingThumb
+                  title={d.title}
+                  load={() => actions.loadScene({ project: name, sessionId: d.sessionId })}
+                />
+                <span className="drawing-title">{d.title}</span>
+                <span className="context-hint">
+                  {when(d.updatedAt)} · {d.elements} elements
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === "files" && (
+          <ul className="project-list" aria-label="Files">
+            {overview && files.length === 0 && <p className="context-hint">No files yet.</p>}
+            {files.map((f) => (
+              <li key={`${f.sessionId ?? ""}/${f.name}`}>
+                <button type="button" className="project-row" onClick={() => view(f)}>
+                  <span className="context-name">{f.shown}</span>
+                  <span className="context-badge">{f.sessionTitle ?? "Project"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <aside className="project-side" aria-label="Project context">
+        <h2>Context</h2>
+        <p className="context-lead">Every session of this project reads this.</p>
+        <ProjectContextDialog
+          project={name}
+          actions={actions}
+          onClose={() => {}}
+          embedded
+          onChanged={refresh}
+        />
+      </aside>
+
+      {viewing && (
+        <Modal label={viewing.file.shown} onClose={() => setViewing(null)} width="860px">
+          <div className="dialog file-viewer">
+            <h2>{viewing.file.shown}</h2>
+            {viewing.error && (
+              <div role="alert" className="dialog-error">
+                {viewing.error}
+              </div>
+            )}
+            {viewing.content?.image && <img src={viewing.content.image} alt={viewing.file.shown} />}
+            {viewing.content?.text !== undefined && viewing.content?.text !== null && (
+              <pre className="file-text">{viewing.content.text}</pre>
+            )}
+            <div className="dialog-actions">
+              <button type="button" className="btn" onClick={() => setViewing(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

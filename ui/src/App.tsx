@@ -25,12 +25,16 @@ import { useAssistants } from "./app/useAssistants";
 import { useSpecPanel } from "./app/useSpecPanel";
 import SessionHeader from "./components/SessionHeader";
 import NewProjectDialog from "./components/NewProjectDialog";
-import ProjectContextDialog, { type ProjectContextActions } from "./components/ProjectContextDialog";
+import ProjectContextDialog from "./components/ProjectContextDialog";
+import ProjectPage, { type ProjectPageActions } from "./components/ProjectPage";
 import { api } from "./lib/api";
 import { pickFile } from "./lib/pickFile";
 import { pickFolder } from "./lib/pickFolder";
 
-const contextActions: ProjectContextActions = {
+const contextActions: ProjectPageActions = {
+  overview: api.projectOverview,
+  openFile: api.openProjectFile,
+  loadScene: api.loadScene,
   load: api.projectContext,
   saveInstructions: api.setProjectInstructions,
   addFile: api.addProjectFile,
@@ -66,7 +70,8 @@ export default function App() {
   const localVersions = newestFirst(versions.downloaded.map((v) => v.version));
   const startVersion = preferredVersion(localVersions) ?? "19.0";
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [view, setView] = useState<"session" | "databases">("session");
+  const [view, setView] = useState<"session" | "databases" | "project">("session");
+  const [pageProject, setPageProject] = useState<string | null>(null);
   // A project to show in the sidebar, chosen in the search (`at` makes each pick new).
   const [reveal, setReveal] = useState<{ project: string; at: number } | null>(null);
   // "New database…" from a session's chip: the form, then the session it is for.
@@ -213,6 +218,11 @@ export default function App() {
         onDeleteSession={app.deleteSession}
         onDeleteProject={app.deleteProject}
         onOpenProjectContext={setContextProject}
+        projectOpen={view === "project" ? pageProject : null}
+        onOpenProject={(name) => {
+          setPageProject(name);
+          setView("project");
+        }}
         onRenameSession={app.renameSession}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -236,6 +246,19 @@ export default function App() {
         )}
         {view === "databases" ? (
           <DatabasesPage dbs={dbs} usage={usage} defaultVersion={startVersion} versions={localVersions} />
+        ) : view === "project" && pageProject && app.projects.some((p) => p.name === pageProject) ? (
+          <ProjectPage
+            project={app.projects.find((p) => p.name === pageProject)!}
+            actions={contextActions}
+            onOpenSession={(ref) => {
+              setView("session");
+              app.open(ref);
+            }}
+            onNewSession={(project) => {
+              setView("session");
+              app.createSession(project);
+            }}
+          />
         ) : (
           <div className="session-view">
             {app.selected && app.session && (

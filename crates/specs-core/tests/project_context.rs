@@ -172,3 +172,65 @@ fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
     assert!(out.contains("]\n[Project context: X]\n\nDraw it"), "{out}");
     assert_eq!(specs_core::chat::with_project(&msg, None), msg);
 }
+
+#[test]
+fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
+    let (d, ws) = workspace();
+    let a = ws.create_session("Acme", "Approvals", "claude").unwrap();
+    let b = ws.create_session("Acme", "Empty one", "claude").unwrap();
+    let _ = b;
+    ws.write_scene(
+        "Acme",
+        &a.id,
+        r#"{"type":"excalidraw","version":2,"elements":[{"id":"1","type":"rectangle","isDeleted":false},{"id":"2","type":"text","isDeleted":true}],"appState":{},"files":{}}"#,
+    )
+    .unwrap();
+    let att = ws.session_dir("Acme", &a.id).unwrap().join("attachments");
+    fs::create_dir_all(&att).unwrap();
+    fs::write(att.join("quotation.md"), "# quotation.pdf\n\nA report…").unwrap();
+    fs::write(att.join("quotation-layout.png"), b"png").unwrap();
+    let notes = d.path().join("kickoff.md");
+    fs::write(&notes, "Kickoff").unwrap();
+    project_context::add_file(&ws, "Acme", &notes).unwrap();
+
+    let o = project_context::overview(&ws, "Acme").unwrap();
+    assert_eq!(o.drawings.len(), 1, "an empty diagram is not a drawing");
+    assert_eq!(o.drawings[0].title, "Approvals");
+    assert_eq!(o.drawings[0].elements, 1, "deleted elements do not count");
+    let files: Vec<_> = o
+        .files
+        .iter()
+        .map(|f| (f.shown.as_str(), f.session_title.as_deref()))
+        .collect();
+    assert_eq!(
+        files,
+        [("kickoff.md", None), ("quotation.pdf", Some("Approvals"))]
+    );
+
+    let text = project_context::open_file(&ws, "Acme", Some(&a.id), "quotation.md").unwrap();
+    assert!(text.text.unwrap().contains("A report"));
+    let own = project_context::open_file(&ws, "Acme", None, "kickoff.md").unwrap();
+    assert_eq!(own.text.as_deref(), Some("Kickoff"));
+    assert!(project_context::open_file(&ws, "Acme", None, "../../etc/passwd").is_err());
+}
+
+#[test]
+fn a_spreadsheet_is_kept_as_text_per_sheet_with_personal_data_removed() {
+    let (_d, ws) = workspace();
+    let xlsx = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prices.xlsx");
+    let f = project_context::add_file(&ws, "Acme", &xlsx).unwrap();
+    assert_eq!(f.name, "prices.md");
+    let text = project_context::open_file(&ws, "Acme", None, "prices.md")
+        .unwrap()
+        .text
+        .unwrap();
+    assert!(text.starts_with("# prices.xlsx"), "{text}");
+    assert!(
+        text.contains("## Sheet Prices") && text.contains("## Sheet Notes"),
+        "{text}"
+    );
+    assert!(text.contains("Chair"), "{text}");
+    assert!(!text.contains("buyer@client.com"), "{text}");
+    let o = project_context::overview(&ws, "Acme").unwrap();
+    assert_eq!(o.files[0].shown, "prices.xlsx");
+}

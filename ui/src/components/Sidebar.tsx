@@ -22,6 +22,10 @@ export interface SidebarProps {
   onDeleteProject: (project: string) => void;
   /** Open the project's context: instructions, files, the client's customizations. */
   onOpenProjectContext: (project: string) => void;
+  /** Open the project's page (its sessions, drawings and files). */
+  onOpenProject: (project: string) => void;
+  /** The project whose page is open. */
+  projectOpen?: string | null;
   /** Put a session in a project ("" = none), by drag and drop. */
   onMoveSession: (ref: SessionRef, project: string) => void;
   onRenameSession: (ref: SessionRef, title: string) => Promise<void>;
@@ -59,6 +63,8 @@ export default function Sidebar({
   onDeleteSession,
   onDeleteProject,
   onOpenProjectContext,
+  onOpenProject,
+  projectOpen = null,
   onMoveSession,
   onRenameSession,
   onOpenSettings,
@@ -165,7 +171,7 @@ export default function Sidebar({
         pinned={!!s.pinned}
         onPin={() => onPinSession(ref, !s.pinned)}
         working={running.includes(s.id)}
-        active={!databasesOpen && selected?.sessionId === s.id}
+        active={!databasesOpen && !projectOpen && selected?.sessionId === s.id}
         onSelect={() => onSelect(ref)}
         onRename={(title) => onRenameSession(ref, title)}
         onDelete={() => onDeleteSession(ref)}
@@ -186,12 +192,23 @@ export default function Sidebar({
       <div key={p.name} className="tree-project" data-project={p.name} {...dropInto(p.name)}>
         <div className="side-row tree-project-header">
           <button
-            className="side-row-main"
+            className="icon-btn tree-toggle"
             aria-expanded={open}
+            aria-label={open ? `Hide sessions of ${p.name}` : `Show sessions of ${p.name}`}
             title={open ? "Hide sessions" : "Show sessions"}
             onClick={() => closed.toggle(p.name)}
           >
             <Icon name={open ? "folder-open" : "folder"} />
+          </button>
+          <button
+            className="side-row-main"
+            aria-current={projectOpen === p.name ? "page" : undefined}
+            title="Open the project's page"
+            onClick={() => {
+              closed.open(p.name);
+              onOpenProject(p.name);
+            }}
+          >
             <span className="side-row-label">{p.name}</span>
           </button>
           <RowMenu

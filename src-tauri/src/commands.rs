@@ -266,6 +266,33 @@ pub async fn import_project_modules(
     .map_err(user_error)
 }
 
+/// A project's page: every session's drawing and every file.
+#[tauri::command]
+pub async fn project_overview(
+    state: State<'_, AppState>,
+    project: String,
+) -> CmdResult<specs_core::project_context::ProjectOverview> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::overview(&ws, &project)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+/// A project's file, or a session's (`session_id`), for the viewer.
+#[tauri::command]
+pub fn open_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    session_id: Option<String>,
+    name: String,
+) -> CmdResult<specs_core::project_context::FileContent> {
+    specs_core::project_context::open_file(&state.workspace, &project, session_id.as_deref(), &name)
+        .map_err(user_error)
+}
+
 #[tauri::command]
 pub fn remove_project_module(
     state: State<'_, AppState>,
@@ -742,6 +769,8 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             remove_project_file,
             import_project_modules,
             remove_project_module,
+            project_overview,
+            open_project_file,
             load_session,
             load_scene,
             save_scene,

@@ -12,6 +12,8 @@ ts-rs.workspace = true
 dirs.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+base64 = "0.22"
+calamine = "0.30"
 libc = "0.2"
 # Where a session keeps its chosen Odoo database (shared with the screenshot tool).
 odoo-runtime = { path = "../odoo-runtime" }

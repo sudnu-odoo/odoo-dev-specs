@@ -2588,3 +2588,154 @@ dialog.modal:focus {
   display: flex;
   gap: 8px;
 }
+
+/* Project page */
+.project-page {
+  flex: 1;
+  display: flex;
+  gap: 40px;
+  padding: 40px 48px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.project-main {
+  flex: 1;
+  min-width: 0;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.project-head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+.project-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.project-tab {
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.project-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.project-count {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-left: 4px;
+}
+.project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 4px;
+  cursor: pointer;
+}
+.project-row:hover {
+  background: var(--hover, rgb(127 127 127 / 0.08));
+}
+.drawing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+}
+.drawing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 0 0 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.drawing-card:hover {
+  border-color: var(--accent);
+}
+.drawing-thumb {
+  width: 100%;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f4f4f6;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.drawing-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.drawing-title,
+.drawing-card .context-hint {
+  padding: 0 12px;
+}
+.drawing-title {
+  font-weight: 600;
+}
+.project-side {
+  width: 320px;
+  flex-shrink: 0;
+}
+.project-side h2 {
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+}
+.file-viewer {
+  max-width: 860px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+.file-viewer img {
+  max-width: 100%;
+}
+.file-text {
+  flex: 1;
+  overflow: auto;
+  max-height: 65vh;
+  font-size: var(--fs-xs);
+  white-space: pre;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 12px;
+}
+.tree-toggle {
+  flex-shrink: 0;
+}

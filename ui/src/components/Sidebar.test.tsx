@@ -40,6 +40,7 @@ function setup(overrides: Partial<SidebarProps> = {}) {
     onDeleteSession: vi.fn(),
     onDeleteProject: vi.fn(),
     onOpenProjectContext: vi.fn(),
+    onOpenProject: vi.fn(),
     onNewProject: vi.fn(),
     onMoveSession: vi.fn(),
     onPinSession: vi.fn(),
@@ -69,9 +70,15 @@ describe("Sidebar", () => {
     expect(within(invoice).getByRole("status", { name: "Working" })).toBeInTheDocument();
   });
 
-  it("shows or hides a project's sessions when its name is clicked", async () => {
+  it("opens a project's page when its name is clicked", async () => {
+    const props = setup();
+    await userEvent.click(screen.getByRole("button", { name: "Acme" }));
+    expect(props.onOpenProject).toHaveBeenCalledWith("Acme");
+  });
+
+  it("shows or hides a project's sessions with its folder", async () => {
     setup();
-    const acme = screen.getByRole("button", { name: "Acme" });
+    const acme = screen.getByRole("button", { name: "Hide sessions of Acme" });
     expect(acme).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(acme);
     expect(acme).toHaveAttribute("aria-expanded", "false");
@@ -228,6 +235,7 @@ describe("Sidebar", () => {
       onDeleteSession: vi.fn(),
       onDeleteProject: vi.fn(),
       onOpenProjectContext: vi.fn(),
+      onOpenProject: vi.fn(),
       onMoveSession: vi.fn(),
       onPinSession: vi.fn(),
       onPinProject: vi.fn(),
@@ -235,7 +243,7 @@ describe("Sidebar", () => {
       onOpenSettings: vi.fn(),
     };
     const { rerender } = render(<Sidebar {...props} />);
-    await userEvent.click(screen.getByRole("button", { name: "Acme" }));
+    await userEvent.click(screen.getByRole("button", { name: "Hide sessions of Acme" }));
     expect(screen.queryByRole("button", { name: "Invoice layout" })).not.toBeInTheDocument();
     rerender(<Sidebar {...props} reveal={{ project: "Acme", at: 1 }} />);
     expect(await screen.findByRole("button", { name: "Invoice layout" })).toBeInTheDocument();

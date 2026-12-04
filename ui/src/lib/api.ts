@@ -4,6 +4,8 @@ import type { Attachment } from "./bindings/Attachment";
 import type { ContextFile } from "./bindings/ContextFile";
 import type { ContextModule } from "./bindings/ContextModule";
 import type { ProjectContext } from "./bindings/ProjectContext";
+import type { ProjectOverview } from "./bindings/ProjectOverview";
+import type { FileContent } from "./bindings/FileContent";
 import type { GithubStatus } from "./bindings/GithubStatus";
 import type { SearchHit } from "./bindings/SearchHit";
 import { invoke } from "@tauri-apps/api/core";
@@ -54,6 +56,10 @@ export const api = {
   /** A Studio export (.zip) or a folder of custom modules; customer records are left out. */
   importProjectModules: (project: string, path: string) =>
     invoke<ContextModule[]>("import_project_modules", { project, path }),
+  /** A project's page: every session's drawing and every file. */
+  projectOverview: (project: string) => invoke<ProjectOverview>("project_overview", { project }),
+  openProjectFile: (project: string, sessionId: string | null, name: string) =>
+    invoke<FileContent>("open_project_file", { project, sessionId, name }),
   removeProjectModule: (project: string, name: string) =>
     invoke<void>("remove_project_module", { project, name }),
   loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { ...ref }),
