@@ -330,10 +330,6 @@ const SETUP_JS: &str = r#"(async () => {
           (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
           (type === 'list' ? ' optional="show"' : '') + '/></xpath>' }]));
     };
-    for (const f of P.fields.filter((f) => !isNew(f.model))) {
-      if (f.after) await extend(f, 'form', f.after);
-      if (f.list_after) await extend(f, 'list', f.list_after);
-    }
     // New tabs, as Studio makes them: after the form's last tab (a new notebook when
     // it has none), a two-column group with the tab's fields on the left.
     const tabs = {};
@@ -356,6 +352,11 @@ const SETUP_JS: &str = r#"(async () => {
           mode: 'extension', priority: 99,
           arch: '<xpath expr="//sheet" position="inside"><notebook>' + page + '</notebook></xpath>' }]));
       }
+    }
+    // Then fields placed after another (which may be in one of those new tabs).
+    for (const f of P.fields.filter((f) => !isNew(f.model))) {
+      if (f.after) await extend(f, 'form', f.after);
+      if (f.list_after) await extend(f, 'list', f.list_after);
     }
     // An existing field shown somewhere else on the form.
     for (const m of P.moves) {
@@ -559,6 +560,8 @@ mod tests {
         assert!(js.contains("<notebook>"));
         assert!(js.contains("<page string=\"' + esc(tab) + '\" name=\"proto_tab_"));
         assert!(js.contains("<group><group>"));
+        // Tabs first: a field may be placed after one of the tab's fields.
+        assert!(js.find("prototype tab").unwrap() < js.find("if (f.after) await extend").unwrap());
     }
 
     #[test]
