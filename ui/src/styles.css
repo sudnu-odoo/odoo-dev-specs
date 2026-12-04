@@ -2543,6 +2543,8 @@ dialog.modal:focus {
 }
 .context-instructions {
   width: 100%;
+  min-height: 110px;
+  height: auto;
   resize: vertical;
   font: inherit;
 }
