@@ -1723,3 +1723,62 @@ fn a_new_models_name_field_is_not_made_twice() {
         .collect();
     assert_eq!(names, ["x_reason"]);
 }
+
+#[test]
+fn a_line_field_declared_on_its_model_is_not_copied_onto_the_orders_form() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"fields": [{"model": "sale.order.line", "name": "x_disc_1", "label": "Disc 1", "type": "float", "list_after": "price_unit"}]},
+        "sections": [{"title": "R", "screens": [
+            {"name": "a", "page": "/odoo/sales/2", "model": "sale.order",
+             "new_fields": [{"near": "price_unit", "label": "Disc 1", "technical": "x_disc_1", "type": "float"}]},
+            {"name": "b", "page": "/odoo/inventory/2", "model": "stock.picking",
+             "new_fields": [{"near": "quantity", "label": "On Hand", "technical": "x_on_hand", "type": "float on stock.move"}]}]}]
+    }));
+    specs_mcp::plan::auto_prototype(&mut p);
+    let fields = &p.prototype.as_ref().unwrap().fields;
+    let got: Vec<_> = fields
+        .iter()
+        .map(|f| (f.model.as_str(), f.name.as_str(), f.relation.clone()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("sale.order.line", "x_disc_1", None),
+            ("stock.move", "x_on_hand", None)
+        ]
+    );
+    // A line field goes in the lines' list.
+    assert_eq!(fields[1].list_after.as_deref(), Some("quantity"));
+    assert_eq!(fields[1].after, None);
+}
+
+#[test]
+fn a_new_model_with_amounts_gets_its_currency() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "prototype": {"models": [{"model": "x_advance", "label": "Advance"}],
+            "fields": [{"model": "x_advance", "name": "x_amount", "label": "Amount", "type": "monetary"}]},
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "model:x_advance"}]}]
+    }));
+    specs_mcp::plan::heal(&mut p);
+    let fields = &p.prototype.as_ref().unwrap().fields;
+    assert!(
+        fields.iter().any(|f| f.model == "x_advance"
+            && f.name == "x_currency_id"
+            && f.field_type == "many2one"
+            && f.relation.as_deref() == Some("res.currency")),
+        "{fields:?}"
+    );
+}
+
+#[test]
+fn a_new_fields_unknown_place_is_dropped_not_refused() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/2", "model": "sale.order",
+            "new_fields": [{"near": "partner_id", "label": "X", "technical": "x_x", "type": "char", "place": "left"}]}]}]
+    }));
+    specs_mcp::plan::heal(&mut p);
+    assert!(validate(&p).is_ok());
+}

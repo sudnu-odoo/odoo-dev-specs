@@ -274,7 +274,7 @@ const SETUP_JS: &str = r#"(async () => {
   const view = async (vals) => {
     try { return await rpc('ir.ui.view', 'create', [vals]); }
     catch (e) {
-      if (vals.type !== 'list') throw e;
+      if (vals.type !== 'list' || !/'list'/.test(String(e.message || e))) throw e;
       return await rpc('ir.ui.view', 'create', [{ ...vals, type: 'tree',
         arch: vals.arch.replace(/^<list/, '<tree').replace(/list>$/, 'tree>') }]);
     }
@@ -324,20 +324,39 @@ const SETUP_JS: &str = r#"(async () => {
         shown + '/parent::div[parent::group] | ' + shown;
     };
     const extend = async (f, type, after) => {
-      const parent = await parentOf(f.model, type, f.name);
-      undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype ' + f.name, model: f.model,
-        inherit_id: parent, mode: 'extension', priority: 99,
-        arch: '<xpath expr="' + (type === 'form'
-            // A field inside a row (a date with its reminder): after the whole row,
-            // so the new field gets its own line with its label.
-            // Only a field of the main form: never one inside a sub-form (lines, contacts).
-            // A field hidden with its whole block (a group or setting shown only when a
-            // box is ticked): after that block, so the new field is seen.
-            ? hiddenAfter(after)
-            : '//field[@name=\'' + after + '\']') +
-          '" position="after"><field name="' + f.name + '"' +
-          (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
-          (type === 'list' ? ' optional="show"' : '') + '/></xpath>' }]));
+      const field = '<field name="' + f.name + '"' + (f.type === 'many2many' ? ' widget="many2many_tags"' : '') +
+        (type === 'list' ? ' optional="show"' : '') + '/>';
+      // Lines (order lines, moves, invoice lines) are seen in the list inside their
+      // document's form, as Studio adds a column there: one for each form holding them.
+      let placed = 0, error = null;
+      if (type === 'list') {
+        const o2m = await rpc('ir.model.fields', 'search_read', [[['ttype', '=', 'one2many'], ['relation', '=', f.model]]],
+          { fields: ['model', 'name'] });
+        for (const o of o2m) {
+          let parent;
+          try { parent = await parentOf(o.model, 'form', f.name); } catch (e) { continue; }
+          try {
+            undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype ' + f.name + ' in ' + o.model,
+              model: o.model, inherit_id: parent, mode: 'extension', priority: 99,
+              arch: '<xpath expr="//field[@name=\'' + o.name + '\']//*[self::list or self::tree]/field[@name=\'' + after + '\']" position="after">' +
+                field + '</xpath>' }]));
+            placed++;
+          } catch (e) { /* that form does not show the lines with this column */ }
+        }
+      }
+      try {
+        const parent = await parentOf(f.model, type, f.name);
+        undo.views.push(await rpc('ir.ui.view', 'create', [{ name: 'prototype ' + f.name, model: f.model,
+          inherit_id: parent, mode: 'extension', priority: 99,
+          arch: '<xpath expr="' + (type === 'form'
+              // A field hidden with its whole block (a group or setting shown only when a
+              // box is ticked): after that block, so the new field is seen.
+              ? hiddenAfter(after)
+              : '//field[@name=\'' + after + '\']') +
+            '" position="after">' + field + '</xpath>' }]));
+        placed++;
+      } catch (e) { error = e; }
+      if (!placed) throw error;
     };
     // New tabs, as Studio makes them: after the form's last tab (a new notebook when
     // it has none), a two-column group with the tab's fields on the left.
@@ -571,6 +590,22 @@ mod tests {
         assert!(js.contains("<group><group>"));
         // Tabs first: a field may be placed after one of the tab's fields.
         assert!(js.find("prototype tab").unwrap() < js.find("if (f.after) await extend").unwrap());
+    }
+
+    #[test]
+    fn a_line_column_goes_in_the_lines_list_of_each_form_showing_them() {
+        let js = setup_js(&Prototype::default());
+        // The forms holding the lines: from the one2many fields to the line model.
+        assert!(js.contains("[['ttype', '=', 'one2many'], ['relation', '=', f.model]]"));
+        assert!(js.contains("//field[@name=\\'' + o.name + '\\']//*[self::list or self::tree]/field[@name=\\'' + after + '\\']"));
+    }
+
+    #[test]
+    fn only_an_unknown_list_type_falls_back_to_tree() {
+        let js = setup_js(&Prototype::default());
+        assert!(js.contains(
+            "if (vals.type !== 'list' || !/'list'/.test(String(e.message || e))) throw e;"
+        ));
     }
 
     #[test]

@@ -234,3 +234,60 @@ async fn real_odoo_prototype_shows_new_tabs_setting_fields_and_main_form_fields(
     );
     assert!(result.is_error != Some(true), "{text}");
 }
+
+/// On the real local Odoo 19: new columns on order lines and moves (in their
+/// document's form) and an amount on a new model are all on the screenshots.
+#[tokio::test]
+#[ignore]
+async fn real_odoo_prototype_adds_line_columns_and_amounts_on_new_models() {
+    use odoo_runtime::runtime::{Runtime, Tools};
+    use rmcp::ServiceExt;
+    let session = tempfile::tempdir().unwrap();
+    std::fs::write(
+        session.path().join(specs_mcp::SCENE_FILE),
+        r#"{"type":"excalidraw","elements":[],"files":{}}"#,
+    )
+    .unwrap();
+    let server = specs_mcp::DiagramServer::new(session.path())
+        .with_runtime(Runtime::for_app(Runtime::default_root(), Tools::default()));
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
+    let client = Client.serve(client_io).await.unwrap();
+    let plan = json!({"title": "T", "need": "N", "version": "19.0", "modules": ["sale_management", "stock"],
+        "prototype": {"models": [{"model": "x_advance", "label": "Advance",
+            "samples": [{"x_name": "ADV/1", "x_amount": 500}]}],
+            "fields": [{"model": "x_advance", "name": "x_amount", "label": "Amount", "type": "monetary"}]},
+        "sections": [{"title": "R", "screens": [
+            {"name": "quote", "page": "/odoo/sales/2", "model": "sale.order",
+             "new_fields": [{"near": "price_unit", "label": "Disc 1", "technical": "x_disc_1", "type": "float on sale.order.line"}]},
+            {"name": "picking", "page": "/odoo/inventory/receipts/1", "model": "stock.picking",
+             "new_fields": [{"near": "quantity", "label": "On Hand", "technical": "x_on_hand", "type": "float on stock.move"}]},
+            {"name": "advance", "page": "model:x_advance/1", "model": "x_advance"}]}]});
+    let started = std::time::Instant::now();
+    let result = client
+        .call_tool(
+            rmcp::model::CallToolRequestParams::new("spec_build")
+                .with_arguments(plan.as_object().cloned().unwrap()),
+        )
+        .await
+        .unwrap();
+    let text: String = result
+        .content
+        .iter()
+        .filter_map(|c| c.as_text())
+        .map(|t| t.text.clone())
+        .collect();
+    println!("{text}\n--- {:?}", started.elapsed());
+    let map = |name: &str| {
+        std::fs::read_to_string(session.path().join(format!("screenshots/{name}.json")))
+            .unwrap_or_default()
+    };
+    for (shot, name) in [
+        ("quote", "x_disc_1"),
+        ("picking", "x_on_hand"),
+        ("advance", "x_amount"),
+    ] {
+        assert!(map(shot).contains(name), "{name} not on {shot}: {text}");
+    }
+    assert!(result.is_error != Some(true), "{text}");
+}

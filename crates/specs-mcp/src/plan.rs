@@ -420,6 +420,32 @@ pub fn heal(plan: &mut SpecPlan) {
         proto
             .fields
             .retain(|f| !(f.name == "x_name" && new.contains(&f.model)));
+        // An amount needs its currency (Studio adds one with the first amount).
+        for model in &new {
+            let has = |n: &str| {
+                proto
+                    .fields
+                    .iter()
+                    .any(|f| &f.model == model && f.name == n)
+            };
+            let amounts = proto
+                .fields
+                .iter()
+                .any(|f| &f.model == model && f.field_type == "monetary");
+            if amounts && !has("x_currency_id") && !has("x_currency") {
+                proto.fields.push(crate::proto::ProtoField {
+                    model: model.clone(),
+                    name: "x_currency_id".into(),
+                    label: "Currency".into(),
+                    field_type: "many2one".into(),
+                    relation: Some("res.currency".into()),
+                    selection: vec![],
+                    after: None,
+                    list_after: None,
+                    tab: None,
+                });
+            }
+        }
     }
     fn words(text: &str) -> String {
         let mut out = text.to_string();
@@ -469,6 +495,19 @@ pub fn heal(plan: &mut SpecPlan) {
             note.side = None;
         }
     }
+    for f in plan
+        .sections
+        .iter_mut()
+        .flat_map(|s| &mut s.screens)
+        .flat_map(|s| &mut s.new_fields)
+    {
+        if f.place
+            .as_deref()
+            .is_some_and(|p| p != "below" && p != "right")
+        {
+            f.place = None;
+        }
+    }
     if let Ok(mut v) = serde_json::to_value(&*plan) {
         walk(&mut v);
         if let Ok(healed) = serde_json::from_value(v) {
@@ -488,17 +527,23 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
             continue;
         };
         for f in &screen.new_fields {
-            let mut words = f
-                .field_type
-                .split([' ', '(', ')'])
-                .filter(|w| !w.is_empty());
+            // "float on stock.move": a field of the screen's lines, not of the screen.
+            let (field_type, owner) = match f.field_type.split_once(" on ") {
+                Some((t, m)) if !m.trim().is_empty() => (t, Some(m.trim())),
+                _ => (f.field_type.as_str(), None),
+            };
+            let mut words = field_type.split([' ', '(', ')']).filter(|w| !w.is_empty());
             let kind = words.next().unwrap_or_default().to_lowercase();
-            let relation = words.next().map(String::from);
+            let relation = words
+                .next()
+                .filter(|_| kind.starts_with("many2"))
+                .map(String::from);
             if !crate::proto::can_make(&kind) || (kind.starts_with("many2") && relation.is_none()) {
                 continue;
             }
+            let lines = owner.is_some_and(|m| m != model);
             added.push(crate::proto::ProtoField {
-                model: model.to_string(),
+                model: owner.unwrap_or(model).to_string(),
                 name: proto_name(&f.technical),
                 label: f.label.clone(),
                 selection: if kind == "selection" {
@@ -508,8 +553,8 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
                 },
                 field_type: kind,
                 relation,
-                after: (f.tab.is_none() && !f.near.is_empty()).then(|| f.near.clone()),
-                list_after: None,
+                after: (!lines && f.tab.is_none() && !f.near.is_empty()).then(|| f.near.clone()),
+                list_after: (lines && !f.near.is_empty()).then(|| f.near.clone()),
                 tab: f.tab.clone(),
             });
         }
@@ -575,12 +620,9 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
         }
     }
     for f in added {
-        // Already made on another model (a pop-up's own field shown over this
-        // screen): it belongs there, not on the screen's model.
-        if !proto.fields.iter().any(|p| {
-            p.name == f.name
-                && (p.model == f.model || proto.models.iter().any(|m| m.model == p.model))
-        }) {
+        // Declared already, on this model or another (a pop-up's or the lines'
+        // own field shown on this screen): it belongs there.
+        if !proto.fields.iter().any(|p| p.name == f.name) {
             proto.fields.push(f);
         }
     }
