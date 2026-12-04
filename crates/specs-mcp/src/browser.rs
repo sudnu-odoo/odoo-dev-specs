@@ -495,8 +495,10 @@ fn open_tab_js(want: &[String]) -> String {
     let names = serde_json::to_string(want).unwrap_or_else(|_| "[]".into());
     format!(
         "(async () => {{ const want = {names}; \
-         const there = () => want.some((n) => document.querySelector('.o_field_widget[name=\"' + n + '\"], [name=\"' + n + '\"].o_field_widget, div[name=\"' + n + '\"]')); \
-         if (there()) return 'none'; \
+         const on = (n) => document.querySelector('.o_field_widget[name=\"' + n + '\"], div[name=\"' + n + '\"]'); \
+         const missing = want.filter((n) => !on(n)); \
+         if (!missing.length) return 'none'; \
+         const there = () => missing.some(on); \
          const tabs = [...document.querySelectorAll('.o_notebook .nav-link')]; \
          const first = tabs.find((t) => t.classList.contains('active')); \
          for (const t of tabs) {{ t.click(); await new Promise((r) => setTimeout(r, 250)); if (there()) return 'opened'; }} \

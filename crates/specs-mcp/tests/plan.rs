@@ -1658,3 +1658,16 @@ fn a_link_to_something_not_on_its_screen_goes_to_the_screen_and_is_reported() {
         report.warnings
     );
 }
+
+#[test]
+fn healing_keeps_everything_else_of_the_plan() {
+    let mut p = sample();
+    let before = serde_json::to_value(&p).unwrap();
+    specs_mcp::plan::heal(&mut p);
+    assert_eq!(serde_json::to_value(&p).unwrap(), before);
+    assert_eq!(
+        p.sections[1].screens[0].new_fields[0].technical,
+        "x_delivery_deadline"
+    );
+    assert_eq!(p.sections[1].screens[0].new_fields[0].near, "validity_date");
+}

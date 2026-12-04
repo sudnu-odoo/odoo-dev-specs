@@ -350,7 +350,8 @@ async fn the_tab_holding_a_wanted_field_is_opened_and_a_missing_click_is_only_re
             ..Default::default()
         }),
         hide_chatter: false,
-        want: vec!["x_approved_by".into()],
+        // One wanted field is on the form already, the other in a closed tab.
+        want: vec!["partner_id".into(), "x_approved_by".into()],
     };
     let maps = tokio::time::timeout(Duration::from_secs(90), screenshots(&url, &[shot]))
         .await
