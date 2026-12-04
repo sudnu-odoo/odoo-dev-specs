@@ -83,6 +83,15 @@ pub fn locate(elements: &[Element], anchor: &str) -> Result<Area> {
             .map(Area::of)
             .or_else(|| by_text(elements, wanted, None)),
     };
+    // An activity is made by the screen's own scenario, so its exact words vary;
+    // when it is the only one on the screen, it is the one meant.
+    let found = found.or_else(|| {
+        let mut activities = elements.iter().filter(|e| e.kind == "activity");
+        match (kind, activities.next(), activities.next()) {
+            (Some("activity"), Some(only), None) => Some(Area::of(only)),
+            _ => None,
+        }
+    });
     match found {
         Some(area) => Ok(area),
         None => bail!(
@@ -192,6 +201,37 @@ mod tests {
             w,
             h,
         }
+    }
+
+    #[test]
+    fn the_only_activity_on_a_screen_is_the_one_meant_whatever_its_exact_words() {
+        let one = vec![el(
+            "activity",
+            "",
+            "Tomorrow: Discount approval: 20% for Mitchell Admin",
+            900.0,
+            300.0,
+            300.0,
+            40.0,
+        )];
+        assert_eq!(
+            locate(&one, "activity:Discount approval: 20% on S00002")
+                .unwrap()
+                .x,
+            900.0
+        );
+        // Two activities: which one is meant is unknown, so it is not guessed.
+        let mut two = one.clone();
+        two.push(el(
+            "activity",
+            "",
+            "Call the vendor",
+            900.0,
+            360.0,
+            300.0,
+            40.0,
+        ));
+        assert!(locate(&two, "activity:Discount approval: 20% on S00002").is_err());
     }
 
     #[test]
