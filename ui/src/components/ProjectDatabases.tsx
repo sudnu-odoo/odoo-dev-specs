@@ -108,7 +108,7 @@ export default function ProjectDatabases({
               )}
               <button
                 type="button"
-                className="icon-btn"
+                className="btn btn-square"
                 aria-label={`Remove ${db?.label ?? name} from the project`}
                 title="Remove from the project (the database is kept)"
                 disabled={busy !== null}
