@@ -155,6 +155,7 @@ beforeEach(() => {
       demoData: true,
       enterprise: false,
       auto: false,
+      extraAddons: [],
       createdAt: 0,
       lastUsed: 0,
       sizeBytes: 0,
@@ -545,6 +546,7 @@ describe("App", () => {
       demoData: true,
       enterprise: false,
       auto: false,
+      extraAddons: [],
       createdAt: 0,
       lastUsed: 0,
       sizeBytes: 0,
@@ -586,6 +588,7 @@ describe("App", () => {
       demoData: true,
       enterprise: false,
       auto: false,
+      extraAddons: [],
       createdAt: 0,
       lastUsed: 0,
       sizeBytes: 0,
@@ -632,7 +635,7 @@ describe("App", () => {
     };
     mocked.attachFile.mockResolvedValue(quote);
     await openSession("Delivery window");
-    await userEvent.click(screen.getByRole("button", { name: "Attach a report (PDF)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Attach a file" }));
     await waitFor(() =>
       expect(mocked.attachFile).toHaveBeenCalledWith(
         { project: "Acme", sessionId: "s1" },

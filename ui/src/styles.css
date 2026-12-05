@@ -2513,3 +2513,581 @@ dialog.modal:focus {
   color: var(--text);
   font-size: var(--fs-sm);
 }
+
+/* Project context dialog */
+.project-context {
+  max-width: 620px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+.project-context h2 {
+  margin-bottom: 4px;
+}
+.context-lead {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.context-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+.context-section h3 {
+  margin: 0;
+  font-size: var(--fs-md, 14px);
+  font-weight: 600;
+}
+.context-instructions {
+  width: 100%;
+  min-height: 110px;
+  height: auto;
+  resize: vertical;
+  font: inherit;
+}
+.context-row-end {
+  display: flex;
+  width: 100%;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.context-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.context-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+.context-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.context-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.context-badge {
+  font-size: var(--fs-xs);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+.context-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+/* Project page */
+.project-page {
+  flex: 1;
+  display: flex;
+  gap: 40px;
+  padding: 40px 48px;
+  overflow-y: auto;
+  min-height: 0;
+}
+.project-main {
+  flex: 1;
+  min-width: 0;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+.project-head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+}
+.project-tabs {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.project-tab {
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 8px 12px;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+.project-tab:hover,
+.project-tab[aria-selected="true"] {
+  color: var(--text);
+}
+.project-tab-bar {
+  position: absolute;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
+  transition:
+    left 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.project-panel {
+  animation: panel-in 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.project-panel.from-left {
+  --panel-from: -24px;
+}
+.project-panel.from-right {
+  --panel-from: 24px;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--panel-from));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-panel,
+  .project-tab-bar {
+    animation: none;
+    transition: none;
+  }
+}
+.project-count {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-left: 4px;
+}
+.project-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.project-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 4px;
+  cursor: pointer;
+}
+.project-row:hover {
+  background: var(--hover, rgb(127 127 127 / 0.08));
+}
+.drawing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 16px;
+}
+.drawing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 0 0 12px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.drawing-card:hover {
+  border-color: var(--accent);
+}
+.drawing-thumb {
+  width: 100%;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #f4f4f6;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 8px;
+}
+.drawing-thumb {
+  overflow: hidden;
+  background: #fff;
+}
+/* A spec is a long storyboard: show its top (title and first screens), full width. */
+.drawing-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.drawing-title,
+.drawing-card .context-hint {
+  padding: 0 12px;
+}
+.drawing-title {
+  font-weight: 600;
+}
+.project-side {
+  width: 320px;
+  flex-shrink: 0;
+}
+.project-side h2 {
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+}
+.file-viewer {
+  max-width: 860px;
+  max-height: 85vh;
+  display: flex;
+  flex-direction: column;
+}
+.file-viewer img {
+  max-width: 100%;
+}
+.file-text {
+  flex: 1;
+  overflow: auto;
+  max-height: 65vh;
+  font-size: var(--fs-xs);
+  white-space: pre;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 12px;
+}
+.tree-toggle {
+  flex-shrink: 0;
+}
+
+/* Context rows, like a Claude Desktop project */
+.context-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.context-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  transition: background 0.15s;
+}
+/* The line between rows, hidden around the row under the pointer. */
+.context-row + .context-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  border-top: 1px solid var(--border);
+  transition: opacity 0.15s;
+}
+.context-row:hover {
+  background: var(--hover, rgb(127 127 127 / 0.1));
+}
+.context-row:hover::before,
+.context-row:hover + .context-row::before {
+  opacity: 0;
+}
+.context-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.context-row-main .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.context-row-label {
+  flex-shrink: 0;
+}
+.context-row-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.context-row-action {
+  flex-shrink: 0;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.context-row-action:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.context-detail .context-list {
+  margin-bottom: 8px;
+}
+.context-module {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.context-path {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Custom modules: one group per linked folder, its path at the top */
+.module-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.module-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.module-group-head .context-path {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.module-group .context-list li {
+  padding-left: 12px;
+}
+.context-memory {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The project's databases */
+.database-row {
+  cursor: default;
+}
+.database-row:hover {
+  background: none;
+}
+.database-row .context-name {
+  flex: 1;
+}
+/* Open, Stop and remove: one height, the remove button square. */
+.database-row .btn {
+  height: 34px;
+  min-width: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.database-row .btn-square {
+  min-width: 0;
+  width: 34px;
+  padding: 0;
+  color: var(--muted);
+}
+.db-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--border);
+}
+.db-dot.running {
+  background: #3fb950;
+}
+.project-databases-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.project-databases-add .dialog-input {
+  width: auto;
+  min-width: 220px;
+}
+
+/* Windows like Claude Desktop's: title, actions and × on one line */
+.dialog.sheet {
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  max-height: min(80vh, 760px);
+  padding: 18px 20px 16px;
+  border-radius: 14px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.sheet-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.sheet-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sheet-tool {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.sheet-tool:hover:not(:disabled),
+.sheet-close:hover {
+  background: var(--hover, rgb(127 127 127 / 0.12));
+}
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+.sheet-lead {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.sheet-text {
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.sheet-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sheet-list.nested {
+  padding-left: 28px;
+}
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.sheet-list .sheet-item:hover,
+.module-group-head:hover {
+  background: var(--hover, rgb(127 127 127 / 0.1));
+}
+.sheet-item > .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.sheet-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-item-meta {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+/* The remove button shows on the row under the pointer. */
+.sheet-remove {
+  opacity: 0;
+}
+.sheet-item:hover .sheet-remove,
+.sheet-remove:focus-visible {
+  opacity: 1;
+}
+.sheet-empty {
+  padding: 12px 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.sheet-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.sheet-foot .sheet-summary {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.btn-quiet {
+  border-color: transparent;
+  background: var(--hover, rgb(127 127 127 / 0.14));
+}
+.module-group-head {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}

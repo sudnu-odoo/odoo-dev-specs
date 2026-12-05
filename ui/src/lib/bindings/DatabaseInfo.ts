@@ -21,6 +21,10 @@ modules: Array<string>, demoData: boolean, enterprise: boolean,
  */
 auto: boolean, 
 /**
+ * Folders of the client's modules this database runs with (its project's).
+ */
+extraAddons: Array<string>, 
+/**
  * Unix time in milliseconds.
  */
 createdAt: number, lastUsed: number, sizeBytes: number, running: boolean, };

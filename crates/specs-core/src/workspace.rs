@@ -416,7 +416,7 @@ impl Workspace {
             .collect())
     }
 
-    fn project_dir(&self, project: &str) -> Result<PathBuf> {
+    pub(crate) fn project_dir(&self, project: &str) -> Result<PathBuf> {
         let dir = self.root.join(validate_name(project)?);
         if !dir.is_dir() || dir.join(REMOVED).exists() {
             bail!("The project \"{project}\" does not exist.");

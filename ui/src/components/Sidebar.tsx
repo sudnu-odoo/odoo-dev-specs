@@ -20,6 +20,12 @@ export interface SidebarProps {
   onDeleteSession: (ref: SessionRef) => void;
   /** Delete a project and all its sessions (asks first). */
   onDeleteProject: (project: string) => void;
+  /** Open the project's context: instructions, files, the client's customizations. */
+  onOpenProjectContext: (project: string) => void;
+  /** Open the project's page (its sessions, drawings and files). */
+  onOpenProject: (project: string) => void;
+  /** The project whose page is open. */
+  projectOpen?: string | null;
   /** Put a session in a project ("" = none), by drag and drop. */
   onMoveSession: (ref: SessionRef, project: string) => void;
   onRenameSession: (ref: SessionRef, title: string) => Promise<void>;
@@ -56,6 +62,9 @@ export default function Sidebar({
   onCreateSession,
   onDeleteSession,
   onDeleteProject,
+  onOpenProjectContext,
+  onOpenProject,
+  projectOpen = null,
   onMoveSession,
   onRenameSession,
   onOpenSettings,
@@ -162,7 +171,7 @@ export default function Sidebar({
         pinned={!!s.pinned}
         onPin={() => onPinSession(ref, !s.pinned)}
         working={running.includes(s.id)}
-        active={!databasesOpen && selected?.sessionId === s.id}
+        active={!databasesOpen && !projectOpen && selected?.sessionId === s.id}
         onSelect={() => onSelect(ref)}
         onRename={(title) => onRenameSession(ref, title)}
         onDelete={() => onDeleteSession(ref)}
@@ -183,12 +192,29 @@ export default function Sidebar({
       <div key={p.name} className="tree-project" data-project={p.name} {...dropInto(p.name)}>
         <div className="side-row tree-project-header">
           <button
-            className="side-row-main"
+            className="icon-btn tree-toggle"
             aria-expanded={open}
+            aria-label={open ? `Hide sessions of ${p.name}` : `Show sessions of ${p.name}`}
             title={open ? "Hide sessions" : "Show sessions"}
             onClick={() => closed.toggle(p.name)}
           >
             <Icon name={open ? "folder-open" : "folder"} />
+          </button>
+          <button
+            className="side-row-main"
+            aria-current={projectOpen === p.name ? "page" : undefined}
+            aria-expanded={open}
+            title={projectOpen === p.name ? (open ? "Hide sessions" : "Show sessions") : "Open the project"}
+            onClick={() => {
+              // Like Claude Desktop: the first click opens the project, the next ones
+              // fold and unfold its sessions.
+              if (projectOpen === p.name) closed.toggle(p.name);
+              else {
+                closed.open(p.name);
+                onOpenProject(p.name);
+              }
+            }}
+          >
             <span className="side-row-label">{p.name}</span>
           </button>
           <RowMenu
@@ -208,6 +234,7 @@ export default function Sidebar({
                   onCreateSession(p.name);
                 },
               },
+              { text: "Project context", icon: "pencil", run: () => onOpenProjectContext(p.name) },
               { text: "Delete project", icon: "trash", danger: true, run: () => onDeleteProject(p.name) },
             ]}
           />

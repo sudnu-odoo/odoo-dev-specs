@@ -207,6 +207,191 @@ pub fn pin_project(state: State<'_, AppState>, project: String, pinned: bool) ->
         .map_err(user_error)
 }
 
+/// What every session of a project reads: instructions, files, the client's modules.
+#[tauri::command]
+pub fn project_context(
+    state: State<'_, AppState>,
+    project: String,
+) -> CmdResult<specs_core::project_context::ProjectContext> {
+    specs_core::project_context::read(&state.workspace, &project).map_err(user_error)
+}
+
+#[tauri::command]
+pub fn set_project_instructions(
+    state: State<'_, AppState>,
+    project: String,
+    text: String,
+) -> CmdResult<()> {
+    specs_core::project_context::set_instructions(&state.workspace, &project, &text)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub async fn add_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<specs_core::project_context::ContextFile> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::add_file(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_file(&state.workspace, &project, &name).map_err(user_error)
+}
+
+/// Add the client's custom modules from a folder, without customer records.
+#[tauri::command]
+pub async fn import_project_modules(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<Vec<specs_core::project_context::ContextModule>> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::import_modules(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+/// Import the client's Studio export; it replaces the previous one.
+#[tauri::command]
+pub async fn import_project_studio(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<Vec<specs_core::project_context::ContextModule>> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::import_studio(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+/// Remove one line of the project's memory (the assistant writes it).
+#[tauri::command]
+pub fn forget_project_memory(
+    state: State<'_, AppState>,
+    project: String,
+    line: String,
+) -> CmdResult<()> {
+    specs_core::project_context::forget_memory(&state.workspace, &project, &line)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn link_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: String,
+) -> CmdResult<()> {
+    specs_core::project_context::link_database(&state.workspace, &project, &database)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn unlink_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: String,
+) -> CmdResult<()> {
+    specs_core::project_context::unlink_database(&state.workspace, &project, &database)
+        .map_err(user_error)
+}
+
+/// Link a folder of the client's modules (an Odoo.sh repository).
+#[tauri::command]
+pub fn add_project_module_folder(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<specs_core::project_context::ModuleFolder> {
+    specs_core::project_context::add_module_folder(&state.workspace, &project, &path)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_module_folder(
+    state: State<'_, AppState>,
+    project: String,
+    path: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_module_folder(&state.workspace, &project, &path)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn leave_out_project_module(
+    state: State<'_, AppState>,
+    project: String,
+    path: String,
+    module: String,
+) -> CmdResult<()> {
+    specs_core::project_context::leave_out_module(&state.workspace, &project, &path, &module)
+        .map_err(user_error)
+}
+
+/// Install the project's modules into each of its databases (can take minutes).
+#[tauri::command]
+pub async fn install_project_modules(state: State<'_, AppState>, project: String) -> CmdResult<()> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        specs_core::project_context::install(&ws, &project, o)
+    })
+    .await
+}
+
+/// A project's page: every session's drawing and every file.
+#[tauri::command]
+pub async fn project_overview(
+    state: State<'_, AppState>,
+    project: String,
+) -> CmdResult<specs_core::project_context::ProjectOverview> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::overview(&ws, &project)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+/// A project's file, or a session's (`session_id`), for the viewer.
+#[tauri::command]
+pub fn open_project_file(
+    state: State<'_, AppState>,
+    project: String,
+    session_id: Option<String>,
+    name: String,
+) -> CmdResult<specs_core::project_context::FileContent> {
+    specs_core::project_context::open_file(&state.workspace, &project, session_id.as_deref(), &name)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_module(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_module(&state.workspace, &project, &name)
+        .map_err(user_error)
+}
+
 #[tauri::command]
 pub fn rename_session(
     state: State<'_, AppState>,
@@ -410,7 +595,7 @@ pub async fn attach_file(
         .session_dir(&project, &session_id)
         .map_err(user_error)?;
     tauri::async_runtime::spawn_blocking(move || {
-        specs_core::attachments::attach_pdf(&dir, &path, &Default::default())
+        specs_core::attachments::attach(&dir, &path, &Default::default())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -667,6 +852,22 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             move_session,
             pin_session,
             pin_project,
+            project_context,
+            import_project_studio,
+            forget_project_memory,
+            link_project_database,
+            unlink_project_database,
+            add_project_module_folder,
+            remove_project_module_folder,
+            leave_out_project_module,
+            install_project_modules,
+            set_project_instructions,
+            add_project_file,
+            remove_project_file,
+            import_project_modules,
+            remove_project_module,
+            project_overview,
+            open_project_file,
             load_session,
             load_scene,
             save_scene,

@@ -18,6 +18,8 @@ pub struct TurnSpec {
     pub resume: bool,
     /// Extra read-only directories, e.g. the Odoo source checkouts.
     pub read_dirs: Vec<PathBuf>,
+    /// Files the assistant may change (the project memory), and nothing else.
+    pub write_files: Vec<PathBuf>,
     /// Model alias or id; `None` uses the CLI default.
     pub model: Option<String>,
     /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
@@ -62,8 +64,6 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--tools",
-        ALLOWED_TOOLS,
         "--setting-sources",
         "project",
         "--strict-mcp-config",
@@ -72,6 +72,20 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     ]
     .map(String::from)
     .into();
+    // Edit and Write exist only when there is a file to change, and the rule below
+    // lets them change that file alone: headless runs refuse anything else.
+    let tools = if spec.write_files.is_empty() {
+        ALLOWED_TOOLS.to_string()
+    } else {
+        format!("{ALLOWED_TOOLS},Edit,Write")
+    };
+    a.extend(["--tools".to_string(), tools]);
+    // Rules for absolute paths start with "//".
+    let mut allowed = ALLOWED_TOOLS.to_string();
+    for file in &spec.write_files {
+        // An Edit rule covers every file-editing tool, Write included.
+        allowed.push_str(&format!(",Edit(/{})", file.display()));
+    }
     match &spec.diagram_tools {
         Some(tools) => {
             let config = serde_json::json!({ "mcpServers": { MCP_SERVER_NAME: {
@@ -83,10 +97,10 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
                 config.to_string(),
                 "--allowedTools".to_string(),
                 // Pre-approve every tool of our server (headless runs cannot ask the user).
-                format!("{ALLOWED_TOOLS},mcp__{MCP_SERVER_NAME}"),
+                format!("{allowed},mcp__{MCP_SERVER_NAME}"),
             ]);
         }
-        None => a.extend(["--allowedTools".to_string(), ALLOWED_TOOLS.to_string()]),
+        None => a.extend(["--allowedTools".to_string(), allowed]),
     }
     // Screenshots are described to the assistant as text (what is where); opening one
     // as a picture costs tens of thousands of tokens on every later step.
@@ -123,6 +137,7 @@ mod tests {
             session_id: "abc".into(),
             resume,
             read_dirs: vec!["/src/odoo".into(), "/src/enterprise".into()],
+            write_files: vec![],
             model: None,
             effort: None,
             diagram_tools: None,
@@ -313,6 +328,24 @@ mod tests {
         let next = args(&spec(true));
         assert_eq!(value_after(&next, "--resume"), Some("abc"));
         assert!(!next.contains(&"--session-id".to_string()));
+    }
+
+    #[test]
+    fn only_the_files_given_may_be_changed() {
+        let mut s = spec(false);
+        s.write_files = vec!["/p/.context/memory.md".into()];
+        assert_eq!(
+            value_after(&args(&s), "--allowedTools"),
+            Some("Read,Grep,Glob,Edit(//p/.context/memory.md)")
+        );
+        assert_eq!(
+            value_after(&args(&s), "--tools"),
+            Some("Read,Grep,Glob,Edit,Write")
+        );
+        assert_eq!(
+            value_after(&args(&spec(false)), "--tools"),
+            Some(ALLOWED_TOOLS)
+        );
     }
 
     #[test]
