@@ -112,3 +112,28 @@ fn any_other_file_is_accepted_and_named_but_not_kept() {
     );
     assert_eq!(a.name, "backup.dump");
 }
+
+#[test]
+fn a_project_document_keeps_its_amounts_but_not_personal_data() {
+    let d = tempfile::tempdir().unwrap();
+    let policy = d.path().join("policy.txt");
+    fs::write(
+        &policy,
+        "Offers above 50,000 need the Director (director@client.com).",
+    )
+    .unwrap();
+    let kept = specs_core::attachments::attach_document(
+        &d.path().join("p"),
+        &policy,
+        &PdfTools::default(),
+    )
+    .unwrap();
+    let text = fs::read_to_string(d.path().join("p").join(&kept.text_file)).unwrap();
+    assert!(
+        text.contains("50,000") && !text.contains("director@"),
+        "{text}"
+    );
+    // Attached to a message (a client's quotation...), amounts are still hidden.
+    let (_, text) = attach_here(&d.path().join("s"), &policy);
+    assert!(!text.contains("50,000"), "{text}");
+}

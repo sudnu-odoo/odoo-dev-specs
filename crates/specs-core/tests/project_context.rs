@@ -409,3 +409,38 @@ fn a_line_of_memory_can_be_forgotten() {
         "- They say offer."
     );
 }
+
+#[test]
+fn screenshots_use_the_projects_database_of_the_sessions_version() {
+    use project_context::pick_database;
+    let linked = vec![
+        ("specs_acme_18".to_string(), "18.0".to_string()),
+        ("specs_acme_19".to_string(), "19.0".to_string()),
+    ];
+    assert_eq!(
+        pick_database(None, &linked, Some("19.0")).as_deref(),
+        Some("specs_acme_19")
+    );
+    assert_eq!(
+        pick_database(None, &linked, None).as_deref(),
+        Some("specs_acme_18")
+    );
+    // An automatic database is replaced; one the person chose is kept.
+    assert_eq!(
+        pick_database(Some(("specs_19_0_sale_demo", true)), &linked, Some("19.0")).as_deref(),
+        Some("specs_acme_19")
+    );
+    assert_eq!(
+        pick_database(Some(("specs_db_mine", false)), &linked, Some("19.0")),
+        None
+    );
+    assert_eq!(
+        pick_database(Some(("specs_acme_18", false)), &linked, Some("19.0")),
+        None
+    );
+    assert_eq!(
+        pick_database(None, &linked, Some("17.0")),
+        None,
+        "no database of that version"
+    );
+}

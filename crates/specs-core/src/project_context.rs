@@ -352,6 +352,60 @@ fn sync_module(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The database a session of the project should take its screenshots on: the
+/// project's database of the session's version, unless the person chose another
+/// one for the session. `current`: the session's database and whether it was made
+/// automatically; `linked`: the project's databases with their version.
+pub fn pick_database(
+    current: Option<(&str, bool)>,
+    linked: &[(String, String)],
+    version: Option<&str>,
+) -> Option<String> {
+    match current {
+        Some((name, _)) if linked.iter().any(|(d, _)| d == name) => return None,
+        Some((_, false)) => return None,
+        _ => {}
+    }
+    linked
+        .iter()
+        .find(|(_, v)| version.is_none_or(|want| v == want))
+        .map(|(d, _)| d.clone())
+}
+
+/// Point the session at its project's database (see `pick_database`).
+pub fn use_project_database(
+    ws: &Workspace,
+    project: &str,
+    session_id: &str,
+    runtime: &odoo_runtime::runtime::Runtime,
+) -> Result<()> {
+    if project.trim().is_empty() {
+        return Ok(());
+    }
+    let databases = read(ws, project)?.databases;
+    if databases.is_empty() {
+        return Ok(());
+    }
+    let meta = ws.session(project, session_id)?;
+    let linked: Vec<(String, String)> = databases
+        .iter()
+        .filter_map(|d| {
+            runtime
+                .database_info(d)
+                .ok()
+                .map(|i| (d.clone(), i.version))
+        })
+        .collect();
+    let current = meta.database.as_deref().map(|name| {
+        let auto = runtime.database_info(name).map_or(true, |i| i.auto);
+        (name, auto)
+    });
+    if let Some(db) = pick_database(current, &linked, meta.version.as_deref()) {
+        ws.set_database(project, session_id, Some(&db))?;
+    }
+    Ok(())
+}
+
 /// Put the project's modules on each of its databases' addons path and install
 /// those a database lacks.
 pub fn install(
@@ -383,7 +437,7 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
 /// Add any file, as a session attachment is kept: its text without personal
 /// data, a picture or code as it is, any other file only named.
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
-    let a = crate::attachments::attach(&dir(ws, project)?, path, &Default::default())?;
+    let a = crate::attachments::attach_document(&dir(ws, project)?, path, &Default::default())?;
     let name = Path::new(&a.text_file)
         .file_name()
         .unwrap_or_default()
@@ -567,8 +621,10 @@ what exists or proposing a change.",
         ));
     }
     out.push_str(
-        "\nWhen you learn a lasting fact about this client (their setup, a decision, their words \
-for things), add it to the project memory as one short line; never customer records or personal data.",
+        "\nBefore your final answer, save to the project memory (Edit or Write that file) up to 3 \
+short new lines, \"- ...\", about this client that will help the next sessions: a rule from their \
+files or the person's message, a decision taken, what already exists in their setup, their words \
+for things. Skip what the memory already says; never customer records or personal data.",
     );
     out.push(']');
     Some(out)

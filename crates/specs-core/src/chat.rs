@@ -94,6 +94,16 @@ pub async fn send_message(
     // The assistant reads the client's linked modules from up-to-date copies.
     if !project.trim().is_empty() {
         let _ = crate::project_context::addons(workspace, project);
+        // Screenshots on the project's database, which runs the client's modules.
+        if let Some(dir) = &claude.runtime_dir {
+            let runtime = odoo_runtime::runtime::Runtime::for_app(
+                dir.clone(),
+                odoo_runtime::runtime::Tools::default(),
+            );
+            let _ = crate::project_context::use_project_database(
+                workspace, project, session_id, &runtime,
+            );
+        }
     }
     let text = &with_project(
         &with_hosting(text, meta.hosting.as_deref(), meta.version.as_deref()),

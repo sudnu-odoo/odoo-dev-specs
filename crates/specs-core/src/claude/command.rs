@@ -77,7 +77,8 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     // Rules for absolute paths start with "//".
     let mut allowed = ALLOWED_TOOLS.to_string();
     for file in &spec.write_files {
-        allowed.push_str(&format!(",Edit(/{0}),Write(/{0})", file.display()));
+        // An Edit rule covers every file-editing tool, Write included.
+        allowed.push_str(&format!(",Edit(/{})", file.display()));
     }
     match &spec.diagram_tools {
         Some(tools) => {
@@ -329,7 +330,7 @@ mod tests {
         s.write_files = vec!["/p/.context/memory.md".into()];
         assert_eq!(
             value_after(&args(&s), "--allowedTools"),
-            Some("Read,Grep,Glob,Edit(//p/.context/memory.md),Write(//p/.context/memory.md)")
+            Some("Read,Grep,Glob,Edit(//p/.context/memory.md)")
         );
     }
 

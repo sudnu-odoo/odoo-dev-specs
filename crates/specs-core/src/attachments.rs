@@ -57,6 +57,15 @@ impl Default for PdfTools {
 /// # Errors
 /// The file is not a PDF, the PDF tools are missing, or the files cannot be written.
 pub fn attach_pdf(session_dir: &Path, pdf: &Path, tools: &PdfTools) -> Result<Attachment> {
+    pdf_text(session_dir, pdf, tools, false)
+}
+
+fn pdf_text(
+    session_dir: &Path,
+    pdf: &Path,
+    tools: &PdfTools,
+    keep_amounts: bool,
+) -> Result<Attachment> {
     let name = pdf
         .file_name()
         .context("That is not a file.")?
@@ -98,7 +107,7 @@ picture can be used; ask the person what its fields are.\n",
         );
     } else {
         for (i, page) in pages.iter().enumerate() {
-            let (clean, n) = redact(page);
+            let (clean, n) = redact_with(page, keep_amounts);
             removed += n;
             md.push_str(&format!(
                 "\n## Page {}\n\n```text\n{}\n```\n",
@@ -141,7 +150,7 @@ picture can be used; ask the person what its fields are.\n",
 }
 
 /// A spreadsheet as text: each sheet as comma-separated lines, personal data removed.
-pub(crate) fn spreadsheet_text(path: &Path, name: &str) -> Result<String> {
+pub(crate) fn spreadsheet_text(path: &Path, name: &str, keep_amounts: bool) -> Result<String> {
     use calamine::{open_workbook_auto, Data, Reader};
     let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
     let mut md = format!(
@@ -165,7 +174,7 @@ Personal data the app recognised is replaced by [email], [phone], [amount], [tax
                     .join(",")
             })
             .collect();
-        let (clean, _) = redact(&lines.join("\n"));
+        let (clean, _) = redact_with(&lines.join("\n"), keep_amounts);
         md.push_str(&format!(
             "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
             clean.trim_end()
@@ -190,6 +199,21 @@ const MAX_TEXT: usize = 1_000_000;
 /// data the app recognises; code and pictures are kept as they are; any other file
 /// is named for the assistant but its bytes are not kept.
 pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
+    attach_with(session_dir, file, tools, false)
+}
+
+/// A document added to a project: like `attach`, but amounts stay (see
+/// `redact_personal`).
+pub fn attach_document(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
+    attach_with(session_dir, file, tools, true)
+}
+
+fn attach_with(
+    session_dir: &Path,
+    file: &Path,
+    tools: &PdfTools,
+    keep_amounts: bool,
+) -> Result<Attachment> {
     let name = file
         .file_name()
         .context("That is not a file.")?
@@ -201,7 +225,7 @@ pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attac
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
     if ext == "pdf" {
-        return attach_pdf(session_dir, file, tools);
+        return pdf_text(session_dir, file, tools, keep_amounts);
     }
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
@@ -235,10 +259,10 @@ pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attac
     let safe_name = name.replace(['/', '\\'], "_");
 
     if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods") {
-        return plain(spreadsheet_text(file, &name)?, 0);
+        return plain(spreadsheet_text(file, &name, keep_amounts)?, 0);
     }
     if let Some(text) = office_text(file, &ext) {
-        let (clean, removed) = redact(&text);
+        let (clean, removed) = redact_with(&text, keep_amounts);
         return plain(
             format!(
                 "# {name}\n\nA document the person attached, as text. Personal data the app \
@@ -266,7 +290,7 @@ recognised is replaced by [email], [phone], [amount], [tax id], [bank account] o
                 text.truncate(end);
                 text.push_str("\n[… the rest of the file is left out]");
             }
-            let (clean, removed) = redact(&text);
+            let (clean, removed) = redact_with(&text, keep_amounts);
             let text_file = format!("{FOLDER}/{safe_name}");
             std::fs::write(session_dir.join(&text_file), clean)?;
             Ok(Attachment {
@@ -360,6 +384,16 @@ pub fn mention(attachments: &[Attachment]) -> String {
 /// pieces were removed. Labels, dates and the columns stay, so the report's layout
 /// can still be mapped.
 pub fn redact(text: &str) -> (String, u32) {
+    redact_with(text, false)
+}
+
+/// Like `redact`, but amounts stay: in a document the person adds to a project
+/// (a policy, a price list) they are business rules, not someone's data.
+pub fn redact_personal(text: &str) -> (String, u32) {
+    redact_with(text, true)
+}
+
+fn redact_with(text: &str, keep_amounts: bool) -> (String, u32) {
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let rules = RULES.get_or_init(|| {
         [
@@ -395,6 +429,9 @@ pub fn redact(text: &str) -> (String, u32) {
     let mut out = text.to_string();
     let mut count = 0;
     for (re, by) in rules {
+        if keep_amounts && *by == "[amount]" {
+            continue;
+        }
         let mut n = 0;
         out = re
             .replace_all(&out, |_: &regex::Captures| {
