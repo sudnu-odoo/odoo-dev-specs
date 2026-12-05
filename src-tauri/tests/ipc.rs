@@ -1024,18 +1024,18 @@ fn logging_in_meanwhile_is_seen_at_once() {
 // --- Attachments ---
 
 #[test]
-fn an_attached_report_is_mentioned_to_the_assistant_and_only_pdfs_are_taken() {
+fn an_attached_report_is_mentioned_to_the_assistant_and_any_file_is_taken() {
     let h = harness(true);
     let id = h.new_session();
-    let doc = h.root.join("notes.docx");
-    fs::write(&doc, "x").unwrap();
-    let err = h
+    let notes = h.root.join("notes.txt");
+    fs::write(&notes, "Mail anna@client.com about approvals").unwrap();
+    let attached = h
         .call(
             "attach_file",
-            json!({"project": "Acme", "sessionId": id, "path": doc}),
+            json!({"project": "Acme", "sessionId": id, "path": notes}),
         )
-        .unwrap_err();
-    assert!(err.contains("Only PDF"), "{err}");
+        .unwrap();
+    assert_eq!(attached["textFile"], "attachments/notes.txt");
 
     let attachment = json!({"name": "quotation.pdf", "textFile": "attachments/quotation.md",
         "layoutImage": "attachments/quotation-layout.png", "pages": 2, "removed": 3, "scanned": false});

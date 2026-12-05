@@ -40,7 +40,7 @@ describe("ChatPanel", () => {
   it("attaches a report, shows it, and sends it with the next message", async () => {
     const onAttach = vi.fn(async () => QUOTE);
     const props = setup({ onAttach });
-    await userEvent.click(screen.getByRole("button", { name: "Attach a report (PDF)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Attach a file" }));
     expect(onAttach).toHaveBeenCalled();
     expect(await screen.findByText("quotation.pdf")).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Attached" })).toHaveTextContent("2 pages · 5 items removed");
@@ -52,7 +52,7 @@ describe("ChatPanel", () => {
   it("can take an attachment back, and says when a PDF is a scan", async () => {
     const onAttach = vi.fn(async () => ({ ...QUOTE, scanned: true, removed: 0 }));
     const props = setup({ onAttach });
-    await userEvent.click(screen.getByRole("button", { name: "Attach a report (PDF)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Attach a file" }));
     expect(await screen.findByRole("group", { name: "Attached" })).toHaveTextContent("scan: layout only");
     await userEvent.click(screen.getByRole("button", { name: "Remove quotation.pdf" }));
     await userEvent.type(input(), "hi{Enter}");
@@ -61,7 +61,7 @@ describe("ChatPanel", () => {
 
   it("shows why a file could not be attached", async () => {
     setup({ onAttach: vi.fn(async () => Promise.reject("Only PDF files can be attached for now.")) });
-    await userEvent.click(screen.getByRole("button", { name: "Attach a report (PDF)" }));
+    await userEvent.click(screen.getByRole("button", { name: "Attach a file" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Only PDF files");
   });
 

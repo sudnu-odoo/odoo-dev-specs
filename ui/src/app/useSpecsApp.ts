@@ -281,10 +281,10 @@ export function useSpecsApp() {
     [chat.items, effort, models, refresh, selected, selectedModel, session],
   );
 
-  /** Attach a PDF report; the app removes the personal data it recognises. */
+  /** Attach any file; the app removes the personal data it recognises from its text. */
   const attach = useCallback(async (): Promise<Attachment | null> => {
     if (!selected) return null;
-    const path = await pickFile("Attach a report", [{ name: "PDF", extensions: ["pdf"] }]);
+    const path = await pickFile("Attach a file", []);
     return path ? api.attachFile(selected, path) : null;
   }, [selected]);
 

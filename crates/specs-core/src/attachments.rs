@@ -140,10 +140,192 @@ picture can be used; ask the person what its fields are.\n",
     })
 }
 
-/// What the AI is told about the attachments of a message.
+/// A spreadsheet as text: each sheet as comma-separated lines, personal data removed.
+pub(crate) fn spreadsheet_text(path: &Path, name: &str) -> Result<String> {
+    use calamine::{open_workbook_auto, Data, Reader};
+    let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
+    let mut md = format!(
+        "# {name}\n\nA spreadsheet the person added, each sheet as comma-separated lines. \
+Personal data the app recognised is replaced by [email], [phone], [amount], [tax id], \
+[bank account] or [number].\n"
+    );
+    for sheet in book.sheet_names() {
+        let Ok(range) = book.worksheet_range(&sheet) else {
+            continue;
+        };
+        let lines: Vec<String> = range
+            .rows()
+            .map(|row| {
+                row.iter()
+                    .map(|c| match c {
+                        Data::Empty => String::new(),
+                        other => other.to_string().replace(',', " "),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect();
+        let (clean, _) = redact(&lines.join("\n"));
+        md.push_str(&format!(
+            "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
+            clean.trim_end()
+        ));
+    }
+    Ok(md)
+}
+
+/// Files kept as they are: code and markup (no personal data to look for, and
+/// redacting numbers would change the code).
+const CODE: [&str; 20] = [
+    "py", "js", "ts", "tsx", "jsx", "xml", "html", "htm", "css", "scss", "sql", "rs", "java", "sh",
+    "yml", "yaml", "po", "pot", "svg", "toml",
+];
+/// Pictures the assistant can look at.
+const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+/// Longest text kept from one file.
+const MAX_TEXT: usize = 1_000_000;
+
+/// Attach any file, like Claude Desktop: a PDF, spreadsheet or office document
+/// becomes its text, a text file of any kind is kept, both without the personal
+/// data the app recognises; code and pictures are kept as they are; any other file
+/// is named for the assistant but its bytes are not kept.
+pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
+    let name = file
+        .file_name()
+        .context("That is not a file.")?
+        .to_string_lossy()
+        .into_owned();
+    ensure!(file.is_file(), "That is not a file.");
+    let ext = file
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if ext == "pdf" {
+        return attach_pdf(session_dir, file, tools);
+    }
+    let folder = session_dir.join(FOLDER);
+    std::fs::create_dir_all(&folder)?;
+    let stem = safe_stem(&name);
+    let plain = |kept: String, removed: u32| -> Result<Attachment> {
+        let text_file = format!("{FOLDER}/{stem}.md");
+        std::fs::write(session_dir.join(&text_file), kept)?;
+        Ok(Attachment {
+            name: name.clone(),
+            text_file,
+            layout_image: None,
+            pages: 1,
+            removed,
+            scanned: false,
+        })
+    };
+    let as_is = |target: String| -> Result<Attachment> {
+        let text_file = format!("{FOLDER}/{target}");
+        std::fs::copy(file, session_dir.join(&text_file))
+            .with_context(|| format!("copying {name}"))?;
+        Ok(Attachment {
+            name: name.clone(),
+            text_file,
+            layout_image: None,
+            pages: 1,
+            removed: 0,
+            scanned: false,
+        })
+    };
+    // Kept files keep the name the person knows.
+    let safe_name = name.replace(['/', '\\'], "_");
+
+    if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods") {
+        return plain(spreadsheet_text(file, &name)?, 0);
+    }
+    if let Some(text) = office_text(file, &ext) {
+        let (clean, removed) = redact(&text);
+        return plain(
+            format!(
+                "# {name}\n\nA document the person attached, as text. Personal data the app \
+recognised is replaced by [email], [phone], [amount], [tax id], [bank account] or [number].\n\n{}\n",
+                clean.trim()
+            ),
+            removed,
+        );
+    }
+    if PICTURES.contains(&ext.as_str()) {
+        return as_is(safe_name);
+    }
+    let bytes = std::fs::read(file).with_context(|| format!("reading {name}"))?;
+    let text = (!bytes[..bytes.len().min(8192)].contains(&0))
+        .then(|| String::from_utf8(bytes.clone()).ok())
+        .flatten();
+    match text {
+        Some(_) if CODE.contains(&ext.as_str()) => as_is(safe_name),
+        Some(mut text) => {
+            if text.len() > MAX_TEXT {
+                let mut end = MAX_TEXT;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+                text.push_str("\n[… the rest of the file is left out]");
+            }
+            let (clean, removed) = redact(&text);
+            let text_file = format!("{FOLDER}/{safe_name}");
+            std::fs::write(session_dir.join(&text_file), clean)?;
+            Ok(Attachment {
+                name: name.clone(),
+                text_file,
+                layout_image: None,
+                pages: 1,
+                removed,
+                scanned: false,
+            })
+        }
+        None => plain(
+            format!(
+                "# {name}\n\nA file the person attached ({} KB) that the app cannot read; its \
+content is not kept. Ask the person what it holds if it matters.\n",
+                bytes.len().div_ceil(1024)
+            ),
+            0,
+        ),
+    }
+}
+
+/// The text of a Word, PowerPoint or LibreOffice document, one paragraph a line.
+fn office_text(file: &Path, ext: &str) -> Option<String> {
+    let parts: &[&str] = match ext {
+        "docx" | "docm" => &["word/document.xml"],
+        "pptx" => &["ppt/slides/slide*.xml"],
+        "odt" | "odp" => &["content.xml"],
+        _ => return None,
+    };
+    let mut args: Vec<&std::ffi::OsStr> = vec!["-p".as_ref(), file.as_os_str()];
+    args.extend(parts.iter().map(|p| std::ffi::OsStr::new(*p)));
+    let xml = run(Path::new("unzip"), &args).ok()?;
+    static TAG: OnceLock<Regex> = OnceLock::new();
+    static BREAK: OnceLock<Regex> = OnceLock::new();
+    let breaks = BREAK.get_or_init(|| {
+        Regex::new(r"</(w|a|text):p>|<(w:br|text:line-break)[^>]*/>|</text:h>").unwrap()
+    });
+    let tag = TAG.get_or_init(|| Regex::new(r"<[^>]+>").unwrap());
+    let text = breaks.replace_all(&xml, "\n");
+    let text = text.replace("<w:tab/>", "\t");
+    let text = tag
+        .replace_all(&text, "")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&");
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    Some(lines.join("\n"))
+}
+
+/// What the AI is told about the attachments of a message: PDF reports (to map
+/// onto Odoo's reports, see the guide) apart from other files.
 pub fn mention(attachments: &[Attachment]) -> String {
-    let lines: Vec<String> = attachments
+    let is_report = |a: &&Attachment| a.name.to_lowercase().ends_with(".pdf");
+    let reports: Vec<String> = attachments
         .iter()
+        .filter(is_report)
         .map(|a| {
             let layout = a
                 .layout_image
@@ -153,10 +335,25 @@ pub fn mention(attachments: &[Attachment]) -> String {
             format!("- {}: the text is in {}{layout}", a.name, a.text_file)
         })
         .collect();
-    format!(
-        "[Attached reports, personal data removed:\n{}]",
-        lines.join("\n")
-    )
+    let files: Vec<String> = attachments
+        .iter()
+        .filter(|a| !is_report(a))
+        .map(|a| format!("- {}: {}", a.name, a.text_file))
+        .collect();
+    let mut parts = vec![];
+    if !reports.is_empty() {
+        parts.push(format!(
+            "[Attached reports, personal data removed:\n{}]",
+            reports.join("\n")
+        ));
+    }
+    if !files.is_empty() {
+        parts.push(format!(
+            "[Attached files, personal data removed from their text (read one when the question needs it):\n{}]",
+            files.join("\n")
+        ));
+    }
+    parts.join("\n")
 }
 
 /// Remove the personal data the app can recognise. Returns the text and how many

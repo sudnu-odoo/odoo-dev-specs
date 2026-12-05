@@ -39,27 +39,8 @@ export interface ProjectContextDialogProps {
   onChanged?: () => void;
 }
 
-const FILE_KINDS = [
-  {
-    name: "PDF, spreadsheets, pictures and text",
-    extensions: [
-      "pdf",
-      "xlsx",
-      "xls",
-      "ods",
-      "png",
-      "jpg",
-      "jpeg",
-      "gif",
-      "webp",
-      "md",
-      "txt",
-      "csv",
-      "json",
-      "xml",
-    ],
-  },
-];
+/** Any file, like Claude Desktop. */
+const FILE_KINDS: { name: string; extensions: string[] }[] = [];
 const ZIP = [{ name: "Zip", extensions: ["zip"] }];
 
 type Detail = "instructions" | "files" | "memory" | "studio" | "modules";

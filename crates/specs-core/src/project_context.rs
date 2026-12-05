@@ -31,10 +31,6 @@ const MODULES: &str = "modules";
 const MEMORY: &str = "memory.md";
 const SETTINGS: &str = "project.json";
 const ADDONS: &str = "addons";
-/// Files the AI can read as they are (a PDF is turned into text first).
-const READABLE: [&str; 11] = [
-    "md", "txt", "csv", "json", "xml", "py", "png", "jpg", "jpeg", "gif", "webp",
-];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -384,54 +380,19 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
     )
 }
 
-/// Add a file the AI can read: a PDF becomes its text (personal data removed),
-/// others are copied as they are.
+/// Add any file, as a session attachment is kept: its text without personal
+/// data, a picture or code as it is, any other file only named.
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
-    let name = path
+    let a = crate::attachments::attach(&dir(ws, project)?, path, &Default::default())?;
+    let name = Path::new(&a.text_file)
         .file_name()
-        .context("That is not a file.")?
+        .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    let folder = files_dir(ws, project)?;
-    if ext == "pdf" {
-        let a = crate::attachments::attach_pdf(&dir(ws, project)?, path, &Default::default())?;
-        let name = Path::new(&a.text_file)
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let bytes = fs::metadata(folder.join(&name))
-            .map(|m| m.len())
-            .unwrap_or(0);
-        return Ok(ContextFile { name, bytes });
-    }
-    if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "ods") {
-        let stem = Path::new(&name)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .replace(['/', '\\'], "_");
-        let target = folder.join(format!("{stem}.md"));
-        write_atomic(&target, spreadsheet_text(path, &name)?.as_bytes())?;
-        return Ok(ContextFile {
-            name: format!("{stem}.md"),
-            bytes: fs::metadata(&target)?.len(),
-        });
-    }
-    ensure!(
-        READABLE.contains(&ext.as_str()),
-        "The assistant cannot read .{ext} files. Add a PDF, a picture or a text file (md, txt, csv...)."
-    );
-    let target = folder.join(&name);
-    fs::copy(path, &target).with_context(|| format!("copying {}", path.display()))?;
-    Ok(ContextFile {
-        name,
-        bytes: fs::metadata(&target)?.len(),
-    })
+    let bytes = fs::metadata(files_dir(ws, project)?.join(&name))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    Ok(ContextFile { name, bytes })
 }
 
 pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
@@ -860,40 +821,6 @@ pub fn overview(ws: &Workspace, project: &str) -> Result<ProjectOverview> {
     Ok(ProjectOverview { drawings, files })
 }
 
-/// A spreadsheet as text: each sheet as comma-separated lines, personal data removed.
-fn spreadsheet_text(path: &Path, name: &str) -> Result<String> {
-    use calamine::{open_workbook_auto, Data, Reader};
-    let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
-    let mut md = format!(
-        "# {name}\n\nA spreadsheet the person added, each sheet as comma-separated lines. \
-Personal data the app recognised is replaced by [email], [phone], [amount], [tax id], \
-[bank account] or [number].\n"
-    );
-    for sheet in book.sheet_names() {
-        let Ok(range) = book.worksheet_range(&sheet) else {
-            continue;
-        };
-        let lines: Vec<String> = range
-            .rows()
-            .map(|row| {
-                row.iter()
-                    .map(|c| match c {
-                        Data::Empty => String::new(),
-                        other => other.to_string().replace(',', " "),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",")
-            })
-            .collect();
-        let (clean, _) = crate::attachments::redact(&lines.join("\n"));
-        md.push_str(&format!(
-            "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
-            clean.trim_end()
-        ));
-    }
-    Ok(md)
-}
-
 /// A PDF or spreadsheet kept as text starts with "# <its name>".
 fn shown_name(path: &Path, name: &str) -> String {
     if name.ends_with(".md") {
@@ -903,9 +830,9 @@ fn shown_name(path: &Path, name: &str) -> String {
         {
             if let Some(original) = first.strip_prefix("# ") {
                 let lower = original.to_lowercase();
-                if [".pdf", ".xlsx", ".xls", ".xlsm", ".ods"]
-                    .iter()
-                    .any(|e| lower.ends_with(e))
+                if lower
+                    .rsplit_once('.')
+                    .is_some_and(|(_, ext)| ext != "md" && !ext.contains(' '))
                 {
                     return original.to_string();
                 }

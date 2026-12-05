@@ -84,11 +84,13 @@ fn files_are_added_and_removed() {
 }
 
 #[test]
-fn a_file_type_the_ai_cannot_read_is_refused() {
+fn any_file_can_be_added_like_in_claude_desktop() {
     let (d, ws) = workspace();
     let exe = d.path().join("tool.exe");
-    fs::write(&exe, b"MZ").unwrap();
-    assert!(project_context::add_file(&ws, "Acme", &exe).is_err());
+    fs::write(&exe, [b'M', b'Z', 0, 0, 144]).unwrap();
+    let f = project_context::add_file(&ws, "Acme", &exe).unwrap();
+    let o = project_context::overview(&ws, "Acme").unwrap();
+    assert_eq!(o.files[0].shown, "tool.exe", "{f:?}");
 }
 
 #[test]

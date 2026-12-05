@@ -595,7 +595,7 @@ pub async fn attach_file(
         .session_dir(&project, &session_id)
         .map_err(user_error)?;
     tauri::async_runtime::spawn_blocking(move || {
-        specs_core::attachments::attach_pdf(&dir, &path, &Default::default())
+        specs_core::attachments::attach(&dir, &path, &Default::default())
     })
     .await
     .map_err(|e| e.to_string())?

@@ -194,8 +194,8 @@ export default function ChatPanel({
               <button
                 type="button"
                 className="icon-btn attach-btn"
-                aria-label="Attach a report (PDF)"
-                title="Attach a report (PDF)"
+                aria-label="Attach a file"
+                title="Attach a file"
                 disabled={running || attaching}
                 aria-busy={attaching || undefined}
                 onClick={attach}
