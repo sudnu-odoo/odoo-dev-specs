@@ -98,7 +98,7 @@ describe("ProjectContextDialog", () => {
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "Add instructions" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Instructions" }), "Sells furniture");
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await userEvent.click(screen.getByRole("button", { name: "Save instructions" }));
     expect(a.saveInstructions).toHaveBeenCalledWith("Acme", "Sells furniture");
     expect(await screen.findByRole("button", { name: "Edit instructions" })).toBeTruthy();
   });
@@ -149,7 +149,7 @@ describe("ProjectContextDialog", () => {
     await userEvent.click(within(group).getByRole("button", { name: "Remove telbix_mrp" }));
     expect(a.leaveOutModule).toHaveBeenCalledWith("Acme", "/home/odoo/project", "telbix_mrp");
     await waitFor(() => expect(screen.queryByText("telbix_mrp")).toBeNull());
-    expect(screen.getByText("1 module")).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Project context" })).getByText("1 module")).toBeTruthy();
     await userEvent.click(within(group).getByRole("button", { name: "Remove /home/odoo/project" }));
     expect(a.removeModuleFolder).toHaveBeenCalledWith("Acme", "/home/odoo/project");
   });

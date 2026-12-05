@@ -173,7 +173,7 @@ export default function ProjectContextDialog({
   const remove = (label: string, onClick: () => void) => (
     <button
       type="button"
-      className="icon-btn"
+      className="icon-btn sheet-remove"
       aria-label={`Remove ${label}`}
       title="Remove"
       disabled={busy !== null}
@@ -183,13 +183,44 @@ export default function ProjectContextDialog({
     </button>
   );
 
-  const popup = (title: string, body: ReactNode, footer?: ReactNode) => (
-    <Modal label={title} onClose={() => setDetail(null)} width="560px">
-      <div className="dialog context-detail">
-        <h2>{title}</h2>
-        {body}
+  /**
+   * A window like Claude Desktop's: the title, the window's actions and × on one
+   * line, the content, and a summary or buttons at the bottom.
+   */
+  const popup = ({
+    title,
+    tools,
+    lead,
+    body,
+    foot,
+  }: {
+    title: string;
+    tools?: ReactNode;
+    lead?: string;
+    body: ReactNode;
+    foot?: ReactNode;
+  }) => (
+    <Modal label={title} onClose={() => setDetail(null)} width="790px">
+      <div className="dialog sheet">
+        <div className="sheet-head">
+          <h2>{title}</h2>
+          <div className="sheet-tools">
+            {tools}
+            <button
+              type="button"
+              className="icon-btn sheet-close"
+              aria-label="Close"
+              title="Close"
+              onClick={() => setDetail(null)}
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        </div>
+        {lead && <p className="sheet-lead">{lead}</p>}
+        <div className="sheet-body">{body}</div>
         {busy === "install" && (
-          <p role="status" className="context-hint">
+          <p role="status" className="sheet-note">
             Installing into the project's databases…
           </p>
         )}
@@ -198,149 +229,194 @@ export default function ProjectContextDialog({
             {error}
           </div>
         )}
-        <div className="dialog-actions">
-          {footer}
-          <button type="button" className="btn" onClick={() => setDetail(null)}>
-            Close
-          </button>
-        </div>
+        {foot && <div className="sheet-foot">{foot}</div>}
       </div>
     </Modal>
   );
 
+  const tool = (label: string, onClick: () => void) => (
+    <button type="button" className="sheet-tool" disabled={busy !== null} onClick={onClick}>
+      {label}
+    </button>
+  );
+
+  const item = (key: string, icon: IconName, name: ReactNode, meta: ReactNode, end: ReactNode) => (
+    <li key={key} className="sheet-item">
+      <Icon name={icon} size={18} />
+      <span className="sheet-item-name">{name}</span>
+      {meta && <span className="sheet-item-meta">{meta}</span>}
+      {end}
+    </li>
+  );
+
   const details: Record<Detail, () => ReactNode> = {
     instructions: () =>
-      popup(
-        "Instructions",
-        <textarea
-          className="dialog-input context-instructions"
-          aria-label="Instructions"
-          placeholder="Their business, how they work, words they use…"
-          value={draft}
-          rows={10}
-          autoFocus
-          onChange={(e) => setDraft(e.target.value)}
-        />,
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy !== null || draft === ctx?.instructions}
-          onClick={() =>
-            run("instructions", async () => {
-              await actions.saveInstructions(project, draft);
-              setDetail(null);
-            })
-          }
-        >
-          Save
-        </button>,
-      ),
+      popup({
+        title: "Set project instructions",
+        lead: "What every session of this project should know about the client: their business, how they work, the words they use.",
+        body: (
+          <textarea
+            className="sheet-text"
+            aria-label="Instructions"
+            placeholder="Furniture retailer with two warehouses; they say offer for a quotation…"
+            value={draft}
+            autoFocus
+            onChange={(e) => setDraft(e.target.value)}
+          />
+        ),
+        foot: (
+          <>
+            <button type="button" className="btn btn-quiet" onClick={() => setDetail(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy !== null || draft === ctx?.instructions}
+              onClick={() =>
+                run("instructions", async () => {
+                  await actions.saveInstructions(project, draft);
+                  setDetail(null);
+                })
+              }
+            >
+              Save instructions
+            </button>
+          </>
+        ),
+      }),
     memory: () =>
-      popup(
-        "Memory",
-        <ul className="context-list" aria-label="Memory">
-          {memory.length === 0 && <li className="context-hint">Nothing yet.</li>}
-          {memory.map((line) => (
-            <li key={line}>
-              <span className="context-memory">{line.replace(/^[-*]\s*/, "")}</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Forget ${line.replace(/^[-*]\s*/, "")}`}
-                title="Forget"
-                disabled={busy !== null}
-                onClick={() => run("memory", () => actions.forgetMemory(project, line))}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>,
-      ),
+      popup({
+        title: "Memory",
+        body: (
+          <ul className="sheet-list" aria-label="Memory">
+            {memory.length === 0 && (
+              <li className="sheet-empty">
+                Nothing yet. The assistant adds what it learns about the client.
+              </li>
+            )}
+            {memory.map((line) => {
+              const text = line.replace(/^[-*]\s*/, "");
+              return item(
+                line,
+                "brain",
+                text,
+                null,
+                <button
+                  type="button"
+                  className="icon-btn sheet-remove"
+                  aria-label={`Forget ${text}`}
+                  title="Forget"
+                  disabled={busy !== null}
+                  onClick={() => run("memory", () => actions.forgetMemory(project, line))}
+                >
+                  ×
+                </button>,
+              );
+            })}
+          </ul>
+        ),
+        foot: (
+          <span className="sheet-summary">Written by the assistant · {plural(memory.length, "note")}</span>
+        ),
+      }),
     files: () =>
-      popup(
-        "Files",
-        <ul className="context-list">
-          {ctx?.files.length === 0 && <li className="context-hint">No files yet.</li>}
-          {ctx?.files.map((f) => (
-            <li key={f.name}>
-              <span className="context-name">{f.name}</span>
-              <span className="context-hint">{size(f.bytes)}</span>
-              {remove(f.name, () => run("files", () => actions.removeFile(project, f.name)))}
-            </li>
-          ))}
-        </ul>,
-        <button type="button" className="btn" disabled={busy !== null} onClick={addFile}>
-          Add file
-        </button>,
-      ),
+      popup({
+        title: "Files",
+        tools: tool("Add", addFile),
+        body: (
+          <ul className="sheet-list">
+            {ctx?.files.length === 0 && <li className="sheet-empty">No files yet.</li>}
+            {ctx?.files.map((f) =>
+              item(
+                f.name,
+                "files",
+                f.name,
+                size(f.bytes),
+                remove(f.name, () => run("files", () => actions.removeFile(project, f.name))),
+              ),
+            )}
+          </ul>
+        ),
+        foot: <span className="sheet-summary">{plural(ctx?.files.length ?? 0, "file")}</span>,
+      }),
     studio: () =>
-      popup(
-        "Studio",
-        <ul className="context-list">
-          {studio.length === 0 && <li className="context-hint">No Studio export yet.</li>}
-          {studio.map((m) => (
-            <li key={m.name}>
-              <span className="context-name">{m.name}</span>
-              {m.removedRecords > 0 && (
-                <span className="context-hint">{plural(m.removedRecords, "record")} left out</span>
-              )}
-              {remove(m.name, () => run("studio", () => actions.removeModule(project, m.name)))}
-            </li>
-          ))}
-        </ul>,
-        <button type="button" className="btn" disabled={busy !== null} onClick={importStudio}>
-          {studio.length ? "Replace" : "Import"}
-        </button>,
-      ),
+      popup({
+        title: "Studio",
+        tools: tool(studio.length ? "Replace" : "Import", importStudio),
+        body: (
+          <ul className="sheet-list">
+            {studio.length === 0 && <li className="sheet-empty">No Studio export yet.</li>}
+            {studio.map((m) =>
+              item(
+                m.name,
+                "wand",
+                m.name,
+                m.removedRecords > 0 ? `${plural(m.removedRecords, "record")} left out` : null,
+                remove(m.name, () => run("studio", () => actions.removeModule(project, m.name))),
+              ),
+            )}
+          </ul>
+        ),
+      }),
     modules: () =>
-      popup(
-        "Custom modules",
-        <div className="module-groups">
-          {moduleCount === 0 && folders.length === 0 && <p className="context-hint">No modules yet.</p>}
-          {folders.map((f) => (
-            <section key={f.path} className="module-group" aria-label={f.path}>
-              <div className="module-group-head">
-                <span className="context-path" title={f.path}>
-                  {f.path}
-                </span>
-                {remove(f.path, () => run("modules", () => actions.removeModuleFolder(project, f.path)))}
-              </div>
-              <ul className="context-list">
-                {f.modules.map((m) => (
-                  <li key={m}>
-                    <span className="context-name">{m}</span>
-                    {remove(m, () => run("modules", () => actions.leaveOutModule(project, f.path, m)))}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
-          {uploaded.length > 0 && (
-            <section className="module-group" aria-label="Uploaded">
-              <div className="module-group-head">
-                <span className="context-path">Uploaded</span>
-              </div>
-              <ul className="context-list">
-                {uploaded.map((m) => (
-                  <li key={m.name}>
-                    <span className="context-name">{m.name}</span>
-                    {remove(m.name, () => run("modules", () => actions.removeModule(project, m.name)))}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-        </div>,
-        <>
-          <button type="button" className="btn" disabled={busy !== null} onClick={uploadZip}>
-            Upload zip
-          </button>
-          <button type="button" className="btn" disabled={busy !== null} onClick={addFolder}>
-            Add folder
-          </button>
-        </>,
-      ),
+      popup({
+        title: "Custom modules",
+        tools: (
+          <>
+            {tool("Upload zip", uploadZip)}
+            {tool("Add folder", addFolder)}
+          </>
+        ),
+        body: (
+          <div className="module-groups">
+            {moduleCount === 0 && folders.length === 0 && <p className="sheet-empty">No modules yet.</p>}
+            {folders.map((f) => (
+              <section key={f.path} className="module-group" aria-label={f.path}>
+                <div className="sheet-item module-group-head">
+                  <Icon name="folder" size={18} />
+                  <span className="sheet-item-name context-path" title={f.path}>
+                    {f.path}
+                  </span>
+                  <span className="sheet-item-meta">{plural(f.modules.length, "module")}</span>
+                  {remove(f.path, () => run("modules", () => actions.removeModuleFolder(project, f.path)))}
+                </div>
+                <ul className="sheet-list nested">
+                  {f.modules.map((m) =>
+                    item(
+                      m,
+                      "code",
+                      m,
+                      null,
+                      remove(m, () => run("modules", () => actions.leaveOutModule(project, f.path, m))),
+                    ),
+                  )}
+                </ul>
+              </section>
+            ))}
+            {uploaded.length > 0 && (
+              <section className="module-group" aria-label="Uploaded">
+                <div className="sheet-item module-group-head">
+                  <Icon name="files" size={18} />
+                  <span className="sheet-item-name context-path">Uploaded</span>
+                </div>
+                <ul className="sheet-list nested">
+                  {uploaded.map((m) =>
+                    item(
+                      m.name,
+                      "code",
+                      m.name,
+                      null,
+                      remove(m.name, () => run("modules", () => actions.removeModule(project, m.name))),
+                    ),
+                  )}
+                </ul>
+              </section>
+            )}
+          </div>
+        ),
+        foot: <span className="sheet-summary">{plural(moduleCount, "module")}</span>,
+      }),
   };
 
   const content = (

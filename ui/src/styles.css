@@ -2785,10 +2785,31 @@ dialog.modal:focus {
   padding: 0;
 }
 .context-row {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
-  border-bottom: 1px solid var(--border);
+  margin: 0 -12px;
+  padding: 0 12px;
+  border-radius: 10px;
+  transition: background 0.15s;
+}
+/* The line between rows, hidden around the row under the pointer. */
+.context-row + .context-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  border-top: 1px solid var(--border);
+  transition: opacity 0.15s;
+}
+.context-row:hover {
+  background: var(--hover, rgb(127 127 127 / 0.1));
+}
+.context-row:hover::before,
+.context-row:hover + .context-row::before {
+  opacity: 0;
 }
 .context-row-main {
   flex: 1;
@@ -2829,11 +2850,7 @@ dialog.modal:focus {
   padding: 4px 8px;
   cursor: pointer;
 }
-.context-row-main:hover .context-row-label,
-.context-row-action:hover:not(:disabled) {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
+
 .context-row-action:disabled {
   color: var(--muted);
   cursor: default;
@@ -2925,4 +2942,152 @@ dialog.modal:focus {
 .project-databases-add .dialog-input {
   width: auto;
   min-width: 220px;
+}
+
+/* Windows like Claude Desktop's: title, actions and × on one line */
+.dialog.sheet {
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+  max-height: min(80vh, 760px);
+  padding: 18px 20px 16px;
+  border-radius: 14px;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.sheet-head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.sheet-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.sheet-tool {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.sheet-tool:hover:not(:disabled),
+.sheet-close:hover {
+  background: var(--hover, rgb(127 127 127 / 0.12));
+}
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text);
+}
+.sheet-lead {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.sheet-text {
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+}
+.sheet-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.sheet-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sheet-list.nested {
+  padding-left: 28px;
+}
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.sheet-list .sheet-item:hover,
+.module-group-head:hover {
+  background: var(--hover, rgb(127 127 127 / 0.1));
+}
+.sheet-item > .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.sheet-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sheet-item-meta {
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+/* The remove button shows on the row under the pointer. */
+.sheet-remove {
+  opacity: 0;
+}
+.sheet-item:hover .sheet-remove,
+.sheet-remove:focus-visible {
+  opacity: 1;
+}
+.sheet-empty {
+  padding: 12px 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.sheet-note {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.sheet-foot .sheet-summary {
+  margin-right: auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.btn-quiet {
+  border-color: transparent;
+  background: var(--hover, rgb(127 127 127 / 0.14));
+}
+.module-group-head {
+  border-bottom: 0;
+  padding-bottom: 4px;
 }
