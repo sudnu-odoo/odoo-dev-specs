@@ -2,12 +2,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Modal from "./Modal";
 import DrawingThumb from "./DrawingThumb";
 import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
+import ProjectDatabases, { type ProjectDatabaseActions } from "./ProjectDatabases";
 import type { ProjectInfo, SessionRef } from "../lib/types";
 import type { ProjectOverview } from "../lib/bindings/ProjectOverview";
 import type { ProjectFile } from "../lib/bindings/ProjectFile";
 import type { FileContent } from "../lib/bindings/FileContent";
 
-export interface ProjectPageActions extends ProjectContextActions {
+export interface ProjectPageActions extends ProjectContextActions, ProjectDatabaseActions {
   overview: (project: string) => Promise<ProjectOverview>;
   openFile: (project: string, sessionId: string | null, name: string) => Promise<FileContent>;
   loadScene: (ref: SessionRef) => Promise<string>;
@@ -18,9 +19,11 @@ export interface ProjectPageProps {
   actions: ProjectPageActions;
   onOpenSession: (ref: SessionRef) => void;
   onNewSession: (project: string) => void;
+  defaultVersion?: string;
+  versions?: string[];
 }
 
-type Tab = "sessions" | "drawings" | "files";
+type Tab = "sessions" | "drawings" | "files" | "databases";
 
 function when(ms: number): string {
   return new Date(ms).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
@@ -31,7 +34,14 @@ function when(ms: number): string {
  * every drawing, every file (the project's and each session's), and on the side
  * the context every session reads.
  */
-export default function ProjectPage({ project, actions, onOpenSession, onNewSession }: ProjectPageProps) {
+export default function ProjectPage({
+  project,
+  actions,
+  onOpenSession,
+  onNewSession,
+  defaultVersion = "19.0",
+  versions,
+}: ProjectPageProps) {
   const name = project.name;
   const [tab, setTab] = useState<Tab>("sessions");
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
@@ -41,11 +51,18 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
     error?: string;
   } | null>(null);
 
+  // The project's databases, and a counter that makes the side panel load again.
+  const [databases, setDatabases] = useState<string[]>([]);
+  const [contextAt, setContextAt] = useState(0);
   const refresh = useCallback(() => {
     actions
       .overview(name)
       .then(setOverview)
       .catch(() => setOverview({ drawings: [], files: [] }));
+    actions
+      .load(name)
+      .then((c) => setDatabases(c.databases))
+      .catch(() => setDatabases([]));
   }, [actions, name]);
   useEffect(refresh, [refresh, project.sessions.length]);
 
@@ -70,7 +87,7 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
     const el = tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]');
     if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth });
   }, [tab, sessions.length, drawings.length, files.length]);
-  const order: Tab[] = ["sessions", "drawings", "files"];
+  const order: Tab[] = ["sessions", "drawings", "databases", "files"];
   const choose = (next: Tab) => {
     setFrom(order.indexOf(next) < order.indexOf(tab) ? "left" : "right");
     setTab(next);
@@ -79,6 +96,7 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
   const tabs: [Tab, string, number][] = [
     ["sessions", "Sessions", sessions.length],
     ["drawings", "Drawings", drawings.length],
+    ["databases", "Databases", databases.length],
     ["files", "Files", files.length],
   ];
 
@@ -148,6 +166,20 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
             </div>
           )}
 
+          {tab === "databases" && (
+            <ProjectDatabases
+              project={name}
+              linked={databases}
+              actions={actions}
+              defaultVersion={defaultVersion}
+              versions={versions}
+              onChanged={() => {
+                refresh();
+                setContextAt((n) => n + 1);
+              }}
+            />
+          )}
+
           {tab === "files" && (
             <ul className="project-list" aria-label="Files">
               {overview && files.length === 0 && <p className="context-hint">No files yet.</p>}
@@ -166,6 +198,7 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
 
       <aside className="project-side" aria-label="Project context">
         <ProjectContextDialog
+          key={contextAt}
           project={name}
           actions={actions}
           onClose={() => {}}

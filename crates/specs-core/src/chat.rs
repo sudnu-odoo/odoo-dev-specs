@@ -91,6 +91,10 @@ pub async fn send_message(
 
     // The AI is told where the client's Odoo runs with every message, so a change
     // of hosting during a session reaches it; the chat keeps only what was typed.
+    // The assistant reads the client's linked modules from up-to-date copies.
+    if !project.trim().is_empty() {
+        let _ = crate::project_context::addons(workspace, project);
+    }
     let text = &with_project(
         &with_hosting(text, meta.hosting.as_deref(), meta.version.as_deref()),
         crate::project_context::prompt(workspace, project).as_deref(),

@@ -289,15 +289,6 @@ fn custom_modules_remember_where_they_came_from_even_without_python() {
 }
 
 #[test]
-fn a_zip_is_not_a_folder_of_modules() {
-    let (d, ws) = workspace();
-    let zip = studio_zip(d.path());
-    if zip.extension().is_some_and(|e| e == "zip") {
-        assert!(project_context::import_modules(&ws, "Acme", &zip).is_err());
-    }
-}
-
-#[test]
 fn each_project_has_its_own_memory_the_ai_may_write() {
     let (_d, ws) = workspace();
     ws.create_project("Other").unwrap();
@@ -318,17 +309,101 @@ fn each_project_has_its_own_memory_the_ai_may_write() {
 }
 
 #[test]
-fn a_project_keeps_its_database() {
-    let (_d, ws) = workspace();
-    assert_eq!(project_context::read(&ws, "Acme").unwrap().database, None);
-    project_context::set_database(&ws, "Acme", Some("specs_acme")).unwrap();
+fn a_folder_of_modules_is_linked_not_copied_and_each_module_can_be_left_out() {
+    let (d, ws) = workspace();
+    let repo = custom_repo(d.path(), &["telbix_barcode", "telbix_mrp"]);
+    let folder = project_context::add_module_folder(&ws, "Acme", &repo).unwrap();
+    assert_eq!(folder.path, repo.display().to_string());
+    assert_eq!(folder.modules, ["telbix_barcode", "telbix_mrp"]);
+    // A module added to the repository later is seen.
+    let late = repo.join("telbix_sale");
+    fs::create_dir_all(&late).unwrap();
+    fs::write(late.join("__manifest__.py"), "{}").unwrap();
+    let ctx = project_context::read(&ws, "Acme").unwrap();
     assert_eq!(
-        project_context::read(&ws, "Acme")
-            .unwrap()
-            .database
-            .as_deref(),
-        Some("specs_acme")
+        ctx.module_folders[0].modules,
+        ["telbix_barcode", "telbix_mrp", "telbix_sale"]
     );
-    project_context::set_database(&ws, "Acme", None).unwrap();
-    assert_eq!(project_context::read(&ws, "Acme").unwrap().database, None);
+    project_context::leave_out_module(&ws, "Acme", &folder.path, "telbix_mrp").unwrap();
+    let ctx = project_context::read(&ws, "Acme").unwrap();
+    assert_eq!(
+        ctx.module_folders[0].modules,
+        ["telbix_barcode", "telbix_sale"]
+    );
+    assert!(
+        repo.join("telbix_mrp").is_dir(),
+        "never deleted from the disk"
+    );
+    project_context::remove_module_folder(&ws, "Acme", &folder.path).unwrap();
+    assert!(project_context::read(&ws, "Acme")
+        .unwrap()
+        .module_folders
+        .is_empty());
+}
+
+#[test]
+fn a_folder_without_modules_cannot_be_linked() {
+    let (d, ws) = workspace();
+    fs::create_dir_all(d.path().join("empty")).unwrap();
+    assert!(project_context::add_module_folder(&ws, "Acme", &d.path().join("empty")).is_err());
+}
+
+#[test]
+fn modules_are_installed_from_a_copy_without_customer_records() {
+    let (d, ws) = workspace();
+    let repo = d.path().join("repo");
+    let m = repo.join("acme_partner");
+    fs::create_dir_all(m.join("data")).unwrap();
+    fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
+    fs::write(m.join("data/data.xml"), STUDIO_DATA).unwrap();
+    project_context::add_module_folder(&ws, "Acme", &repo).unwrap();
+    let addons = project_context::addons(&ws, "Acme").unwrap();
+    assert_eq!(addons.modules, ["acme_partner"]);
+    let copy = addons
+        .folders
+        .iter()
+        .map(|f| f.join("acme_partner/data/data.xml"))
+        .find(|p| p.is_file())
+        .expect("a copy on the addons path");
+    let xml = fs::read_to_string(copy).unwrap();
+    assert!(
+        xml.contains("x_studio_credit_hold") && !xml.contains("Real Customer"),
+        "{xml}"
+    );
+    assert!(
+        !addons.folders.contains(&repo),
+        "never the client's folder itself"
+    );
+}
+
+#[test]
+fn a_project_has_several_databases() {
+    let (_d, ws) = workspace();
+    assert!(project_context::read(&ws, "Acme")
+        .unwrap()
+        .databases
+        .is_empty());
+    project_context::link_database(&ws, "Acme", "specs_acme").unwrap();
+    project_context::link_database(&ws, "Acme", "specs_acme_copy").unwrap();
+    project_context::link_database(&ws, "Acme", "specs_acme").unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme").unwrap().databases,
+        ["specs_acme", "specs_acme_copy"]
+    );
+    project_context::unlink_database(&ws, "Acme", "specs_acme").unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme").unwrap().databases,
+        ["specs_acme_copy"]
+    );
+}
+
+#[test]
+fn a_line_of_memory_can_be_forgotten() {
+    let (_d, ws) = workspace();
+    project_context::set_memory(&ws, "Acme", "- One warehouse.\n- They say offer.").unwrap();
+    project_context::forget_memory(&ws, "Acme", "- One warehouse.").unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme").unwrap().memory,
+        "- They say offer."
+    );
 }

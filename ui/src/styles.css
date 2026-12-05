@@ -2854,3 +2854,61 @@ dialog.modal:focus {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Custom modules: one group per linked folder, its path at the top */
+.module-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.module-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.module-group-head .context-path {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.module-group .context-list li {
+  padding-left: 12px;
+}
+.context-memory {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The project's databases */
+.database-row {
+  cursor: default;
+}
+.database-row:hover {
+  background: none;
+}
+.database-row .context-name {
+  flex: 1;
+}
+.db-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--border);
+}
+.db-dot.running {
+  background: #3fb950;
+}
+.project-databases-add {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.project-databases-add .dialog-input {
+  width: auto;
+  min-width: 220px;
+}

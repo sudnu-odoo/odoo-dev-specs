@@ -4,23 +4,26 @@ import { Icon, type IconName } from "./Icon";
 import type { ProjectContext } from "../lib/bindings/ProjectContext";
 import type { ContextFile } from "../lib/bindings/ContextFile";
 import type { ContextModule } from "../lib/bindings/ContextModule";
-import type { DatabaseInfo } from "../lib/bindings/DatabaseInfo";
+import type { ModuleFolder } from "../lib/bindings/ModuleFolder";
 
 export interface ProjectContextActions {
   load: (project: string) => Promise<ProjectContext>;
   saveInstructions: (project: string, text: string) => Promise<void>;
-  saveMemory: (project: string, text: string) => Promise<void>;
+  /** The assistant writes the memory; people can only forget a line. */
+  forgetMemory: (project: string, line: string) => Promise<void>;
   addFile: (project: string, path: string) => Promise<ContextFile>;
   removeFile: (project: string, name: string) => Promise<void>;
   /** The client's Studio export; replaces the previous one. */
   importStudio: (project: string, path: string) => Promise<ContextModule[]>;
-  /** A folder of the client's custom modules, added to those there. */
+  /** Modules in a zip (Odoo Online), copied. */
   importModules: (project: string, path: string) => Promise<ContextModule[]>;
   removeModule: (project: string, name: string) => Promise<void>;
-  listDatabases: () => Promise<DatabaseInfo[]>;
-  setDatabase: (project: string, database: string | null) => Promise<void>;
-  /** Start the database and open it in the browser. */
-  openDatabase: (name: string) => Promise<void>;
+  /** A folder of the client's modules (Odoo.sh), linked where it is. */
+  addModuleFolder: (project: string, path: string) => Promise<ModuleFolder>;
+  removeModuleFolder: (project: string, path: string) => Promise<void>;
+  leaveOutModule: (project: string, path: string, module: string) => Promise<void>;
+  /** Install the project's modules into its databases. */
+  installModules: (project: string) => Promise<void>;
   /** Ask for a file of these kinds; null when cancelled. */
   pickFile: (title: string, kinds: { name: string; extensions: string[] }[]) => Promise<string | null>;
   pickFolder: (title: string) => Promise<string | null>;
@@ -57,8 +60,9 @@ const FILE_KINDS = [
     ],
   },
 ];
+const ZIP = [{ name: "Zip", extensions: ["zip"] }];
 
-type Detail = "instructions" | "files" | "memory" | "studio" | "modules" | "database";
+type Detail = "instructions" | "files" | "memory" | "studio" | "modules";
 
 function size(bytes: number): string {
   const n = Number(bytes);
@@ -83,7 +87,6 @@ export default function ProjectContextDialog({
   const [ctx, setCtx] = useState<ProjectContext | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState("");
-  const [databases, setDatabases] = useState<DatabaseInfo[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -113,15 +116,21 @@ export default function ProjectContextDialog({
     }
   }
 
+  /** After the modules change: install them into the project's databases. */
+  async function changeModules(label: string, work: () => Promise<void>) {
+    await run(label, async () => {
+      await work();
+      const now = await actions.load(project);
+      if (now.databases.length === 0) return;
+      setCtx(now);
+      setBusy("install");
+      await actions.installModules(project);
+    });
+  }
+
   function show(d: Detail) {
     setError(null);
     if (d === "instructions") setDraft(ctx?.instructions ?? "");
-    if (d === "memory") setDraft(ctx?.memory ?? "");
-    if (d === "database")
-      actions
-        .listDatabases()
-        .then(setDatabases)
-        .catch((e) => setError(String(e)));
     setDetail(d);
   }
 
@@ -135,18 +144,24 @@ export default function ProjectContextDialog({
     if (path) await run("files", async () => void (await actions.addFile(project, path)));
   };
   const importStudio = async () => {
-    const path = await actions.pickFile("Studio export", [{ name: "Studio export", extensions: ["zip"] }]);
-    if (path) await run("studio", async () => imported(await actions.importStudio(project, path)));
+    const path = await actions.pickFile("Studio export", ZIP);
+    if (path) await changeModules("studio", async () => imported(await actions.importStudio(project, path)));
   };
-  const addModules = async () => {
+  const addFolder = async () => {
     const path = await actions.pickFolder("Folder of the client's modules");
-    if (path) await run("modules", async () => imported(await actions.importModules(project, path)));
+    if (path) await changeModules("modules", async () => void (await actions.addModuleFolder(project, path)));
   };
-  const openDatabase = (name: string) => run("open", () => actions.openDatabase(name));
+  const uploadZip = async () => {
+    const path = await actions.pickFile("Modules (.zip)", ZIP);
+    if (path)
+      await changeModules("modules", async () => imported(await actions.importModules(project, path)));
+  };
 
   const studio = ctx?.modules.filter((m) => m.source === "studio") ?? [];
-  const modules = ctx?.modules.filter((m) => m.source === "module") ?? [];
-  const memoryLines = ctx?.memory.split("\n").filter((l) => l.trim()).length ?? 0;
+  const uploaded = ctx?.modules.filter((m) => m.source === "module") ?? [];
+  const folders = ctx?.moduleFolders ?? [];
+  const moduleCount = uploaded.length + folders.reduce((n, f) => n + f.modules.length, 0);
+  const memory = ctx?.memory.split("\n").filter((l) => l.trim()) ?? [];
 
   const row = (
     d: Detail,
@@ -183,16 +198,20 @@ export default function ProjectContextDialog({
       disabled={busy !== null}
       onClick={onClick}
     >
-      <Icon name="trash" size={14} />
+      ×
     </button>
   );
 
-  const database = databases.find((d) => d.name === ctx?.database);
   const popup = (title: string, body: ReactNode, footer?: ReactNode) => (
     <Modal label={title} onClose={() => setDetail(null)} width="560px">
       <div className="dialog context-detail">
         <h2>{title}</h2>
         {body}
+        {busy === "install" && (
+          <p role="status" className="context-hint">
+            Installing into the project's databases…
+          </p>
+        )}
         {error && (
           <div role="alert" className="dialog-error">
             {error}
@@ -238,27 +257,24 @@ export default function ProjectContextDialog({
     memory: () =>
       popup(
         "Memory",
-        <textarea
-          className="dialog-input context-instructions"
-          aria-label="Memory"
-          placeholder="Nothing yet. The assistant adds what it learns about the client here."
-          value={draft}
-          rows={12}
-          onChange={(e) => setDraft(e.target.value)}
-        />,
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy !== null || draft === ctx?.memory}
-          onClick={() =>
-            run("memory", async () => {
-              await actions.saveMemory(project, draft);
-              setDetail(null);
-            })
-          }
-        >
-          Save
-        </button>,
+        <ul className="context-list" aria-label="Memory">
+          {memory.length === 0 && <li className="context-hint">Nothing yet.</li>}
+          {memory.map((line) => (
+            <li key={line}>
+              <span className="context-memory">{line.replace(/^[-*]\s*/, "")}</span>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Forget ${line.replace(/^[-*]\s*/, "")}`}
+                title="Forget"
+                disabled={busy !== null}
+                onClick={() => run("memory", () => actions.forgetMemory(project, line))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>,
       ),
     files: () =>
       popup(
@@ -299,55 +315,50 @@ export default function ProjectContextDialog({
     modules: () =>
       popup(
         "Custom modules",
-        <ul className="context-list">
-          {modules.length === 0 && <li className="context-hint">No modules yet.</li>}
-          {modules.map((m) => (
-            <li key={m.name}>
-              <span className="context-module">
-                <span className="context-name">{m.name}</span>
-                {m.path && (
-                  <span className="context-path" title={m.path}>
-                    {m.path}
-                  </span>
-                )}
-              </span>
-              {remove(m.name, () => run("modules", () => actions.removeModule(project, m.name)))}
-            </li>
+        <div className="module-groups">
+          {moduleCount === 0 && folders.length === 0 && <p className="context-hint">No modules yet.</p>}
+          {folders.map((f) => (
+            <section key={f.path} className="module-group" aria-label={f.path}>
+              <div className="module-group-head">
+                <span className="context-path" title={f.path}>
+                  {f.path}
+                </span>
+                {remove(f.path, () => run("modules", () => actions.removeModuleFolder(project, f.path)))}
+              </div>
+              <ul className="context-list">
+                {f.modules.map((m) => (
+                  <li key={m}>
+                    <span className="context-name">{m}</span>
+                    {remove(m, () => run("modules", () => actions.leaveOutModule(project, f.path, m)))}
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>,
-        <button type="button" className="btn" disabled={busy !== null} onClick={addModules}>
-          Add modules
-        </button>,
-      ),
-    database: () =>
-      popup(
-        "Database",
-        <select
-          className="dialog-input"
-          aria-label="Database"
-          value={ctx?.database ?? ""}
-          disabled={busy !== null}
-          onChange={(e) => run("database", () => actions.setDatabase(project, e.target.value || null))}
-        >
-          <option value="">None</option>
-          {databases
-            .filter((d) => !d.auto || d.name === ctx?.database)
-            .map((d) => (
-              <option key={d.name} value={d.name}>
-                {d.label} · {d.version}
-              </option>
-            ))}
-        </select>,
-        ctx?.database && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy !== null}
-            onClick={() => openDatabase(ctx.database!)}
-          >
-            {busy === "open" ? "Starting…" : "Open"}
+          {uploaded.length > 0 && (
+            <section className="module-group" aria-label="Uploaded">
+              <div className="module-group-head">
+                <span className="context-path">Uploaded</span>
+              </div>
+              <ul className="context-list">
+                {uploaded.map((m) => (
+                  <li key={m.name}>
+                    <span className="context-name">{m.name}</span>
+                    {remove(m.name, () => run("modules", () => actions.removeModule(project, m.name)))}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>,
+        <>
+          <button type="button" className="btn" disabled={busy !== null} onClick={uploadZip}>
+            Upload zip
           </button>
-        ),
+          <button type="button" className="btn" disabled={busy !== null} onClick={addFolder}>
+            Add folder
+          </button>
+        </>,
       ),
   };
 
@@ -365,7 +376,7 @@ export default function ProjectContextDialog({
           "Add",
           addFile,
         )}
-        {row("memory", "brain", "Memory", memoryLines ? plural(memoryLines, "note") : null, "View", () =>
+        {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null, "View", () =>
           show("memory"),
         )}
         {row(
@@ -380,19 +391,16 @@ export default function ProjectContextDialog({
           "modules",
           "code",
           "Custom modules",
-          modules.length ? plural(modules.length, "module") : null,
+          moduleCount ? plural(moduleCount, "module") : null,
           "Add",
-          addModules,
-        )}
-        {row(
-          "database",
-          "database",
-          "Database",
-          ctx?.database ? (database?.label ?? ctx.database) : null,
-          ctx?.database ? "Open" : "Choose",
-          () => (ctx?.database ? openDatabase(ctx.database) : show("database")),
+          () => show("modules"),
         )}
       </ul>
+      {busy === "install" && !detail && (
+        <p role="status" className="context-hint">
+          Installing into the project's databases…
+        </p>
+      )}
       {note && (
         <p role="status" className="context-hint">
           {note}
@@ -406,12 +414,6 @@ export default function ProjectContextDialog({
       {detail && details[detail]()}
     </>
   );
-
-  // The database's label is shown in its row.
-  useEffect(() => {
-    if (ctx?.database && !databases.length) actions.listDatabases().then(setDatabases, () => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ctx?.database]);
 
   if (embedded) return <div className="project-context-side">{content}</div>;
   return (

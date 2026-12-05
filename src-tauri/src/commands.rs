@@ -282,23 +282,77 @@ pub async fn import_project_studio(
     .map_err(user_error)
 }
 
+/// Remove one line of the project's memory (the assistant writes it).
 #[tauri::command]
-pub fn set_project_memory(
+pub fn forget_project_memory(
     state: State<'_, AppState>,
     project: String,
-    text: String,
+    line: String,
 ) -> CmdResult<()> {
-    specs_core::project_context::set_memory(&state.workspace, &project, &text).map_err(user_error)
+    specs_core::project_context::forget_memory(&state.workspace, &project, &line)
+        .map_err(user_error)
 }
 
 #[tauri::command]
-pub fn set_project_database(
+pub fn link_project_database(
     state: State<'_, AppState>,
     project: String,
-    database: Option<String>,
+    database: String,
 ) -> CmdResult<()> {
-    specs_core::project_context::set_database(&state.workspace, &project, database.as_deref())
+    specs_core::project_context::link_database(&state.workspace, &project, &database)
         .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn unlink_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: String,
+) -> CmdResult<()> {
+    specs_core::project_context::unlink_database(&state.workspace, &project, &database)
+        .map_err(user_error)
+}
+
+/// Link a folder of the client's modules (an Odoo.sh repository).
+#[tauri::command]
+pub fn add_project_module_folder(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<specs_core::project_context::ModuleFolder> {
+    specs_core::project_context::add_module_folder(&state.workspace, &project, &path)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn remove_project_module_folder(
+    state: State<'_, AppState>,
+    project: String,
+    path: String,
+) -> CmdResult<()> {
+    specs_core::project_context::remove_module_folder(&state.workspace, &project, &path)
+        .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn leave_out_project_module(
+    state: State<'_, AppState>,
+    project: String,
+    path: String,
+    module: String,
+) -> CmdResult<()> {
+    specs_core::project_context::leave_out_module(&state.workspace, &project, &path, &module)
+        .map_err(user_error)
+}
+
+/// Install the project's modules into each of its databases (can take minutes).
+#[tauri::command]
+pub async fn install_project_modules(state: State<'_, AppState>, project: String) -> CmdResult<()> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        specs_core::project_context::install(&ws, &project, o)
+    })
+    .await
 }
 
 /// A project's page: every session's drawing and every file.
@@ -800,8 +854,13 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             pin_project,
             project_context,
             import_project_studio,
-            set_project_memory,
-            set_project_database,
+            forget_project_memory,
+            link_project_database,
+            unlink_project_database,
+            add_project_module_folder,
+            remove_project_module_folder,
+            leave_out_project_module,
+            install_project_modules,
             set_project_instructions,
             add_project_file,
             remove_project_file,

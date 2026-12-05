@@ -12,8 +12,14 @@ function actions(start: ProjectContext): ProjectContextActions & { ctx: ProjectC
     saveInstructions: vi.fn(async (_p: string, text: string) => {
       a.ctx = { ...a.ctx, instructions: text };
     }),
-    saveMemory: vi.fn(async (_p: string, text: string) => {
-      a.ctx = { ...a.ctx, memory: text };
+    forgetMemory: vi.fn(async (_p: string, line: string) => {
+      a.ctx = {
+        ...a.ctx,
+        memory: a.ctx.memory
+          .split("\n")
+          .filter((l) => l !== line)
+          .join("\n"),
+      };
     }),
     addFile: vi.fn(async () => {
       const f = { name: "notes.md", bytes: 2048 };
@@ -34,33 +40,44 @@ function actions(start: ProjectContext): ProjectContextActions & { ctx: ProjectC
       return [m];
     }),
     importModules: vi.fn(async () => {
-      const m: ContextModule = {
-        name: "acme_sale",
-        source: "module",
-        removedRecords: 0,
-        path: "/home/u/repo/acme_sale",
-      };
+      const m: ContextModule = { name: "acme_online", source: "module", removedRecords: 0, path: null };
       a.ctx = { ...a.ctx, modules: [...a.ctx.modules, m] };
       return [m];
     }),
     removeModule: vi.fn(async (_p: string, name: string) => {
       a.ctx = { ...a.ctx, modules: a.ctx.modules.filter((m) => m.name !== name) };
     }),
-    listDatabases: vi.fn(async () => [
-      { name: "specs_acme", label: "Acme test", version: "19.0", auto: false },
-      { name: "specs_auto", label: "Auto", version: "19.0", auto: true },
-    ]),
-    setDatabase: vi.fn(async (_p: string, database: string | null) => {
-      a.ctx = { ...a.ctx, database };
+    addModuleFolder: vi.fn(async (_p: string, path: string) => {
+      const f = { path, modules: ["telbix_barcode", "telbix_mrp"] };
+      a.ctx = { ...a.ctx, moduleFolders: [...a.ctx.moduleFolders, f] };
+      return f;
     }),
-    openDatabase: vi.fn(async () => {}),
-    pickFile: vi.fn(async () => "/home/u/file"),
-    pickFolder: vi.fn(async () => "/home/u/repo"),
+    removeModuleFolder: vi.fn(async (_p: string, path: string) => {
+      a.ctx = { ...a.ctx, moduleFolders: a.ctx.moduleFolders.filter((f) => f.path !== path) };
+    }),
+    leaveOutModule: vi.fn(async (_p: string, path: string, module: string) => {
+      a.ctx = {
+        ...a.ctx,
+        moduleFolders: a.ctx.moduleFolders.map((f) =>
+          f.path === path ? { ...f, modules: f.modules.filter((m) => m !== module) } : f,
+        ),
+      };
+    }),
+    installModules: vi.fn(async () => {}),
+    pickFile: vi.fn(async () => "/home/u/file.zip"),
+    pickFolder: vi.fn(async () => "/home/odoo/project"),
   };
   return a as never;
 }
 
-const empty: ProjectContext = { instructions: "", memory: "", database: null, files: [], modules: [] };
+const empty: ProjectContext = {
+  instructions: "",
+  memory: "",
+  databases: [],
+  moduleFolders: [],
+  files: [],
+  modules: [],
+};
 
 const embedded = (a: ProjectContextActions) =>
   render(<ProjectContextDialog project="Acme" actions={a} onClose={vi.fn()} embedded />);
@@ -73,14 +90,7 @@ describe("ProjectContextDialog", () => {
       within(rows)
         .getAllByRole("listitem")
         .map((r) => r.textContent),
-    ).toEqual([
-      "InstructionsAdd",
-      "FilesAdd",
-      "MemoryView",
-      "StudioImport",
-      "Custom modulesAdd",
-      "DatabaseChoose",
-    ]);
+    ).toEqual(["InstructionsAdd", "FilesAdd", "MemoryView", "StudioImport", "Custom modulesAdd"]);
   });
 
   it("writes the instructions in a window", async () => {
@@ -104,66 +114,81 @@ describe("ProjectContextDialog", () => {
     await waitFor(() => expect(screen.queryByText("notes.md")).toBeNull());
   });
 
-  it("shows and edits the memory the assistant keeps", async () => {
+  it("shows the memory read-only, a line at a time can be forgotten", async () => {
     const a = actions({ ...empty, memory: "- They say offer for quotation.\n- One warehouse." });
     embedded(a);
     expect(await screen.findByText("2 notes")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "View memory" }));
-    const box = screen.getByRole("textbox", { name: "Memory" }) as HTMLTextAreaElement;
-    expect(box.value).toContain("One warehouse");
-    await userEvent.clear(box);
-    await userEvent.type(box, "- Two warehouses.");
-    await userEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(a.saveMemory).toHaveBeenCalledWith("Acme", "- Two warehouses.");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    const list = screen.getByRole("list", { name: "Memory" });
+    expect(within(list).getByText("One warehouse.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Forget One warehouse." }));
+    expect(a.forgetMemory).toHaveBeenCalledWith("Acme", "- One warehouse.");
+    await waitFor(() => expect(screen.queryByText("One warehouse.")).toBeNull());
   });
 
   it("imports a Studio export, then replaces it", async () => {
     const a = actions(empty);
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "Import studio" }));
-    expect(a.importStudio).toHaveBeenCalledWith("Acme", "/home/u/file");
+    expect(a.importStudio).toHaveBeenCalledWith("Acme", "/home/u/file.zip");
     expect(await screen.findByText("studio_customization")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toContain("3 customer records left out");
     await userEvent.click(screen.getByRole("button", { name: "Replace studio" }));
     expect(a.importStudio).toHaveBeenCalledTimes(2);
   });
 
-  it("adds custom modules, shows where each came from, and removes one", async () => {
+  it("links a folder: its path heads its modules, each can be left out", async () => {
     const a = actions(empty);
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
-    expect(a.importModules).toHaveBeenCalledWith("Acme", "/home/u/repo");
-    expect(await screen.findByText("1 module")).toBeTruthy();
-    await userEvent.click(screen.getByText("Custom modules"));
-    expect(screen.getByText("/home/u/repo/acme_sale")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Remove acme_sale" }));
-    expect(a.removeModule).toHaveBeenCalledWith("Acme", "acme_sale");
+    await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
+    expect(a.addModuleFolder).toHaveBeenCalledWith("Acme", "/home/odoo/project");
+    const group = await screen.findByRole("region", { name: "/home/odoo/project" });
+    expect(within(group).getByText("telbix_barcode")).toBeTruthy();
+    await userEvent.click(within(group).getByRole("button", { name: "Remove telbix_mrp" }));
+    expect(a.leaveOutModule).toHaveBeenCalledWith("Acme", "/home/odoo/project", "telbix_mrp");
+    await waitFor(() => expect(screen.queryByText("telbix_mrp")).toBeNull());
+    expect(screen.getByText("1 module")).toBeTruthy();
+    await userEvent.click(within(group).getByRole("button", { name: "Remove /home/odoo/project" }));
+    expect(a.removeModuleFolder).toHaveBeenCalledWith("Acme", "/home/odoo/project");
   });
 
-  it("chooses the project's database among the ones people made, then opens it", async () => {
+  it("uploads a zip of modules for Odoo Online", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Choose database" }));
-    const select = await screen.findByRole("combobox", { name: "Database" });
-    await screen.findByRole("option", { name: "Acme test · 19.0" });
-    expect(screen.queryByRole("option", { name: /Auto/ })).toBeNull();
-    await userEvent.selectOptions(select, "specs_acme");
-    expect(a.setDatabase).toHaveBeenCalledWith("Acme", "specs_acme");
-    await userEvent.click(await screen.findByRole("button", { name: "Open" }));
-    expect(a.openDatabase).toHaveBeenCalledWith("specs_acme");
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(await screen.findByText("Acme test")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Open database" }));
-    expect(a.openDatabase).toHaveBeenCalledTimes(2);
+    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(screen.getByRole("button", { name: "Upload zip" }));
+    expect(a.importModules).toHaveBeenCalledWith("Acme", "/home/u/file.zip");
+    expect(
+      within(await screen.findByRole("region", { name: "Uploaded" })).getByText("acme_online"),
+    ).toBeTruthy();
+  });
+
+  it("installs the modules into the project's databases right away", async () => {
+    const a = actions({ ...empty, databases: ["specs_acme"] });
+    embedded(a);
+    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
+    await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
+  });
+
+  it("installs nothing when the project has no database", async () => {
+    const a = actions(empty);
+    embedded(a);
+    await userEvent.click(await screen.findByRole("button", { name: "Import studio" }));
+    await screen.findByText("studio_customization");
+    expect(a.installModules).not.toHaveBeenCalled();
   });
 
   it("shows an error from the app", async () => {
     const a = actions(empty);
-    a.importModules = vi.fn(async () => {
+    a.addModuleFolder = vi.fn(async () => {
       throw "No Odoo module there";
     });
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
     expect((await screen.findByRole("alert")).textContent).toContain("No Odoo module there");
   });
 });

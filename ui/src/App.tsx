@@ -40,13 +40,21 @@ const contextActions: ProjectPageActions = {
   saveInstructions: api.setProjectInstructions,
   addFile: api.addProjectFile,
   removeFile: api.removeProjectFile,
-  saveMemory: api.setProjectMemory,
+  forgetMemory: api.forgetProjectMemory,
   importStudio: api.importProjectStudio,
   importModules: api.importProjectModules,
   removeModule: api.removeProjectModule,
+  addModuleFolder: api.addProjectModuleFolder,
+  removeModuleFolder: api.removeProjectModuleFolder,
+  leaveOutModule: api.leaveOutProjectModule,
+  installModules: api.installProjectModules,
   listDatabases: api.listDatabases,
-  setDatabase: api.setProjectDatabase,
+  databaseForm: api.databaseForm,
+  createDatabase: api.createDatabase,
+  linkDatabase: api.linkProjectDatabase,
+  unlinkDatabase: api.unlinkProjectDatabase,
   openDatabase: async (name) => openExternal(await api.startDatabase(name)),
+  stopDatabase: api.stopDatabase,
   pickFile,
   pickFolder,
 };
@@ -256,6 +264,8 @@ export default function App() {
           <ProjectPage
             project={app.projects.find((p) => p.name === pageProject)!}
             actions={contextActions}
+            defaultVersion={startVersion}
+            versions={localVersions}
             onOpenSession={(ref) => {
               setView("session");
               app.open(ref);

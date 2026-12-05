@@ -4,6 +4,7 @@ import type { Attachment } from "./bindings/Attachment";
 import type { ContextFile } from "./bindings/ContextFile";
 import type { ContextModule } from "./bindings/ContextModule";
 import type { ProjectContext } from "./bindings/ProjectContext";
+import type { ModuleFolder } from "./bindings/ModuleFolder";
 import type { ProjectOverview } from "./bindings/ProjectOverview";
 import type { FileContent } from "./bindings/FileContent";
 import type { GithubStatus } from "./bindings/GithubStatus";
@@ -56,7 +57,7 @@ export const api = {
   /** The client's Studio export (.zip); replaces the previous one. Customer records are left out. */
   importProjectStudio: (project: string, path: string) =>
     invoke<ContextModule[]>("import_project_studio", { project, path }),
-  /** A folder of custom modules; customer records are left out. */
+  /** Modules in a zip (Odoo Online), copied without customer records. */
   importProjectModules: (project: string, path: string) =>
     invoke<ContextModule[]>("import_project_modules", { project, path }),
   /** A project's page: every session's drawing and every file. */
@@ -65,9 +66,21 @@ export const api = {
     invoke<FileContent>("open_project_file", { project, sessionId, name }),
   removeProjectModule: (project: string, name: string) =>
     invoke<void>("remove_project_module", { project, name }),
-  setProjectMemory: (project: string, text: string) => invoke<void>("set_project_memory", { project, text }),
-  setProjectDatabase: (project: string, database: string | null) =>
-    invoke<void>("set_project_database", { project, database }),
+  forgetProjectMemory: (project: string, line: string) =>
+    invoke<void>("forget_project_memory", { project, line }),
+  linkProjectDatabase: (project: string, database: string) =>
+    invoke<void>("link_project_database", { project, database }),
+  unlinkProjectDatabase: (project: string, database: string) =>
+    invoke<void>("unlink_project_database", { project, database }),
+  /** Link a folder of the client's modules (an Odoo.sh repository). */
+  addProjectModuleFolder: (project: string, path: string) =>
+    invoke<ModuleFolder>("add_project_module_folder", { project, path }),
+  removeProjectModuleFolder: (project: string, path: string) =>
+    invoke<void>("remove_project_module_folder", { project, path }),
+  leaveOutProjectModule: (project: string, path: string, module: string) =>
+    invoke<void>("leave_out_project_module", { project, path, module }),
+  /** Install the project's modules into each of its databases (can take minutes). */
+  installProjectModules: (project: string) => invoke<void>("install_project_modules", { project }),
   loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { ...ref }),
   loadScene: (ref: SessionRef) => invoke<string>("load_scene", { ...ref }),
   saveScene: (ref: SessionRef, scene: string) => invoke<void>("save_scene", { ...ref, scene }),

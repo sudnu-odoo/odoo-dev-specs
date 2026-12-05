@@ -33,6 +33,9 @@ pub struct DatabaseInfo {
     pub enterprise: bool,
     /// Made by the assistant for screenshots rather than by a person.
     pub auto: bool,
+    /// Folders of the client's modules this database runs with (its project's).
+    #[serde(default)]
+    pub extra_addons: Vec<String>,
     /// Unix time in milliseconds.
     pub created_at: u64,
     pub last_used: u64,
@@ -179,6 +182,7 @@ impl Runtime {
             demo_data: new.demo_data,
             enterprise: new.enterprise,
             auto: false,
+            extra_addons: Vec::new(),
             created_at: now_ms(),
             last_used: now_ms(),
             size_bytes: 0,
@@ -285,6 +289,27 @@ impl Runtime {
             std::thread::sleep(Duration::from_millis(100));
         }
         Ok(())
+    }
+
+    /// The folders of client modules the database runs with, before Odoo's own.
+    /// A running server is stopped, to start again with them.
+    pub fn set_extra_addons(&self, name: &str, folders: &[PathBuf]) -> Result<()> {
+        let info = self.database_info(name)?;
+        let extra: Vec<String> = folders.iter().map(|f| f.display().to_string()).collect();
+        if info.extra_addons == extra {
+            return Ok(());
+        }
+        self.stop_database(name)?;
+        self.edit_catalog(|c| {
+            c.insert(
+                name.into(),
+                DatabaseInfo {
+                    extra_addons: extra,
+                    ..info
+                },
+            );
+            Ok(())
+        })
     }
 
     /// Install the apps the database does not have yet (stops its server first).
@@ -412,6 +437,7 @@ impl Runtime {
                 demo_data,
                 enterprise,
                 auto: true,
+                extra_addons: Vec::new(),
                 created_at: now_ms(),
                 last_used: now_ms(),
                 size_bytes: 0,
@@ -516,6 +542,7 @@ impl Runtime {
             version,
             modules: Vec::new(),
             auto: true,
+            extra_addons: Vec::new(),
             created_at: 0,
             last_used: 0,
             size_bytes: 0,
@@ -645,7 +672,7 @@ impl Runtime {
             })
     }
 
-    fn load_catalog(&self) -> Catalog {
+    pub(super) fn load_catalog(&self) -> Catalog {
         fs::read_to_string(self.catalog_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())

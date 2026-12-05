@@ -1591,3 +1591,38 @@ fn github_not_answering_is_told_apart_from_no_access() {
     let slow = env.rt.github_access();
     assert!(!slow.community && slow.unreachable);
 }
+
+#[test]
+fn a_database_runs_with_its_own_extra_addons_folders() {
+    let env = Env::new(&[], false);
+    let db = env.rt.create_database(&new_db("Acme", &[])).unwrap();
+    let addons = env.dir.path().join("acme-addons");
+    fs::create_dir_all(&addons).unwrap();
+    env.rt
+        .set_extra_addons(&db.name, std::slice::from_ref(&addons))
+        .unwrap();
+    env.rt
+        .install_missing(&db.name, &["acme_sale".into()])
+        .unwrap();
+    let last = env
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with("odoo "))
+        .unwrap();
+    assert!(
+        last.contains(&format!("--addons-path {},", addons.display())),
+        "{last}"
+    );
+    assert_eq!(
+        env.rt.database_info(&db.name).unwrap().extra_addons,
+        [addons.display().to_string()]
+    );
+    // Other databases do not see them.
+    let other = env.rt.create_database(&new_db("Other", &[])).unwrap();
+    assert!(env
+        .rt
+        .database_info(&other.name)
+        .unwrap()
+        .extra_addons
+        .is_empty());
+}

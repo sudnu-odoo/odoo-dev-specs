@@ -8,7 +8,9 @@
 //!     memory.md      what the assistant learned about the client, across sessions
 //!     project.json   settings (the client's test database)
 //!     attachments/   files (a PDF as its text, personal data removed)
-//!     modules/       the client's modules, customer records left out
+//!     modules/       uploaded modules (a Studio export, a zip), customer records left out
+//!     addons/        copies of the linked folders' modules, customer records left
+//!                    out: what the assistant reads and the project's databases install
 //! ```
 
 use std::fs;
@@ -28,6 +30,7 @@ const INSTRUCTIONS: &str = "instructions.md";
 const MODULES: &str = "modules";
 const MEMORY: &str = "memory.md";
 const SETTINGS: &str = "project.json";
+const ADDONS: &str = "addons";
 /// Files the AI can read as they are (a PDF is turned into text first).
 const READABLE: [&str; 11] = [
     "md", "txt", "csv", "json", "xml", "py", "png", "jpg", "jpeg", "gif", "webp",
@@ -40,8 +43,10 @@ pub struct ProjectContext {
     pub instructions: String,
     /// What the assistant keeps about the client from one session to the next.
     pub memory: String,
-    /// The local database of the client's setup, opened from the project.
-    pub database: Option<String>,
+    /// The project's local databases (they install its modules).
+    pub databases: Vec<String>,
+    /// Folders of the client's custom modules (an Odoo.sh repository), linked.
+    pub module_folders: Vec<ModuleFolder>,
     pub files: Vec<ContextFile>,
     pub modules: Vec<ContextModule>,
 }
@@ -79,10 +84,37 @@ pub struct ContextModule {
     pub path: Option<String>,
 }
 
+/// A linked folder and the modules used from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModuleFolder {
+    pub path: String,
+    pub modules: Vec<String>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Settings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    database: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    databases: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    module_folders: Vec<FolderSetting>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct FolderSetting {
+    path: String,
+    /// Modules of the folder not used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    left_out: Vec<String>,
+}
+
+/// What the project's databases run with: the folders on the addons path, and the
+/// modules to install.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Addons {
+    pub folders: Vec<PathBuf>,
+    pub modules: Vec<String>,
 }
 
 /// The project's context folder (created on first use).
@@ -142,7 +174,15 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
     Ok(ProjectContext {
         instructions,
         memory: fs::read_to_string(root.join(MEMORY)).unwrap_or_default(),
-        database: settings(&root).database,
+        databases: settings(&root).databases,
+        module_folders: settings(&root)
+            .module_folders
+            .iter()
+            .map(|f| ModuleFolder {
+                path: f.path.clone(),
+                modules: folder_modules(f),
+            })
+            .collect(),
         files,
         modules,
     })
@@ -164,15 +204,177 @@ pub fn set_memory(ws: &Workspace, project: &str, text: &str) -> Result<()> {
     write_atomic(&memory_file(ws, project)?, text.trim().as_bytes())
 }
 
-/// The client's local database for the project (`None`: none chosen).
-pub fn set_database(ws: &Workspace, project: &str, database: Option<&str>) -> Result<()> {
+fn edit_settings(ws: &Workspace, project: &str, change: impl FnOnce(&mut Settings)) -> Result<()> {
     let root = dir(ws, project)?;
     let mut s = settings(&root);
-    s.database = database.map(str::to_string).filter(|d| !d.is_empty());
+    change(&mut s);
     write_atomic(
         &root.join(SETTINGS),
         serde_json::to_string_pretty(&s)?.as_bytes(),
     )
+}
+
+/// Remove one line the assistant remembered.
+pub fn forget_memory(ws: &Workspace, project: &str, line: &str) -> Result<()> {
+    let file = memory_file(ws, project)?;
+    let text = fs::read_to_string(&file).unwrap_or_default();
+    let kept: Vec<&str> = text.lines().filter(|l| l.trim() != line.trim()).collect();
+    write_atomic(&file, kept.join("\n").trim().as_bytes())
+}
+
+pub fn link_database(ws: &Workspace, project: &str, database: &str) -> Result<()> {
+    ensure!(!database.trim().is_empty(), "Choose a database.");
+    edit_settings(ws, project, |s| {
+        if !s.databases.iter().any(|d| d == database) {
+            s.databases.push(database.into());
+        }
+    })
+}
+
+/// The database stays; the project no longer uses it.
+pub fn unlink_database(ws: &Workspace, project: &str, database: &str) -> Result<()> {
+    edit_settings(ws, project, |s| s.databases.retain(|d| d != database))
+}
+
+/// The modules found in a linked folder, less those left out.
+fn folder_modules(f: &FolderSetting) -> Vec<String> {
+    find_modules(Path::new(&f.path), 3)
+        .iter()
+        .filter_map(|m| m.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|n| !f.left_out.contains(n))
+        .collect()
+}
+
+/// Link a folder of the client's modules (one module or a repository of them): it
+/// is read where it is, so the project follows the repository.
+pub fn add_module_folder(ws: &Workspace, project: &str, path: &Path) -> Result<ModuleFolder> {
+    ensure!(path.is_dir(), "Choose the folder of the client's modules.");
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let setting = FolderSetting {
+        path: path.display().to_string(),
+        left_out: vec![],
+    };
+    let modules = folder_modules(&setting);
+    ensure!(
+        !modules.is_empty(),
+        "No Odoo module there: a module is a folder with a __manifest__.py."
+    );
+    edit_settings(ws, project, |s| {
+        s.module_folders.retain(|f| f.path != setting.path);
+        s.module_folders.push(setting.clone());
+    })?;
+    Ok(ModuleFolder {
+        path: setting.path,
+        modules,
+    })
+}
+
+pub fn remove_module_folder(ws: &Workspace, project: &str, path: &str) -> Result<()> {
+    edit_settings(ws, project, |s| s.module_folders.retain(|f| f.path != path))
+}
+
+/// Stop using one module of a linked folder (it stays on the disk).
+pub fn leave_out_module(ws: &Workspace, project: &str, path: &str, module: &str) -> Result<()> {
+    edit_settings(ws, project, |s| {
+        if let Some(f) = s.module_folders.iter_mut().find(|f| f.path == path) {
+            if !f.left_out.iter().any(|m| m == module) {
+                f.left_out.push(module.into());
+            }
+        }
+    })
+}
+
+/// Bring the copies of the linked folders' modules up to date (customer records
+/// left out), and say what the project's databases run with.
+pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
+    let root = dir(ws, project)?;
+    let linked = root.join(ADDONS);
+    let mut modules = Vec::new();
+    for f in settings(&root).module_folders {
+        for module in find_modules(Path::new(&f.path), 3) {
+            let Some(name) = module.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            if f.left_out.contains(&name) || modules.contains(&name) {
+                continue;
+            }
+            sync_module(&module, &linked.join(&name))?;
+            modules.push(name);
+        }
+    }
+    // Modules no longer linked go.
+    if let Ok(entries) = fs::read_dir(&linked) {
+        for e in entries.flatten() {
+            if !modules.contains(&e.file_name().to_string_lossy().into_owned()) {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let mut folders = vec![];
+    if !modules.is_empty() {
+        folders.push(linked);
+    }
+    let uploaded = read(ws, project)?.modules;
+    if !uploaded.is_empty() {
+        folders.push(modules_dir(ws, project)?);
+        modules.extend(uploaded.into_iter().map(|m| m.name));
+    }
+    Ok(Addons { folders, modules })
+}
+
+/// Copy a module again only when one of its files changed since the last copy.
+fn sync_module(from: &Path, to: &Path) -> Result<()> {
+    fn newest(dir: &Path) -> u128 {
+        fs::read_dir(dir)
+            .map(|r| {
+                r.flatten()
+                    .map(|e| {
+                        let p = e.path();
+                        if p.is_dir() {
+                            newest(&p)
+                        } else {
+                            e.metadata()
+                                .and_then(|m| m.modified())
+                                .ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map_or(0, |d| d.as_nanos())
+                        }
+                    })
+                    .max()
+                    .unwrap_or(0)
+            })
+            .unwrap_or(0)
+    }
+    const STAMP: &str = ".synced";
+    let stamp = newest(from).to_string();
+    if fs::read_to_string(to.join(STAMP)).is_ok_and(|s| s == stamp) {
+        return Ok(());
+    }
+    let _ = fs::remove_dir_all(to);
+    copy_module(from, to)?;
+    fs::write(to.join(STAMP), stamp)?;
+    Ok(())
+}
+
+/// Put the project's modules on each of its databases' addons path and install
+/// those a database lacks.
+pub fn install(
+    ws: &Workspace,
+    project: &str,
+    runtime: &odoo_runtime::runtime::Runtime,
+) -> Result<()> {
+    let addons = addons(ws, project)?;
+    let mut errors = vec![];
+    for db in read(ws, project)?.databases {
+        let done = runtime
+            .set_extra_addons(&db, &addons.folders)
+            .and_then(|_| runtime.install_missing(&db, &addons.modules));
+        if let Err(e) = done {
+            errors.push(format!("{db}: {e:#}"));
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
 }
 
 pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
@@ -378,6 +580,18 @@ pub fn prompt(ws: &Workspace, project: &str) -> Option<String> {
             "\nThe client's customizations, in {MODULES}/: {}. They are part of the client's Odoo: \
 check them (fields, views, automations, overrides) before saying what exists or proposing a change, \
 and say when a request touches one.",
+            names.join(", ")
+        ));
+    }
+    if !ctx.module_folders.is_empty() {
+        let names: Vec<String> = ctx
+            .module_folders
+            .iter()
+            .flat_map(|f| f.modules.clone())
+            .collect();
+        out.push_str(&format!(
+            "\nThe client's custom modules, in {ADDONS}/: {}. Read them there before saying \
+what exists or proposing a change.",
             names.join(", ")
         ));
     }

@@ -514,7 +514,12 @@ impl Runtime {
     /// `enterprise` adds the enterprise source, when this computer has it.
     fn odoo_args(&self, version: &str, database: &str, enterprise: bool) -> Vec<String> {
         let source = self.source_dir(version);
-        let mut addons: Vec<String> = Vec::new();
+        // The client's modules first, so theirs win over a same-named one.
+        let mut addons: Vec<String> = self
+            .load_catalog()
+            .get(database)
+            .map(|i| i.extra_addons.clone())
+            .unwrap_or_default();
         if let Some(dir) = self.enterprise_dir(version).filter(|_| enterprise) {
             addons.push(dir.display().to_string());
         }

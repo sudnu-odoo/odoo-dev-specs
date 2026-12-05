@@ -30,7 +30,17 @@ const project = {
 
 function actions(): ProjectPageActions {
   return {
-    load: vi.fn(async () => ({ instructions: "", memory: "", database: null, files: [], modules: [] })),
+    load: vi.fn(async () => ({
+      instructions: "",
+      memory: "",
+      databases: ["specs_acme"],
+      moduleFolders: [],
+      files: [],
+      modules: [],
+    })),
+    listDatabases: vi.fn(async () => [
+      { name: "specs_acme", label: "Acme test", version: "19.0", running: false },
+    ]),
     saveInstructions: vi.fn(),
     addFile: vi.fn(),
     removeFile: vi.fn(),
@@ -101,5 +111,17 @@ describe("ProjectPage", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "New session" }));
     expect(onNew).toHaveBeenCalledWith("Acme");
+  });
+});
+
+describe("ProjectPage databases", () => {
+  it("has a Databases tab next to Drawings with the project's databases", async () => {
+    render(
+      <ProjectPage project={project} actions={actions()} onOpenSession={vi.fn()} onNewSession={vi.fn()} />,
+    );
+    const tabs = screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+/, "").trim());
+    expect(tabs).toEqual(["Sessions", "Drawings", "Databases", "Files"]);
+    await userEvent.click(await screen.findByRole("tab", { name: /Databases 1/ }));
+    expect(await screen.findByText("Acme test")).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ const base = {
   createdAt: 0,
   lastUsed: 0,
   sizeBytes: 0,
+  extraAddons: [],
   running: false,
 };
 const DBS: DatabaseInfo[] = [
@@ -96,6 +97,7 @@ describe("DatabaseMenu", () => {
       label: `db-19-${i}`,
       modules: i === 3 ? ["crm"] : ["sale_management"],
       auto: false,
+      extraAddons: [],
       lastUsed: i,
     }));
     const onChange = vi.fn();
