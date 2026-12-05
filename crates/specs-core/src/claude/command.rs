@@ -64,8 +64,6 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         "stream-json",
         "--verbose",
         "--include-partial-messages",
-        "--tools",
-        ALLOWED_TOOLS,
         "--setting-sources",
         "project",
         "--strict-mcp-config",
@@ -74,6 +72,14 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     ]
     .map(String::from)
     .into();
+    // Edit and Write exist only when there is a file to change, and the rule below
+    // lets them change that file alone: headless runs refuse anything else.
+    let tools = if spec.write_files.is_empty() {
+        ALLOWED_TOOLS.to_string()
+    } else {
+        format!("{ALLOWED_TOOLS},Edit,Write")
+    };
+    a.extend(["--tools".to_string(), tools]);
     // Rules for absolute paths start with "//".
     let mut allowed = ALLOWED_TOOLS.to_string();
     for file in &spec.write_files {
@@ -331,6 +337,14 @@ mod tests {
         assert_eq!(
             value_after(&args(&s), "--allowedTools"),
             Some("Read,Grep,Glob,Edit(//p/.context/memory.md)")
+        );
+        assert_eq!(
+            value_after(&args(&s), "--tools"),
+            Some("Read,Grep,Glob,Edit,Write")
+        );
+        assert_eq!(
+            value_after(&args(&spec(false)), "--tools"),
+            Some(ALLOWED_TOOLS)
         );
     }
 
