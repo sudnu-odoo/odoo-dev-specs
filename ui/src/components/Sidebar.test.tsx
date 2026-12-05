@@ -76,6 +76,17 @@ describe("Sidebar", () => {
     expect(props.onOpenProject).toHaveBeenCalledWith("Acme");
   });
 
+  it("folds and unfolds an open project's sessions by its name, like Claude Desktop", async () => {
+    const props = setup({ projectOpen: "Acme" });
+    const name = screen.getByRole("button", { name: "Acme" });
+    await userEvent.click(name);
+    expect(name).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Delivery window" })).not.toBeInTheDocument();
+    await userEvent.click(name);
+    expect(screen.getByRole("button", { name: "Delivery window" })).toBeInTheDocument();
+    expect(props.onOpenProject).not.toHaveBeenCalled();
+  });
+
   it("shows or hides a project's sessions with its folder", async () => {
     setup();
     const acme = screen.getByRole("button", { name: "Hide sessions of Acme" });

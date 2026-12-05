@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Modal from "./Modal";
 import DrawingThumb from "./DrawingThumb";
 import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
@@ -62,6 +62,20 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
     }
   }
 
+  // The line under the tabs slides to the one chosen; the content slides in from its side.
+  const tabList = useRef<HTMLDivElement>(null);
+  const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
+  const [from, setFrom] = useState<"left" | "right">("right");
+  useLayoutEffect(() => {
+    const el = tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [tab, sessions.length, drawings.length, files.length]);
+  const order: Tab[] = ["sessions", "drawings", "files"];
+  const choose = (next: Tab) => {
+    setFrom(order.indexOf(next) < order.indexOf(tab) ? "left" : "right");
+    setTab(next);
+  };
+
   const tabs: [Tab, string, number][] = [
     ["sessions", "Sessions", sessions.length],
     ["drawings", "Drawings", drawings.length],
@@ -77,7 +91,7 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
             New session
           </button>
         </div>
-        <div role="tablist" className="project-tabs">
+        <div role="tablist" className="project-tabs" ref={tabList}>
           {tabs.map(([id, label, count]) => (
             <button
               key={id}
@@ -85,72 +99,72 @@ export default function ProjectPage({ project, actions, onOpenSession, onNewSess
               type="button"
               aria-selected={tab === id}
               className="project-tab"
-              onClick={() => setTab(id)}
+              onClick={() => choose(id)}
             >
               {label} <span className="project-count">{count}</span>
             </button>
           ))}
+          {bar && <span className="project-tab-bar" style={{ left: bar.left, width: bar.width }} />}
         </div>
+        <div key={tab} className={`project-panel from-${from}`} role="tabpanel">
+          {tab === "sessions" && (
+            <ul className="project-list" aria-label="Sessions">
+              {sessions.length === 0 && <p className="context-hint">No sessions yet.</p>}
+              {sessions.map((s) => (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    className="project-row"
+                    onClick={() => onOpenSession({ project: name, sessionId: s.id })}
+                  >
+                    <span className="context-name">{s.title}</span>
+                    <span className="context-hint">{when(s.updated_at)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
 
-        {tab === "sessions" && (
-          <ul className="project-list" aria-label="Sessions">
-            {sessions.length === 0 && <p className="context-hint">No sessions yet.</p>}
-            {sessions.map((s) => (
-              <li key={s.id}>
+          {tab === "drawings" && (
+            <div className="drawing-grid" aria-label="Drawings">
+              {overview && drawings.length === 0 && <p className="context-hint">No drawings yet.</p>}
+              {drawings.map((d) => (
                 <button
+                  key={d.sessionId}
                   type="button"
-                  className="project-row"
-                  onClick={() => onOpenSession({ project: name, sessionId: s.id })}
+                  className="drawing-card"
+                  onClick={() => onOpenSession({ project: name, sessionId: d.sessionId })}
                 >
-                  <span className="context-name">{s.title}</span>
-                  <span className="context-hint">{when(s.updated_at)}</span>
+                  <DrawingThumb
+                    title={d.title}
+                    load={() => actions.loadScene({ project: name, sessionId: d.sessionId })}
+                  />
+                  <span className="drawing-title">{d.title}</span>
+                  <span className="context-hint">
+                    {when(d.updatedAt)} · {d.elements} elements
+                  </span>
                 </button>
-              </li>
-            ))}
-          </ul>
-        )}
+              ))}
+            </div>
+          )}
 
-        {tab === "drawings" && (
-          <div className="drawing-grid" aria-label="Drawings">
-            {overview && drawings.length === 0 && <p className="context-hint">No drawings yet.</p>}
-            {drawings.map((d) => (
-              <button
-                key={d.sessionId}
-                type="button"
-                className="drawing-card"
-                onClick={() => onOpenSession({ project: name, sessionId: d.sessionId })}
-              >
-                <DrawingThumb
-                  title={d.title}
-                  load={() => actions.loadScene({ project: name, sessionId: d.sessionId })}
-                />
-                <span className="drawing-title">{d.title}</span>
-                <span className="context-hint">
-                  {when(d.updatedAt)} · {d.elements} elements
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {tab === "files" && (
-          <ul className="project-list" aria-label="Files">
-            {overview && files.length === 0 && <p className="context-hint">No files yet.</p>}
-            {files.map((f) => (
-              <li key={`${f.sessionId ?? ""}/${f.name}`}>
-                <button type="button" className="project-row" onClick={() => view(f)}>
-                  <span className="context-name">{f.shown}</span>
-                  <span className="context-badge">{f.sessionTitle ?? "Project"}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+          {tab === "files" && (
+            <ul className="project-list" aria-label="Files">
+              {overview && files.length === 0 && <p className="context-hint">No files yet.</p>}
+              {files.map((f) => (
+                <li key={`${f.sessionId ?? ""}/${f.name}`}>
+                  <button type="button" className="project-row" onClick={() => view(f)}>
+                    <span className="context-name">{f.shown}</span>
+                    <span className="context-badge">{f.sessionTitle ?? "Project"}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
 
       <aside className="project-side" aria-label="Project context">
-        <h2>Context</h2>
-        <p className="context-lead">Every session of this project reads this.</p>
         <ProjectContextDialog
           project={name}
           actions={actions}

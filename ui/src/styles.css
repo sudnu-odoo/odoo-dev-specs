@@ -2617,6 +2617,7 @@ dialog.modal:focus {
   font-weight: 600;
 }
 .project-tabs {
+  position: relative;
   display: flex;
   gap: 4px;
   border-bottom: 1px solid var(--border);
@@ -2627,14 +2628,45 @@ dialog.modal:focus {
   color: var(--muted);
   background: none;
   border: 0;
-  border-bottom: 2px solid transparent;
   padding: 8px 12px;
   cursor: pointer;
+  transition: color 0.2s;
 }
+.project-tab:hover,
 .project-tab[aria-selected="true"] {
   color: var(--text);
-  border-bottom-color: var(--accent);
-  font-weight: 600;
+}
+.project-tab-bar {
+  position: absolute;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--text);
+  transition:
+    left 0.25s cubic-bezier(0.4, 0, 0.2, 1),
+    width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.project-panel {
+  animation: panel-in 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.project-panel.from-left {
+  --panel-from: -24px;
+}
+.project-panel.from-right {
+  --panel-from: 24px;
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--panel-from));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-panel,
+  .project-tab-bar {
+    animation: none;
+    transition: none;
+  }
 }
 .project-count {
   font-size: var(--fs-xs);
@@ -2746,9 +2778,79 @@ dialog.modal:focus {
   flex-shrink: 0;
 }
 
-.project-context-side .context-list li {
-  flex-wrap: wrap;
+/* Context rows, like a Claude Desktop project */
+.context-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
-.project-context-side .context-list .context-name {
-  flex-basis: 100%;
+.context-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.context-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.context-row-main .icon {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.context-row-label {
+  flex-shrink: 0;
+}
+.context-row-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.context-row-action {
+  flex-shrink: 0;
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.context-row-main:hover .context-row-label,
+.context-row-action:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.context-row-action:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.context-detail .context-list {
+  margin-bottom: 8px;
+}
+.context-module {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.context-path {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

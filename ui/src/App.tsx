@@ -30,6 +30,7 @@ import ProjectPage, { type ProjectPageActions } from "./components/ProjectPage";
 import { api } from "./lib/api";
 import { pickFile } from "./lib/pickFile";
 import { pickFolder } from "./lib/pickFolder";
+import { openExternal } from "./lib/openExternal";
 
 const contextActions: ProjectPageActions = {
   overview: api.projectOverview,
@@ -39,8 +40,13 @@ const contextActions: ProjectPageActions = {
   saveInstructions: api.setProjectInstructions,
   addFile: api.addProjectFile,
   removeFile: api.removeProjectFile,
+  saveMemory: api.setProjectMemory,
+  importStudio: api.importProjectStudio,
   importModules: api.importProjectModules,
   removeModule: api.removeProjectModule,
+  listDatabases: api.listDatabases,
+  setDatabase: api.setProjectDatabase,
+  openDatabase: async (name) => openExternal(await api.startDatabase(name)),
   pickFile,
   pickFolder,
 };

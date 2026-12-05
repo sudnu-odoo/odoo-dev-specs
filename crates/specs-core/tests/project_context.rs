@@ -95,7 +95,7 @@ fn a_file_type_the_ai_cannot_read_is_refused() {
 fn a_studio_export_is_imported_without_customer_records() {
     let (d, ws) = workspace();
     let zip = studio_zip(d.path());
-    let modules = project_context::import_modules(&ws, "Acme", &zip).unwrap();
+    let modules = project_context::import_studio(&ws, "Acme", &zip).unwrap();
     assert_eq!(modules.len(), 1);
     assert_eq!(modules[0].name, "studio_customization");
     assert_eq!(modules[0].source, ModuleSource::Studio);
@@ -151,10 +151,15 @@ fn a_folder_without_modules_is_refused() {
 #[test]
 fn the_ai_is_told_what_the_project_holds_and_only_then() {
     let (d, ws) = workspace();
-    assert_eq!(project_context::prompt(&ws, "Acme"), None, "nothing to say");
+    assert!(
+        !project_context::prompt(&ws, "Acme")
+            .unwrap()
+            .contains("Instructions"),
+        "nothing but the memory"
+    );
     assert_eq!(project_context::prompt(&ws, ""), None, "no project");
     project_context::set_instructions(&ws, "Acme", "Two companies.").unwrap();
-    project_context::import_modules(&ws, "Acme", &studio_zip(d.path())).unwrap();
+    project_context::import_studio(&ws, "Acme", &studio_zip(d.path())).unwrap();
     let text = project_context::prompt(&ws, "Acme").unwrap();
     assert!(text.contains("Two companies."), "{text}");
     assert!(text.contains("studio_customization"), "{text}");
@@ -233,4 +238,97 @@ fn a_spreadsheet_is_kept_as_text_per_sheet_with_personal_data_removed() {
     assert!(!text.contains("buyer@client.com"), "{text}");
     let o = project_context::overview(&ws, "Acme").unwrap();
     assert_eq!(o.files[0].shown, "prices.xlsx");
+}
+
+fn custom_repo(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {
+    let repo = dir.join("repo");
+    for name in names {
+        let m = repo.join(name);
+        fs::create_dir_all(&m).unwrap();
+        fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
+    }
+    repo
+}
+
+#[test]
+fn a_new_studio_export_replaces_the_old_one_and_keeps_the_modules() {
+    let (d, ws) = workspace();
+    project_context::import_modules(&ws, "Acme", &custom_repo(d.path(), &["acme_sale"])).unwrap();
+    project_context::import_studio(&ws, "Acme", &studio_zip(d.path())).unwrap();
+    // A later export, under another module name, replaces the first.
+    let other = d.path().join("other/studio_customization_v2");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("__manifest__.py"), "{'name': 'Studio'}").unwrap();
+    let mods = project_context::import_studio(&ws, "Acme", &other).unwrap();
+    assert_eq!(mods.len(), 1);
+    let ctx = project_context::read(&ws, "Acme").unwrap();
+    let names: Vec<_> = ctx
+        .modules
+        .iter()
+        .map(|m| (m.name.as_str(), m.source))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("acme_sale", ModuleSource::Module),
+            ("studio_customization_v2", ModuleSource::Studio)
+        ]
+    );
+}
+
+#[test]
+fn custom_modules_remember_where_they_came_from_even_without_python() {
+    let (d, ws) = workspace();
+    let repo = custom_repo(d.path(), &["acme_report"]);
+    let mods = project_context::import_modules(&ws, "Acme", &repo).unwrap();
+    assert_eq!(mods[0].source, ModuleSource::Module, "picked as a module");
+    let path = repo.join("acme_report").display().to_string();
+    assert_eq!(mods[0].path.as_deref(), Some(path.as_str()));
+    let ctx = project_context::read(&ws, "Acme").unwrap();
+    assert_eq!(ctx.modules[0].path.as_deref(), Some(path.as_str()));
+}
+
+#[test]
+fn a_zip_is_not_a_folder_of_modules() {
+    let (d, ws) = workspace();
+    let zip = studio_zip(d.path());
+    if zip.extension().is_some_and(|e| e == "zip") {
+        assert!(project_context::import_modules(&ws, "Acme", &zip).is_err());
+    }
+}
+
+#[test]
+fn each_project_has_its_own_memory_the_ai_may_write() {
+    let (_d, ws) = workspace();
+    ws.create_project("Other").unwrap();
+    assert_eq!(project_context::read(&ws, "Acme").unwrap().memory, "");
+    project_context::set_memory(&ws, "Acme", "- They call quotations 'offers'.").unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme").unwrap().memory,
+        "- They call quotations 'offers'."
+    );
+    assert_eq!(project_context::read(&ws, "Other").unwrap().memory, "");
+    let file = project_context::memory_file(&ws, "Acme").unwrap();
+    let text = project_context::prompt(&ws, "Acme").unwrap();
+    assert!(text.contains("'offers'"), "{text}");
+    assert!(
+        text.contains(file.to_str().unwrap()),
+        "where to add to it: {text}"
+    );
+}
+
+#[test]
+fn a_project_keeps_its_database() {
+    let (_d, ws) = workspace();
+    assert_eq!(project_context::read(&ws, "Acme").unwrap().database, None);
+    project_context::set_database(&ws, "Acme", Some("specs_acme")).unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme")
+            .unwrap()
+            .database
+            .as_deref(),
+        Some("specs_acme")
+    );
+    project_context::set_database(&ws, "Acme", None).unwrap();
+    assert_eq!(project_context::read(&ws, "Acme").unwrap().database, None);
 }

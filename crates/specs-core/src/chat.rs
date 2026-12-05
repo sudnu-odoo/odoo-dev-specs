@@ -96,13 +96,16 @@ pub async fn send_message(
         crate::project_context::prompt(workspace, project).as_deref(),
     );
     let mut read_dirs = claude.read_dirs.clone();
+    let mut write_files = vec![];
     if text.contains("[Project context") {
         read_dirs.extend(crate::project_context::dir(workspace, project).ok());
+        write_files.extend(crate::project_context::memory_file(workspace, project).ok());
     }
     let spec = TurnSpec {
         session_id: meta.id.clone(),
         resume: meta.started,
         read_dirs,
+        write_files,
         model: claude.model.clone(),
         effort: claude.effort.clone(),
         diagram_tools: claude.diagram_tools.clone().map(|program| DiagramTools {

@@ -250,7 +250,7 @@ pub fn remove_project_file(
     specs_core::project_context::remove_file(&state.workspace, &project, &name).map_err(user_error)
 }
 
-/// Import a Studio export (.zip) or a folder of custom modules, without customer records.
+/// Add the client's custom modules from a folder, without customer records.
 #[tauri::command]
 pub async fn import_project_modules(
     state: State<'_, AppState>,
@@ -264,6 +264,41 @@ pub async fn import_project_modules(
     .await
     .map_err(|e| e.to_string())?
     .map_err(user_error)
+}
+
+/// Import the client's Studio export; it replaces the previous one.
+#[tauri::command]
+pub async fn import_project_studio(
+    state: State<'_, AppState>,
+    project: String,
+    path: std::path::PathBuf,
+) -> CmdResult<Vec<specs_core::project_context::ContextModule>> {
+    let ws = state.workspace.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        specs_core::project_context::import_studio(&ws, &project, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(user_error)
+}
+
+#[tauri::command]
+pub fn set_project_memory(
+    state: State<'_, AppState>,
+    project: String,
+    text: String,
+) -> CmdResult<()> {
+    specs_core::project_context::set_memory(&state.workspace, &project, &text).map_err(user_error)
+}
+
+#[tauri::command]
+pub fn set_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: Option<String>,
+) -> CmdResult<()> {
+    specs_core::project_context::set_database(&state.workspace, &project, database.as_deref())
+        .map_err(user_error)
 }
 
 /// A project's page: every session's drawing and every file.
@@ -764,6 +799,9 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             pin_session,
             pin_project,
             project_context,
+            import_project_studio,
+            set_project_memory,
+            set_project_database,
             set_project_instructions,
             add_project_file,
             remove_project_file,

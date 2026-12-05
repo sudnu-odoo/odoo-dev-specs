@@ -53,7 +53,10 @@ export const api = {
     invoke<ContextFile>("add_project_file", { project, path }),
   removeProjectFile: (project: string, name: string) =>
     invoke<void>("remove_project_file", { project, name }),
-  /** A Studio export (.zip) or a folder of custom modules; customer records are left out. */
+  /** The client's Studio export (.zip); replaces the previous one. Customer records are left out. */
+  importProjectStudio: (project: string, path: string) =>
+    invoke<ContextModule[]>("import_project_studio", { project, path }),
+  /** A folder of custom modules; customer records are left out. */
   importProjectModules: (project: string, path: string) =>
     invoke<ContextModule[]>("import_project_modules", { project, path }),
   /** A project's page: every session's drawing and every file. */
@@ -62,6 +65,9 @@ export const api = {
     invoke<FileContent>("open_project_file", { project, sessionId, name }),
   removeProjectModule: (project: string, name: string) =>
     invoke<void>("remove_project_module", { project, name }),
+  setProjectMemory: (project: string, text: string) => invoke<void>("set_project_memory", { project, text }),
+  setProjectDatabase: (project: string, database: string | null) =>
+    invoke<void>("set_project_database", { project, database }),
   loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { ...ref }),
   loadScene: (ref: SessionRef) => invoke<string>("load_scene", { ...ref }),
   saveScene: (ref: SessionRef, scene: string) => invoke<void>("save_scene", { ...ref, scene }),

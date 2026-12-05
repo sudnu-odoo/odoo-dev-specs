@@ -5,6 +5,8 @@
 //! ```text
 //! <root>/<Project>/.context/
 //!     instructions.md
+//!     memory.md      what the assistant learned about the client, across sessions
+//!     project.json   settings (the client's test database)
 //!     attachments/   files (a PDF as its text, personal data removed)
 //!     modules/       the client's modules, customer records left out
 //! ```
@@ -24,6 +26,8 @@ use crate::workspace::Workspace;
 const DIR: &str = ".context";
 const INSTRUCTIONS: &str = "instructions.md";
 const MODULES: &str = "modules";
+const MEMORY: &str = "memory.md";
+const SETTINGS: &str = "project.json";
 /// Files the AI can read as they are (a PDF is turned into text first).
 const READABLE: [&str; 11] = [
     "md", "txt", "csv", "json", "xml", "py", "png", "jpg", "jpeg", "gif", "webp",
@@ -34,6 +38,10 @@ const READABLE: [&str; 11] = [
 #[ts(export)]
 pub struct ProjectContext {
     pub instructions: String,
+    /// What the assistant keeps about the client from one session to the next.
+    pub memory: String,
+    /// The local database of the client's setup, opened from the project.
+    pub database: Option<String>,
     pub files: Vec<ContextFile>,
     pub modules: Vec<ContextModule>,
 }
@@ -66,6 +74,15 @@ pub struct ContextModule {
     /// Records of business data (contacts, products...) left out when imported.
     #[serde(default)]
     pub removed_records: u32,
+    /// Where a custom module was imported from.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<String>,
 }
 
 /// The project's context folder (created on first use).
@@ -117,15 +134,45 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
                 source: source_of(&e.path()),
                 name,
                 removed_records: 0,
+                path: None,
             })
         })
         .collect();
     modules.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(ProjectContext {
         instructions,
+        memory: fs::read_to_string(root.join(MEMORY)).unwrap_or_default(),
+        database: settings(&root).database,
         files,
         modules,
     })
+}
+
+fn settings(root: &Path) -> Settings {
+    fs::read_to_string(root.join(SETTINGS))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// The file the assistant adds what it learns about the client to.
+pub fn memory_file(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    Ok(dir(ws, project)?.join(MEMORY))
+}
+
+pub fn set_memory(ws: &Workspace, project: &str, text: &str) -> Result<()> {
+    write_atomic(&memory_file(ws, project)?, text.trim().as_bytes())
+}
+
+/// The client's local database for the project (`None`: none chosen).
+pub fn set_database(ws: &Workspace, project: &str, database: Option<&str>) -> Result<()> {
+    let root = dir(ws, project)?;
+    let mut s = settings(&root);
+    s.database = database.map(str::to_string).filter(|d| !d.is_empty());
+    write_atomic(
+        &root.join(SETTINGS),
+        serde_json::to_string_pretty(&s)?.as_bytes(),
+    )
 }
 
 pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
@@ -198,10 +245,39 @@ pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
 /// Where a module's import details are kept, inside its folder.
 const INFO: &str = ".import.json";
 
-/// Import the client's customizations: a Studio export (.zip) or a folder holding
-/// custom modules (one module, or a repository of them). Records of business data
-/// (contacts, products, orders...) are left out: only how Odoo is customized stays.
+/// Import the client's Studio export (a .zip, or its folder). It replaces the
+/// previous export: Studio exports all customizations at once.
+pub fn import_studio(ws: &Workspace, project: &str, path: &Path) -> Result<Vec<ContextModule>> {
+    let old: Vec<String> = read(ws, project)?
+        .modules
+        .into_iter()
+        .filter(|m| m.source == ModuleSource::Studio)
+        .map(|m| m.name)
+        .collect();
+    let imported = import(ws, project, path, ModuleSource::Studio)?;
+    for name in old {
+        if !imported.iter().any(|m| m.name == name) {
+            remove_module(ws, project, &name)?;
+        }
+    }
+    Ok(imported)
+}
+
+/// Add the client's custom modules from a folder (one module, or a repository of
+/// them); each remembers where it came from.
 pub fn import_modules(ws: &Workspace, project: &str, path: &Path) -> Result<Vec<ContextModule>> {
+    ensure!(path.is_dir(), "Choose the folder of the client's modules.");
+    import(ws, project, path, ModuleSource::Module)
+}
+
+/// Records of business data (contacts, products, orders...) are left out: only
+/// how Odoo is customized stays.
+fn import(
+    ws: &Workspace,
+    project: &str,
+    path: &Path,
+    kind: ModuleSource,
+) -> Result<Vec<ContextModule>> {
     let unpacked;
     let source = if path.is_file() {
         ensure!(
@@ -242,12 +318,12 @@ pub fn import_modules(ws: &Workspace, project: &str, path: &Path) -> Result<Vec<
             .into_owned();
         let target = target_root.join(&name);
         let _ = fs::remove_dir_all(&target);
-        let kind = source_of(&module);
         let removed = copy_module(&module, &target)?;
         let info = ContextModule {
             name,
             source: kind,
             removed_records: removed,
+            path: (kind == ModuleSource::Module).then(|| module.display().to_string()),
         };
         write_atomic(&target.join(INFO), serde_json::to_string(&info)?.as_bytes())?;
         imported.push(info);
@@ -273,9 +349,6 @@ pub fn prompt(ws: &Workspace, project: &str) -> Option<String> {
         return None;
     }
     let ctx = read(ws, project).ok()?;
-    if ctx.instructions.is_empty() && ctx.files.is_empty() && ctx.modules.is_empty() {
-        return None;
-    }
     let root = dir(ws, project).ok()?;
     let mut out = format!(
         "[Project context, for every session of this client (folder {}):",
@@ -308,6 +381,20 @@ and say when a request touches one.",
             names.join(", ")
         ));
     }
+    let memory = root.join(MEMORY);
+    if ctx.memory.is_empty() {
+        out.push_str(&format!("\nProject memory: {} (empty).", memory.display()));
+    } else {
+        out.push_str(&format!(
+            "\nProject memory ({}):\n{}",
+            memory.display(),
+            ctx.memory
+        ));
+    }
+    out.push_str(
+        "\nWhen you learn a lasting fact about this client (their setup, a decision, their words \
+for things), add it to the project memory as one short line; never customer records or personal data.",
+    );
     out.push(']');
     Some(out)
 }

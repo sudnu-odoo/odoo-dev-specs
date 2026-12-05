@@ -5,4 +5,8 @@ export type ContextModule = { name: string, source: ModuleSource,
 /**
  * Records of business data (contacts, products...) left out when imported.
  */
-removedRecords: number, };
+removedRecords: number, 
+/**
+ * Where a custom module was imported from.
+ */
+path: string | null, };

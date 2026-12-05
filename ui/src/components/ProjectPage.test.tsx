@@ -30,7 +30,7 @@ const project = {
 
 function actions(): ProjectPageActions {
   return {
-    load: vi.fn(async () => ({ instructions: "", files: [], modules: [] })),
+    load: vi.fn(async () => ({ instructions: "", memory: "", database: null, files: [], modules: [] })),
     saveInstructions: vi.fn(),
     addFile: vi.fn(),
     removeFile: vi.fn(),

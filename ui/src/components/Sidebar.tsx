@@ -203,10 +203,16 @@ export default function Sidebar({
           <button
             className="side-row-main"
             aria-current={projectOpen === p.name ? "page" : undefined}
-            title="Open the project's page"
+            aria-expanded={open}
+            title={projectOpen === p.name ? (open ? "Hide sessions" : "Show sessions") : "Open the project"}
             onClick={() => {
-              closed.open(p.name);
-              onOpenProject(p.name);
+              // Like Claude Desktop: the first click opens the project, the next ones
+              // fold and unfold its sessions.
+              if (projectOpen === p.name) closed.toggle(p.name);
+              else {
+                closed.open(p.name);
+                onOpenProject(p.name);
+              }
             }}
           >
             <span className="side-row-label">{p.name}</span>

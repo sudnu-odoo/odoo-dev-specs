@@ -2,4 +2,12 @@
 import type { ContextFile } from "./ContextFile";
 import type { ContextModule } from "./ContextModule";
 
-export type ProjectContext = { instructions: string, files: Array<ContextFile>, modules: Array<ContextModule>, };
+export type ProjectContext = { instructions: string, 
+/**
+ * What the assistant keeps about the client from one session to the next.
+ */
+memory: string, 
+/**
+ * The local database of the client's setup, opened from the project.
+ */
+database: string | null, files: Array<ContextFile>, modules: Array<ContextModule>, };
