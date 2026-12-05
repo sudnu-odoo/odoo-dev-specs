@@ -8,13 +8,15 @@
 //! ```
 //! Each case is a folder holding `case.json`:
 //! `{"prompt": "…", "hosting": "sh" | "online", "version": "19.0"}`
-//! (and a `rubric.md` for the judge). Cases stay outside the repository: they come
+//! (and a `rubric.md` for the judge). An optional `"context"` gives the case its own
+//! project with a context, paths relative to the case folder:
+//! `{"instructions": "…", "files": ["policy.xlsx"], "studio": "studio.zip", "modules": "addons"}`. Cases stay outside the repository: they come
 //! from client projects. The judge (`bench_judge`) then scores each result.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Context as _, Result};
 use odoo_runtime::runtime::{Runtime, Tools};
 use serde::Deserialize;
 use serde_json::json;
@@ -28,6 +30,39 @@ struct Case {
     prompt: String,
     hosting: String,
     version: String,
+    #[serde(default)]
+    context: Option<Context>,
+}
+
+#[derive(Deserialize, Default)]
+struct Context {
+    #[serde(default)]
+    instructions: String,
+    #[serde(default)]
+    files: Vec<String>,
+    studio: Option<String>,
+    modules: Option<String>,
+}
+
+/// The case's own project with its context, or the shared "bench" project.
+fn project_for(workspace: &Workspace, dir: &Path, name: &str, case: &Case) -> Result<String> {
+    use specs_core::project_context as pc;
+    let Some(ctx) = &case.context else {
+        return Ok("bench".into());
+    };
+    let project = format!("ctx-{name}");
+    workspace.create_project(&project).ok();
+    pc::set_instructions(workspace, &project, &ctx.instructions)?;
+    for f in &ctx.files {
+        pc::add_file(workspace, &project, &dir.join(f))?;
+    }
+    if let Some(studio) = &ctx.studio {
+        pc::import_studio(workspace, &project, &dir.join(studio))?;
+    }
+    if let Some(modules) = &ctx.modules {
+        pc::add_module_folder(workspace, &project, &dir.join(modules))?;
+    }
+    Ok(project)
 }
 
 /// Said once when the assistant asks instead of drawing.
@@ -67,9 +102,11 @@ async fn main() -> Result<()> {
         )?)
         .with_context(|| format!("reading {name}/case.json"))?;
         println!("── {name}");
-        let session = workspace.create_session("bench", &name, "claude")?;
-        workspace.set_hosting("bench", &session.id, Some(&case.hosting))?;
-        workspace.set_version("bench", &session.id, Some(&case.version))?;
+        let project = project_for(&workspace, &Path::new(cases).join(&name), &name, &case)?;
+        let project = project.as_str();
+        let session = workspace.create_session(project, &name, "claude")?;
+        workspace.set_hosting(project, &session.id, Some(&case.hosting))?;
+        workspace.set_version(project, &session.id, Some(&case.version))?;
         let config = ClaudeConfig {
             program: which("claude")?,
             provider: Provider::Claude,
@@ -97,7 +134,7 @@ async fn main() -> Result<()> {
             let (_stop, cancel) = tokio::sync::oneshot::channel();
             let end = send_message(
                 &workspace,
-                "bench",
+                project,
                 &session.id,
                 text,
                 &config,
@@ -113,14 +150,14 @@ async fn main() -> Result<()> {
                 failed = message.or(Some("failed".into()));
                 break;
             }
-            if drawn(&workspace.read_scene("bench", &session.id)?) {
+            if drawn(&workspace.read_scene(project, &session.id)?) {
                 break;
             }
         }
-        let scene = workspace.read_scene("bench", &session.id)?;
+        let scene = workspace.read_scene(project, &session.id)?;
         // How many steps of each kind it took: every step resends the conversation.
         let mut tools = std::collections::BTreeMap::<String, u32>::new();
-        for e in workspace.read_transcript("bench", &session.id)? {
+        for e in workspace.read_transcript(project, &session.id)? {
             if let specs_core::transcript::TranscriptEntry::Tool { name, .. } = e {
                 *tools
                     .entry(name.rsplit("__").next().unwrap_or(&name).to_string())
