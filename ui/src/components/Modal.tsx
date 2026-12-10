@@ -20,6 +20,15 @@ export default function Modal({ label, onClose, place = "center", width = "460px
   useLayoutEffect(() => {
     const dialog = ref.current;
     const before = document.activeElement as HTMLElement | null;
+    let keyboardFocus = before?.matches(":focus-visible") ?? false;
+    const pointer = () => {
+      keyboardFocus = false;
+    };
+    const keyboard = () => {
+      keyboardFocus = true;
+    };
+    document.addEventListener("pointerdown", pointer, true);
+    document.addEventListener("keydown", keyboard, true);
     if (dialog && !dialog.open) {
       try {
         dialog.showModal();
@@ -36,8 +45,22 @@ export default function Modal({ label, onClose, place = "center", width = "460px
       else dialog.focus();
     }
     return () => {
+      document.removeEventListener("pointerdown", pointer, true);
+      document.removeEventListener("keydown", keyboard, true);
       if (dialog?.open) dialog.close?.();
-      before?.focus?.();
+      if (!before?.isConnected) return;
+      if (!keyboardFocus) {
+        // Text fields can make programmatic focus inherit a keyboard ring on close.
+        before.setAttribute("data-pointer-focus", "");
+        const clear = () => {
+          before.removeAttribute("data-pointer-focus");
+          document.removeEventListener("keydown", clear, true);
+          before.removeEventListener("blur", clear);
+        };
+        document.addEventListener("keydown", clear, { capture: true, once: true });
+        before.addEventListener("blur", clear, { once: true });
+      }
+      before.focus({ preventScroll: true });
     };
   }, []);
   return (

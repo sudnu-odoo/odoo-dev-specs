@@ -9,6 +9,15 @@ vi.mock("./lib/api", () => ({
   api: {
     listProjects: vi.fn(),
     createProject: vi.fn(),
+    projectOverview: vi.fn(async () => ({ drawings: [], files: [] })),
+    projectContext: vi.fn(async () => ({
+      instructions: "",
+      memory: "",
+      databases: [],
+      moduleFolders: [],
+      files: [],
+      modules: [],
+    })),
     createSession: vi.fn(),
     renameSession: vi.fn(),
     deleteSession: vi.fn(),
@@ -457,11 +466,11 @@ describe("App", () => {
   it("after skipping an unfinished setup, a banner offers to open it again", async () => {
     mocked.setupStatus.mockResolvedValue({ ...readyComputer, aiReady: false });
     render(<App />);
-    await screen.findByRole("heading", { name: "Get ready to write specs" });
+    await screen.findByRole("heading", { name: "Set up your workspace" });
     await userEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/setup is not finished/i);
     await userEvent.click(screen.getByRole("button", { name: "Open setup" }));
-    expect(screen.getByRole("heading", { name: "Get ready to write specs" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Set up your workspace" })).toBeInTheDocument();
   });
 
   it("shows no setup warning when everything is ready", async () => {
@@ -523,7 +532,7 @@ describe("App", () => {
     });
     mocked.useFoundSources.mockResolvedValue(["19.0"]);
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Get ready to write specs" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Set up your workspace" })).toBeInTheDocument();
     expect(screen.getByRole("listitem", { name: "Tools" })).toHaveTextContent("Missing: PostgreSQL.");
     await userEvent.click(screen.getByRole("button", { name: "Set up everything" }));
     expect(mocked.installTools).toHaveBeenCalledTimes(1);
@@ -533,7 +542,7 @@ describe("App", () => {
   it("a ready computer goes straight to the app", async () => {
     render(<App />);
     await screen.findByRole("button", { name: "Delivery window" });
-    expect(screen.queryByRole("heading", { name: "Get ready to write specs" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Set up your workspace" })).not.toBeInTheDocument();
   });
 
   it("a session can make a new database, which then becomes its database", async () => {
@@ -697,7 +706,12 @@ describe("App", () => {
     await userEvent.click(await screen.findByRole("button", { name: "New project" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Project name" }), "Umbrella{Enter}");
     expect(mocked.createProject).toHaveBeenCalledWith("Umbrella");
-    expect(await screen.findByRole("button", { name: "Umbrella" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Umbrella" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Umbrella" })).toHaveAttribute("aria-current", "page");
+    const projectRows = screen
+      .getByRole("navigation", { name: "Projects" })
+      .querySelectorAll(".tree-project");
+    expect(projectRows[0]).toHaveAttribute("data-project", "Umbrella");
   });
 
   it("moves the open session to another project by drag and drop", async () => {
@@ -710,4 +724,27 @@ describe("App", () => {
     fireEvent.drop(globex, { dataTransfer });
     await waitFor(() => expect(mocked.moveSession).toHaveBeenCalledWith("s1", "Globex"));
   });
+});
+
+it("continues from Community to Enterprise after onboarding is closed", async () => {
+  type Handler = Parameters<typeof api.onSetupProgress>[0];
+  const handlers = new Set<Handler>();
+  mocked.onSetupProgress.mockImplementation(async (handler) => {
+    handlers.add(handler);
+    return () => {
+      handlers.delete(handler);
+    };
+  });
+  mocked.downloadOdoo.mockResolvedValue(undefined);
+  mocked.setupStatus.mockResolvedValue({ ...readyComputer, versions: [], sources: [], found: [] });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Download" }));
+  expect(mocked.downloadOdoo).toHaveBeenCalledWith("saas-19.2", "community");
+  await userEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+  expect(screen.queryByRole("heading", { name: "Set up your workspace" })).not.toBeInTheDocument();
+  await act(async () => {
+    for (const handler of handlers)
+      handler({ key: "community:saas-19.2", task: { state: "done", progress: null, message: "Ready" } });
+  });
+  await waitFor(() => expect(mocked.downloadOdoo).toHaveBeenCalledWith("saas-19.2", "enterprise"));
 });

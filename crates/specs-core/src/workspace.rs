@@ -35,7 +35,6 @@ const LOOSE: &str = ".sessions";
 const MEMBER: &str = "project";
 /// In a project folder: the project was deleted (its folder only holds others' sessions).
 const REMOVED: &str = ".removed";
-/// In a project folder: the project is pinned.
 const PINNED: &str = ".pinned";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
@@ -64,13 +63,11 @@ pub struct SessionMeta {
     /// The client's Odoo version: an Odoo branch, e.g. "19.0" or "saas-19.2".
     #[serde(default)]
     pub version: Option<String>,
-    /// Pinned at the top of the sidebar.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pinned: Option<bool>,
 }
 
-/// The hostings a session can be for.
 pub const HOSTINGS: [&str; 2] = ["online", "sh"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
@@ -177,7 +174,6 @@ impl Workspace {
         write_meta(&dir, &meta)
     }
 
-    /// Pin a project at the top of the sidebar, or unpin it.
     pub fn pin_project(&self, project: &str, pinned: bool) -> Result<()> {
         let mark = self.project_dir(project)?.join(PINNED);
         if pinned {
@@ -322,7 +318,6 @@ impl Workspace {
         })
     }
 
-    /// Set where the client's Odoo runs for this session.
     pub fn set_hosting(
         &self,
         project: &str,
@@ -335,7 +330,6 @@ impl Workspace {
         self.update_meta(project, id, |m| m.hosting = hosting.map(String::from))
     }
 
-    /// Set the client's Odoo version for this session (an Odoo branch name).
     pub fn set_version(
         &self,
         project: &str,

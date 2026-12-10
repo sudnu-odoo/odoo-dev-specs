@@ -10,31 +10,27 @@ import type {
   SetupTask,
   VersionInfo,
 } from "../lib/types";
+import type { OdooVersionsState } from "../app/useOdooVersions";
+import DownloadVersionForm from "./DownloadVersionForm";
 import { versionLabel } from "./HostingMenu";
 
 export interface SetupScreenProps {
   setup: Setup;
-  /** AI services, to offer their logins. */
+  versions: OdooVersionsState;
   providers: ProviderStatus[];
   onLogin: (provider: string) => void;
-  /** Close the setup and go to the app. */
   onDone: () => void;
 }
 
 type RowState = "done" | "working" | "todo" | "attention";
 
-/** "17.0, 18.0, 19.0 and 8 more" */
 function versionList(versions: string[]): string {
   const shown = versions.slice(0, 4).map(versionLabel).join(", ");
   return versions.length > 4 ? `${shown} and ${versions.length - 4} more` : shown;
 }
 
-/**
- * One card with the three things the app needs: the tools, Odoo's source (found on
- * the computer, never downloaded here) and an AI assistant. "Set up everything" does
- * all it can by itself (one password prompt); only what needs the person stays.
- */
-export default function SetupScreen({ setup, providers, onLogin, onDone }: SetupScreenProps) {
+export default function SetupScreen({ setup, versions, providers, onLogin, onDone }: SetupScreenProps) {
+  const download = setup.sourceDownloads;
   const s = setup.status;
   const [copied, setCopied] = useState(false);
   if (!s) {
@@ -58,11 +54,12 @@ export default function SetupScreen({ setup, providers, onLogin, onDone }: Setup
   return (
     <div className="setup" role="main" aria-labelledby="setup-title">
       <div className="setup-card">
-        <h1 id="setup-title">Get ready to write specs</h1>
+        <p className="setup-eyebrow">Odoo Dev Specs</p>
+        <h1 id="setup-title">Set up your workspace</h1>
         <p className="setup-lead">
           {setup.complete
             ? "Everything is ready."
-            : "One click installs what is missing. You type your password once."}
+            : "Install the tools, choose your Odoo source, and connect an assistant."}
         </p>
         <div className="setup-tools">
           <button className="btn btn-small" onClick={setup.refresh}>
@@ -108,7 +105,6 @@ export default function SetupScreen({ setup, providers, onLogin, onDone }: Setup
             details={
               <ToolDetails
                 requirements={s.system.requirements}
-                // The usual fixes ran and PostgreSQL still fails: offer the repair.
                 onRepair={tools?.state === "failed" ? setup.repairPostgres : undefined}
               />
             }
@@ -129,6 +125,51 @@ export default function SetupScreen({ setup, providers, onLogin, onDone }: Setup
           <GithubRow github={setup.github} onConnect={setup.connectGithub} />
         </ol>
 
+        <details className="setup-download" open={s.versions.length === 0}>
+          <summary>Download Odoo source</summary>
+          <p className="context-lead">Choose a version here. You can manage versions later in Settings.</p>
+          <DownloadVersionForm
+            versions={versions}
+            github={setup.github}
+            downloads={download.downloads}
+            onDownload={download.download}
+            toolsReady={s.system.ready}
+          />
+          {Object.entries(download.downloads).map(([version, task]) => (
+            <div key={version} className="setup-download-progress" role="status">
+              <strong>Odoo {versionLabel(version)}</strong>
+              {(["community", "enterprise"] as const).map((edition) => {
+                const step = task[edition];
+                if (!step) return null;
+                return (
+                  <div key={edition}>
+                    <span>
+                      {edition === "community" ? "Community" : "Enterprise"}:{" "}
+                      {step.state === "starting"
+                        ? "Starting…"
+                        : step.state === "done"
+                          ? "Ready"
+                          : step.message || step.state}
+                    </span>
+                    {step.state === "running" && <progress max={100} value={step.progress ?? undefined} />}
+                    {(step.state === "failed" || step.state === "noAccess") && (
+                      <button
+                        className="btn btn-small"
+                        onClick={() =>
+                          edition === "enterprise"
+                            ? download.addEnterprise(version)
+                            : download.download(version, !!task.withEnterprise)
+                        }
+                      >
+                        Try again
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </details>
         <div className="setup-actions">
           {setup.complete ? (
             <button className="btn btn-primary setup-main" onClick={onDone}>
@@ -187,7 +228,6 @@ function SourceRow({
     </button>
   );
   const details = <SourceDetails sources={sources} found={found} tasks={tasks} onPrepare={onPrepare} />;
-  // A folder that was moved needs the person: say which, and offer both ways out.
   if (broken.length > 0)
     return (
       <Row
@@ -220,7 +260,7 @@ function SourceRow({
         state="done"
         detail={
           <>
-            Using Odoo {versionList(versions)} from your folders.
+            Using Odoo {versionList(versions)}.
             {found.length > 0 && <> Also found: {versionList(found)} (not used yet).</>}
           </>
         }
@@ -250,18 +290,16 @@ function SourceRow({
     <Row
       label="Odoo source"
       state="attention"
-      detail="No Odoo source found on this computer. Choose the folder where it is (e.g. an odev worktree)."
+      detail="No Odoo source found. Download a version below or choose an existing folder."
       action={choose}
     />
   );
 }
 
-/** Help text whose `commands` show as code. */
 function withCommands(text: string): ReactNode {
   return text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }
 
-/** "A, B and C" */
 function listText(items: string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
@@ -338,7 +376,6 @@ function SourceDetails({
   );
 }
 
-/** Whether a version's Python packages are installed, with a way to install them. */
 function PythonState({
   version,
   ready,

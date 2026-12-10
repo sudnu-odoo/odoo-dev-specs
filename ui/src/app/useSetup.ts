@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import { useOdooDownloads } from "./useOdooDownloads";
 import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
 import { pickFolder } from "../lib/pickFolder";
 import type { Edition, GithubStatus, SetupStatus } from "../lib/types";
 
-/**
- * The first-run setup: what the computer is missing, and "Set up everything", which
- * installs the tools (one password prompt) and uses the Odoo source already on the
- * computer (e.g. odev's worktrees). Nothing is downloaded.
- */
-export function useSetup() {
+/** Downloads outlive onboarding and Settings, so their controller stays at app level. */
+export function useSetup(reloadVersions?: () => Promise<void>) {
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [github, setGithub] = useState<GithubStatus | null>(null);
@@ -24,7 +21,6 @@ export function useSetup() {
     }
   }, []);
 
-  /** Run an action, show its error, then look at the computer again. */
   const act = useCallback(
     async (action: () => Promise<unknown>) => {
       try {
@@ -42,7 +38,6 @@ export function useSetup() {
     refresh();
     const unlisten = api.onSetupProgress(({ key, task }) => {
       setStatus((s) => (s ? { ...s, tasks: { ...s.tasks, [key]: task } } : s));
-      // A step finished: what is ready has changed.
       if (task.state !== "running") refresh();
     });
     // Logins happen in other windows: look again when the user comes back.
@@ -52,6 +47,12 @@ export function useSetup() {
       unlisten.then((stop) => stop());
     };
   }, [refresh]);
+
+  const refreshSources = useCallback(async () => {
+    await refresh();
+    await reloadVersions?.();
+  }, [refresh, reloadVersions]);
+  const sourceDownloads = useOdooDownloads(refreshSources);
 
   const installTools = useCallback(async () => {
     setError(null);
@@ -76,14 +77,12 @@ export function useSetup() {
     await refresh();
   }, [refresh]);
 
-  /** Everything that can be done without the user, in order. */
   const setUpEverything = useCallback(async () => {
     if (!status) return;
     if (!status.system.ready && !(await installTools())) return;
     if (status.found.length) await applyFound();
   }, [status, installTools, applyFound]);
 
-  /** A folder the person picked: an odev worktree folder or an odoo checkout. */
   const chooseFolder = useCallback(
     async (path: string) => {
       try {
@@ -106,7 +105,6 @@ export function useSetup() {
     if (ok) await act(() => api.repairPostgres());
   }, [act]);
 
-  /** Pick the folder again for a version whose folder was moved. */
   const chooseAgain = useCallback(
     async (version: string, edition: Edition) => {
       const which = edition === "community" ? "" : " Enterprise";
@@ -127,14 +125,17 @@ export function useSetup() {
     }
   }, []);
 
-  /** What a person needs before writing a spec. */
   const complete = !!status && status.system.ready && status.versions.length > 0 && status.aiReady;
-  /** A download from Settings still going on, for the small ring in the sidebar. */
+
   const downloading =
-    Object.values(status?.tasks ?? {}).find((t) => t.state === "running" && t.progress !== null) ?? null;
+    Object.entries(status?.tasks ?? {}).find(
+      ([key, task]) =>
+        (key.startsWith("community:") || key.startsWith("enterprise:")) && task.state === "running",
+    )?.[1] ?? null;
 
   return {
     status,
+    sourceDownloads,
     error,
     dismissError: () => setError(null),
     refresh,
@@ -142,7 +143,6 @@ export function useSetup() {
     downloading,
     tools: status?.tasks.tools,
     setUpEverything,
-    /** Use the Odoo folders found on the computer too. */
     useFound: applyFound,
     installTools,
     chooseFolder,

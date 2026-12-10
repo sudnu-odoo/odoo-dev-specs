@@ -45,7 +45,6 @@ pub fn prepare_turn(
     }
     let session = request.session;
     let mut config = base.clone();
-    // The latest settings, so changing demo data takes effect without a restart.
     config.demo_data = settings.demo_data;
     // A session belongs to the assistant of its first message; the chosen model
     // decides only for a new session.

@@ -158,7 +158,6 @@ impl Scene {
         let wrapped = text::wrap(label, max_text_width, text::FONT_SIZE);
         let (tw, th) = text::measure(&wrapped, text::FONT_SIZE);
         let (w, h) = match size {
-            // Keep the requested size; only grow when the label would not fit.
             Some((w, h)) => (w, h.max(th + 2.0 * LABEL_PADDING_Y)),
             None => (
                 (tw + 2.0 * BOX_PADDING).clamp(MIN_BOX.0, MAX_BOX_WIDTH),
@@ -707,8 +706,6 @@ impl Scene {
         Some((x, y, right - x, bottom - y))
     }
 
-    // ---- internals ----
-
     fn elements(&self) -> &Vec<Value> {
         self.doc["elements"].as_array().expect("checked in parse")
     }
@@ -781,7 +778,6 @@ impl Scene {
         e["height"] = json!(h);
         bump(e);
         let Some(mut r) = container_rect else { return };
-        // A longer label makes its box taller rather than spilling out of it.
         let is_box = container
             .as_deref()
             .and_then(|c| self.find(c))

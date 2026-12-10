@@ -17,6 +17,13 @@ export type Download = Partial<Record<Edition, DownloadStep>> & {
   listed?: boolean;
 };
 
+export interface OdooDownloads {
+  downloads: Record<string, Download>;
+  download: (version: string, withEnterprise?: boolean) => void;
+  addEnterprise: (version: string) => void;
+  inProgress: (version: string) => boolean;
+}
+
 const STARTING: DownloadStep = { state: "starting", progress: null, message: "" };
 const failed = (e: unknown): DownloadStep => ({ state: "failed", progress: null, message: String(e) });
 const isOver = (s?: DownloadStep) => !!s && s.state !== "starting" && s.state !== "running";
@@ -26,7 +33,7 @@ const isOver = (s?: DownloadStep) => !!s && s.state !== "starting" && s.state !=
  * Enterprise when asked, each with the progress the app reports; or Enterprise alone
  * for a version that has only Community. Then `reload` once, so the list shows it.
  */
-export function useOdooDownloads(reload: () => Promise<void> | void) {
+export function useOdooDownloads(reload: () => Promise<void> | void): OdooDownloads {
   const [downloads, setDownloads] = useState<Record<string, Download>>({});
 
   const change = useCallback((version: string, part: Partial<Download>) => {
@@ -77,7 +84,6 @@ export function useOdooDownloads(reload: () => Promise<void> | void) {
     [change],
   );
 
-  /** Still something to wait for. */
   const inProgress = (version: string) => {
     const d = downloads[version];
     return !!d && [d.community, d.enterprise].some((s) => s && !isOver(s));

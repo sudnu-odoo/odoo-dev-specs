@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ProjectPage, { type ProjectPageActions } from "./ProjectPage";
@@ -123,5 +123,52 @@ describe("ProjectPage databases", () => {
     expect(tabs).toEqual(["Sessions", "Drawings", "Databases", "Files"]);
     await userEvent.click(await screen.findByRole("tab", { name: /Databases 1/ }));
     expect(await screen.findByText("Acme test")).toBeTruthy();
+  });
+});
+
+describe("Project loading regressions", () => {
+  it("discards the previous project's response after navigation", async () => {
+    const a = actions();
+    let resolveOld!: (value: Awaited<ReturnType<ProjectPageActions["overview"]>>) => void;
+    vi.mocked(a.overview).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOld = resolve;
+        }),
+    );
+    const props = { actions: a, onOpenSession: vi.fn(), onNewSession: vi.fn() };
+    const { rerender } = render(<ProjectPage {...props} project={project} />);
+    rerender(<ProjectPage {...props} project={{ ...project, name: "Other client" }} />);
+    await userEvent.click(await screen.findByRole("tab", { name: /Files 2/ }));
+    await act(async () => resolveOld({ drawings: [], files: [] }));
+    expect(screen.getByRole("tab", { name: /Files 2/ })).toBeInTheDocument();
+    expect(screen.getByText("kickoff.md")).toBeInTheDocument();
+  });
+
+  it("keeps a cancelled file viewer closed when reading finishes", async () => {
+    const a = actions();
+    let resolveFile!: (value: Awaited<ReturnType<ProjectPageActions["openFile"]>>) => void;
+    vi.mocked(a.openFile).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFile = resolve;
+        }),
+    );
+    render(<ProjectPage project={project} actions={a} onOpenSession={vi.fn()} onNewSession={vi.fn()} />);
+    await userEvent.click(await screen.findByRole("tab", { name: /Files 2/ }));
+    await userEvent.click(screen.getByText("quotation.pdf"));
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    await act(async () => resolveFile({ text: "Late file", image: null }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("shows a load failure and lets the user retry", async () => {
+    const a = actions();
+    vi.mocked(a.overview).mockRejectedValueOnce(new Error("Disk unavailable"));
+    render(<ProjectPage project={project} actions={a} onOpenSession={vi.fn()} onNewSession={vi.fn()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Disk unavailable");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("tab", { name: /Files 2/ })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

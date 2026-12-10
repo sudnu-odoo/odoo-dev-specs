@@ -3,17 +3,13 @@ import { api } from "../lib/api";
 import type { VersionInfo } from "../lib/types";
 
 export interface OdooVersionsState {
-  /** The versions on this computer. */
   downloaded: VersionInfo[];
   downloadsFolder: string;
-  /** True until the versions on this computer are known (quick). */
   loading: boolean;
   /** The versions Odoo publishes on GitHub, newest first; empty until known. */
   available: string[];
   latestSaas: string | null;
-  /** True while GitHub's list is being fetched (can take a few seconds). */
   publishedLoading: boolean;
-  /** Why GitHub's list could not be fetched (not connected, offline). */
   publishedError: string | null;
   reload: () => Promise<void>;
 }

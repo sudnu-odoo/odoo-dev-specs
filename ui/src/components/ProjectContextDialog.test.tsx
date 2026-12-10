@@ -83,32 +83,22 @@ const embedded = (a: ProjectContextActions) =>
   render(<ProjectContextDialog project="Acme" actions={a} onClose={vi.fn()} embedded />);
 
 describe("ProjectContextDialog", () => {
-  it("lists each part as a row with its action, and no explanations", async () => {
-    embedded(actions(empty));
-    const rows = await screen.findByRole("list", { name: "Project context" });
-    expect(
-      within(rows)
-        .getAllByRole("listitem")
-        .map((r) => r.textContent),
-    ).toEqual(["InstructionsAdd", "FilesAdd", "MemoryView", "StudioImport", "Custom modulesAdd"]);
-  });
-
   it("writes the instructions in a window", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add instructions" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View instructions" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Instructions" }), "Sells furniture");
     await userEvent.click(screen.getByRole("button", { name: "Save instructions" }));
     expect(a.saveInstructions).toHaveBeenCalledWith("Acme", "Sells furniture");
-    expect(await screen.findByRole("button", { name: "Edit instructions" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "View instructions" })).toBeTruthy();
   });
 
-  it("adds a file straight away and removes it from the list", async () => {
+  it("adds and removes a file through its management view", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add files" }));
-    expect(await screen.findByText("1 file")).toBeTruthy();
-    await userEvent.click(screen.getByText("Files"));
+    await userEvent.click(await screen.findByRole("button", { name: "View files" }));
+    expect(a.pickFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Add files" }));
     expect(screen.getByText("2 KB")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Remove notes.md" }));
     await waitFor(() => expect(screen.queryByText("notes.md")).toBeNull());
@@ -130,18 +120,20 @@ describe("ProjectContextDialog", () => {
   it("imports a Studio export, then replaces it", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Import studio" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View studio" }));
+    expect(a.pickFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Import Studio export" }));
     expect(a.importStudio).toHaveBeenCalledWith("Acme", "/home/u/file.zip");
-    expect(await screen.findByText("studio_customization")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toContain("3 customer records left out");
-    await userEvent.click(screen.getByRole("button", { name: "Replace studio" }));
+    expect(await screen.findAllByText("studio_customization")).toHaveLength(2);
+
+    await userEvent.click(screen.getByRole("button", { name: "Replace export" }));
     expect(a.importStudio).toHaveBeenCalledTimes(2);
   });
 
   it("links a folder: its path heads its modules, each can be left out", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View custom modules" }));
     await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
     expect(a.addModuleFolder).toHaveBeenCalledWith("Acme", "/home/odoo/project");
     const group = await screen.findByRole("region", { name: "/home/odoo/project" });
@@ -154,21 +146,10 @@ describe("ProjectContextDialog", () => {
     expect(a.removeModuleFolder).toHaveBeenCalledWith("Acme", "/home/odoo/project");
   });
 
-  it("uploads a zip of modules for Odoo Online", async () => {
-    const a = actions(empty);
-    embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
-    await userEvent.click(screen.getByRole("button", { name: "Upload zip" }));
-    expect(a.importModules).toHaveBeenCalledWith("Acme", "/home/u/file.zip");
-    expect(
-      within(await screen.findByRole("region", { name: "Uploaded" })).getByText("acme_online"),
-    ).toBeTruthy();
-  });
-
   it("installs the modules into the project's databases right away", async () => {
     const a = actions({ ...empty, databases: ["specs_acme"] });
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View custom modules" }));
     await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
     await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
   });
@@ -176,8 +157,10 @@ describe("ProjectContextDialog", () => {
   it("installs nothing when the project has no database", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Import studio" }));
-    await screen.findByText("studio_customization");
+    await userEvent.click(await screen.findByRole("button", { name: "View studio" }));
+    expect(a.pickFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Import Studio export" }));
+    await screen.findAllByText("studio_customization");
     expect(a.installModules).not.toHaveBeenCalled();
   });
 
@@ -187,7 +170,7 @@ describe("ProjectContextDialog", () => {
       throw "No Odoo module there";
     });
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Add custom modules" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View custom modules" }));
     await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
     expect((await screen.findByRole("alert")).textContent).toContain("No Odoo module there");
   });

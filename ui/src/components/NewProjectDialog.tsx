@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import Modal from "./Modal";
+import { Icon } from "./Icon";
 
 export interface NewProjectDialogProps {
   /** Names already used, refused before asking the app. */
@@ -33,26 +34,38 @@ export default function NewProjectDialog({ existing, onCreate, onCancel }: NewPr
   }
 
   return (
-    <Modal label="New project" onClose={onCancel} width="380px">
+    <Modal label="New project" onClose={onCancel} width="480px">
       <form
-        className="dialog dialog-small"
+        className="dialog project-create"
         onSubmit={submit}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
       >
-        <h2>New project</h2>
-        <input
-          autoFocus
-          className="dialog-input"
-          aria-label="Project name"
-          placeholder="Project name, e.g. the client"
-          value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setError(null);
-          }}
-        />
+        <div className="sheet-head">
+          <h2>New project</h2>
+          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onCancel}>
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+        <p className="project-create-lead">Keep a client's sessions, files and instructions together.</p>
+        <label className="project-create-field">
+          <span>Project name</span>
+          <input
+            autoFocus
+            className="dialog-input"
+            aria-label="Project name"
+            placeholder="e.g. Acme Corporation"
+            aria-invalid={!!error}
+            aria-describedby={error ? "project-name-error" : undefined}
+            disabled={saving}
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              setError(null);
+            }}
+          />
+        </label>
         {error && (
-          <div role="alert" className="dialog-error">
+          <div id="project-name-error" role="alert" className="dialog-error">
             {error}
           </div>
         )}
@@ -61,7 +74,7 @@ export default function NewProjectDialog({ existing, onCreate, onCancel }: NewPr
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={saving || !name.trim()}>
-            Create
+            {saving ? "Creating…" : "Create project"}
           </button>
         </div>
       </form>

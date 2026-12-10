@@ -1,3 +1,4 @@
+import type { GithubStatus } from "../lib/types";
 import { useCallback, useEffect, useState } from "react";
 import { versionLabel } from "../components/HostingMenu";
 import { api } from "../lib/api";
@@ -60,12 +61,7 @@ export function useVersionActions(reload: () => Promise<void>) {
 
 /** Whether downloading from GitHub is possible; checked again when the person comes back. */
 export function useGithub() {
-  const [github, setGithub] = useState<{
-    installed: boolean;
-    connected: boolean;
-    enterprise: boolean;
-    unreachable?: boolean;
-  } | null>(null);
+  const [github, setGithub] = useState<GithubStatus | null>(null);
   useEffect(() => {
     const check = () => api.githubStatus().then(setGithub, () => {});
     check();

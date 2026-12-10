@@ -109,5 +109,8 @@ describe("DatabaseMenu", () => {
     expect(names()).toHaveLength(10);
     await userEvent.type(screen.getByRole("textbox", { name: "Search databases" }), "crm{Enter}");
     expect(onChange).toHaveBeenCalledWith("specs_db_3");
+    await userEvent.click(chip());
+    expect(screen.getByRole("textbox", { name: "Search databases" })).toHaveValue("");
+    expect(names()).toHaveLength(6);
   });
 });

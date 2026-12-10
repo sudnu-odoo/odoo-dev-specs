@@ -10,7 +10,6 @@ use tokio::sync::oneshot;
 
 use crate::events::ChatEvent;
 
-/// How much of stderr is shown to the user when the CLI fails.
 const STDERR_TAIL: usize = 600;
 
 /// One invocation of a provider CLI.

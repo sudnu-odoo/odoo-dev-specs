@@ -39,7 +39,6 @@ pub const TERMINALS: [&str; 7] = [
     "xterm",
 ];
 
-/// Whether `claude auth status --json` reports a login.
 pub fn claude_logged_in(status_json: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(status_json)
         .ok()

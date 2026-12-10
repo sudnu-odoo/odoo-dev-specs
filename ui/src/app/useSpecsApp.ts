@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
 import type { Model, ProjectInfo, SessionData, SessionRef, Hosting } from "../lib/types";
 import type { Attachment } from "../lib/bindings/Attachment";
+import { useRecentActivity } from "./useRecentActivity";
 import { pickFile } from "../lib/pickFile";
 
 const sameRef = (a: SessionRef | null, b: SessionRef | null) =>
@@ -14,6 +15,8 @@ const sameRef = (a: SessionRef | null, b: SessionRef | null) =>
 /** App-level state and actions: projects, the open session, and its chat. */
 export function useSpecsApp() {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const recent = useRecentActivity(projects);
+  const visit = recent.visit;
   const [selected, setSelected] = useState<SessionRef | null>(null);
   const [session, setSession] = useState<SessionData | null>(null);
   // Every session's chat, so one can keep answering while another is open.
@@ -23,9 +26,7 @@ export function useSpecsApp() {
     plan: chats.plan,
   };
   const [error, setError] = useState<string | null>(null);
-  // True while the diagram is shown in its own window instead of beside the chat.
   const [diagramDetached, setDiagramDetached] = useState(false);
-  // Models of the active provider, and the one chosen for the next message.
   const [models, setModels] = useState<Model[]>([]);
   const [selectedModel, setSelectedModel] = useState("");
   // Reasoning effort for the next message ("" = the CLI's default); remembered across runs.
@@ -49,9 +50,7 @@ export function useSpecsApp() {
     try {
       const list = await api.listModels();
       setModels(list);
-      // Keep the current choice if it still exists; otherwise fall back to the default.
       setSelectedModel((current) => {
-        // Keep the choice while it is still selectable; otherwise the first unlocked model.
         const usable = list.filter((m) => !m.locked);
         return usable.some((m) => m.id === current) ? current : (usable[0]?.id ?? "");
       });
@@ -62,7 +61,6 @@ export function useSpecsApp() {
   // A session belongs to the provider of its first message ("Claude", "Antigravity").
   const sessionProvider =
     session?.meta.started && session.meta.provider ? displayName(session.meta.provider) : undefined;
-  // Keep the picker on a model of that provider when such a session is open.
   useEffect(() => {
     if (!sessionProvider) return;
     setSelectedModel((current) => {
@@ -100,7 +98,6 @@ export function useSpecsApp() {
     };
   }, [refresh, reloadModels]);
 
-  // The separate diagram window follows the open session and its title.
   const openTitle = session?.meta.title;
   useEffect(() => {
     if (diagramDetached && selected && openTitle) {
@@ -108,27 +105,31 @@ export function useSpecsApp() {
     }
   }, [diagramDetached, selected, openTitle]);
 
-  const open = useCallback(async (ref: SessionRef) => {
-    setSelected(ref);
-    // Never pair the new selection with the previous session's data while loading.
-    setSession(null);
-    try {
-      const [data, running] = await Promise.all([
-        api.loadSession(ref),
-        // The backend knows which turns are still going, also after a UI reload.
-        api.runningSessions().catch(() => [] as string[]),
-      ]);
-      setSession(data);
-      dispatch({
-        type: "opened",
-        sessionId: ref.sessionId,
-        transcript: data.transcript,
-        running: running.includes(ref.sessionId),
-      });
-    } catch (e) {
-      setError(String(e));
-    }
-  }, []);
+  const open = useCallback(
+    async (ref: SessionRef) => {
+      setSelected(ref);
+      // Never pair the new selection with the previous session's data while loading.
+      setSession(null);
+      try {
+        const [data, running] = await Promise.all([
+          api.loadSession(ref),
+          // The backend knows which turns are still going, also after a UI reload.
+          api.runningSessions().catch(() => [] as string[]),
+        ]);
+        setSession(data);
+        visit(ref.project, ref.sessionId);
+        dispatch({
+          type: "opened",
+          sessionId: ref.sessionId,
+          transcript: data.transcript,
+          running: running.includes(ref.sessionId),
+        });
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [visit],
+  );
 
   const close = useCallback(() => {
     setSelected(null);
@@ -138,9 +139,10 @@ export function useSpecsApp() {
   const createProject = useCallback(
     async (name: string) => {
       await api.createProject(name);
+      visit(name);
       await refresh();
     },
-    [refresh],
+    [refresh, visit],
   );
 
   const createSession = useCallback(
@@ -159,7 +161,6 @@ export function useSpecsApp() {
   /** A new session without a project (Ctrl+N). */
   const newSession = useCallback(() => createSession(""), [createSession]);
 
-  /** Pin a session or a project at the top of the sidebar, or unpin it. */
   const pinSession = useCallback(
     async (ref: SessionRef, pinned: boolean) => {
       try {
@@ -256,7 +257,6 @@ export function useSpecsApp() {
       if (!selected || !session) return;
       const sessionId = selected.sessionId;
       dispatch({ type: "chat", sessionId, action: { type: "sent", text } });
-      // The first message ties the session to the provider of the chosen model.
       const provider = models.find((m) => m.id === selectedModel)?.provider;
       if (!session.meta.started && provider) {
         setSession((s) =>
@@ -332,7 +332,9 @@ export function useSpecsApp() {
   }, []);
 
   return {
-    projects,
+    projects: recent.projects,
+    visitProject: visit,
+    sessionLastUsed: recent.sessionLastUsed,
     selected,
     session,
     chat,
@@ -343,6 +345,7 @@ export function useSpecsApp() {
     error,
     dismissError: () => setError(null),
     open,
+    close,
     createProject,
     newSession,
     moveSession,

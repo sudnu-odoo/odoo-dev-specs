@@ -1848,8 +1848,7 @@ impl Builder<'_> {
             let (y0, y1) = (p.1.min(q.1), p.1.max(q.1));
             r.0 < x1 && r.0 + r.2 > x0 && r.1 < y1.max(y0 + 1.0) && r.1 + r.3 > y0
         };
-        let blocked: Vec<_> = others.iter().filter(|r| crosses(r)).collect();
-        let (arrow, label) = if blocked.is_empty() {
+        let (arrow, label) = if !others.iter().any(crosses) {
             // Out of the first screen into the gap between the two, along it, then
             // into the next: the label sits in the gap, never on a screenshot.
             let (start, end, via, spot) = if beside {

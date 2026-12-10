@@ -210,7 +210,7 @@ exit 0
             };
             Ok("== Done".into())
         }),
-        home: home.clone(),
+        home,
         github: Arc::new(|_| GithubStatus {
             installed: true,
             connected: false,

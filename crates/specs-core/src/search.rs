@@ -16,7 +16,6 @@ pub struct SearchHit {
     pub snippets: Vec<String>,
 }
 
-/// How much text is shown around a match.
 const BEFORE: usize = 40;
 const AFTER: usize = 80;
 const SNIPPETS: usize = 2;

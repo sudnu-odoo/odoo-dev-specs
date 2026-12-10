@@ -85,11 +85,6 @@ const Check = () => (
   </span>
 );
 
-/**
- * A quiet chip ("Sonnet · Low", "Gemini 3.8 Flash Low") that opens a menu in two steps:
- * first the AI service, then that service's models, then the effort when the chosen
- * model takes one. A service that is not logged in shows a padlock and "Log in".
- */
 export default function ModelMenu({
   models,
   selected,

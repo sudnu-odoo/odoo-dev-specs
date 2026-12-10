@@ -75,7 +75,6 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
         "Model {model} — defined or extended by {} modules.\n",
         m["modules"].as_array().map_or(0, Vec::len)
     );
-    // Fields grouped by the module adding them.
     let mut by_module: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     if let Some(fields) = m["fields"].as_object() {
         for (name, defs) in fields {
@@ -107,7 +106,6 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
             .collect();
         out.push_str(&format!("- also: {}\n", rest.join(", ")));
     }
-    // Statuses: the choices of a "state" field.
     if let Some(state) = m["fields"]["state"].as_array() {
         let choices: Vec<&str> = state
             .iter()
@@ -118,7 +116,6 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
             out.push_str(&format!("Statuses (state): {}\n", choices.join(", ")));
         }
     }
-    // Buttons on its form views.
     let mut buttons: Vec<String> = m["views"]
         .as_array()
         .into_iter()
@@ -141,7 +138,6 @@ pub fn model_text(graph: &Value, model: &str, details: &[String]) -> Result<Stri
     if !buttons.is_empty() {
         out.push_str(&format!("Buttons: {}\n", buttons.join(", ")));
     }
-    // Methods overridden by several modules: each is a place where behaviour changes.
     let mut busy: Vec<(usize, String)> = m["methods"]
         .as_object()
         .into_iter()

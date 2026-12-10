@@ -54,6 +54,12 @@ function setup(
     dismissError: vi.fn(),
     refresh: vi.fn(),
     complete,
+    sourceDownloads: {
+      downloads: {},
+      download: vi.fn(),
+      addEnterprise: vi.fn(),
+      inProgress: vi.fn(() => false),
+    },
     downloading: null,
     tools,
     setUpEverything: vi.fn(),
@@ -71,6 +77,16 @@ function setup(
   render(
     <SetupScreen
       setup={s}
+      versions={{
+        downloaded: [],
+        downloadsFolder: "",
+        loading: false,
+        available: ["19.0", "18.0"],
+        latestSaas: null,
+        publishedLoading: false,
+        publishedError: null,
+        reload: vi.fn(),
+      }}
       providers={[
         { provider: "claude", name: "Claude", installed: true, loggedIn: false },
         { provider: "antigravity", name: "Antigravity", installed: false, loggedIn: false },
@@ -112,7 +128,7 @@ describe("SetupScreen", () => {
       found: ["saas-19.4", "saas-19.2", "18.0"].map(found),
     });
     expect(row("Odoo source")).toHaveAttribute("data-state", "done");
-    expect(row("Odoo source")).toHaveTextContent("Using Odoo 19.0, 20.0 from your folders.");
+    expect(row("Odoo source")).toHaveTextContent("Using Odoo 19.0, 20.0.");
     expect(row("Odoo source")).toHaveTextContent("Also found: 19.4, 19.2, 18.0");
     await userEvent.click(within(row("Odoo source")).getByRole("button", { name: "Use them too" }));
     expect(s.useFound).toHaveBeenCalled();
@@ -138,7 +154,7 @@ describe("SetupScreen", () => {
 
   it("says which versions are in use", () => {
     setup({ versions: ["saas-19.2", "19.0"] });
-    expect(row("Odoo source")).toHaveTextContent("Using Odoo 19.2, 19.0 from your folders.");
+    expect(row("Odoo source")).toHaveTextContent("Using Odoo 19.2, 19.0.");
     expect(row("Odoo source")).toHaveAttribute("data-state", "done");
   });
 
@@ -279,5 +295,27 @@ describe("SetupScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "Copy a report for support" }));
     expect(s.copyReport).toHaveBeenCalled();
     expect(await screen.findByText("Copied")).toBeInTheDocument();
+  });
+});
+
+describe("Onboarding downloads", () => {
+  it("downloads the selected source and editions without leaving setup", async () => {
+    const { s } = setup({ versions: [], sources: [], found: [] });
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(s.sourceDownloads.download).toHaveBeenCalledWith("19.0", true);
+    await userEvent.click(screen.getByRole("radio", { name: "Community only" }));
+    await userEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(s.sourceDownloads.download).toHaveBeenLastCalledWith("19.0", false);
+  });
+
+  it("requires GitHub access and installed tools before a download", () => {
+    setup(
+      { versions: [], sources: [], found: [], system: { ready: false, requirements: [] } },
+      undefined,
+      false,
+      { installed: true, connected: false, enterprise: false, unreachable: false },
+    );
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: "Community + Enterprise" })).toBeDisabled();
   });
 });

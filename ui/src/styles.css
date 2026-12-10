@@ -1,10 +1,12 @@
 :root {
-  --bg: #f7f7f8;
-  --surface: #ffffff;
-  --border: #e3e3e8;
-  --text: #1d1d22;
-  --muted: #5f5f6a;
-  --accent: #714b67; /* Odoo purple */
+  --motion: cubic-bezier(0.22, 1, 0.36, 1);
+  --bg: #ffffff;
+  --surface: #f7f7f7;
+  --sidebar-bg: #f3f3f3;
+  --border: #e5e5e5;
+  --text: #202020;
+  --muted: #646464;
+  --accent: #714b67;
   --accent-text: #ffffff;
   --active: #efe8ee;
   --danger: #b42318;
@@ -17,11 +19,11 @@
   --scrollbar-thumb: #b8b8c2;
   /* One scale for the whole app. Text sizes follow the base size (rem). */
   --fs-xs: 0.75rem;
-  --fs-sm: 0.8125rem;
+  --fs-sm: 0.875rem;
   --fs-md: 0.875rem;
-  --fs-base: 0.9375rem;
+  --fs-base: 1rem;
   --fs-lg: 1.125rem;
-  --fs-xl: 1.375rem;
+  --fs-xl: 1.25rem;
   --r-sm: 4px;
   --r-md: 8px;
   --r-lg: 12px;
@@ -30,12 +32,13 @@
 }
 /* Dark, as chosen in Settings → Appearance (System follows the computer). */
 :root[data-theme="dark"] {
-  --bg: #16161a;
-  --surface: #1e1e23;
-  --border: #2e2e36;
-  --text: #ececf1;
-  --muted: #9a9aa6;
-  --accent: #8b6383; /* deep enough for white text (5:1) */
+  --bg: #1f1f1f;
+  --surface: #272727;
+  --sidebar-bg: #181818;
+  --border: #383838;
+  --text: #eeeeee;
+  --muted: #ababab;
+  --accent: #8b6383;
   --accent-text: #ffffff;
   --active: #2c2530;
   --danger: #f97066;
@@ -74,10 +77,8 @@ body {
   background: var(--bg);
   color: var(--text);
   font:
-    var(--fs-base) / 1.5 system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
+    var(--fs-base) / 1.5 "Geist",
+    system-ui,
     sans-serif;
 }
 
@@ -113,7 +114,7 @@ body {
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--sidebar-bg);
   border-right: 1px solid var(--border);
 }
 .brand {
@@ -188,14 +189,15 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* Your message: a bordered, full-width box. */
 .msg-user {
-  padding: 8px 12px;
+  width: fit-content;
+  max-width: 85%;
+  margin-left: auto;
+  padding: 12px 16px;
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
+  border: 0;
+  border-radius: 16px;
 }
-/* The assistant's reply: plain text on the page. */
 .msg-assistant {
   padding: 0 2px;
 }
@@ -205,7 +207,6 @@ body {
   border-radius: var(--r-md);
   color: var(--danger);
 }
-/* Tool calls: one compact line each. */
 .msg-tool {
   display: flex;
   align-items: center;
@@ -219,7 +220,6 @@ body {
 .msg-tool[data-status="error"] {
   color: var(--danger);
 }
-/* Composer: a soft card centred under the conversation, like the Claude Code app. */
 .composer {
   width: calc(100% - 32px);
   max-width: 760px;
@@ -264,7 +264,6 @@ body {
   font-size: var(--fs-xs);
   color: var(--muted);
 }
-/* Send: a rounded square, like the reference app. */
 .send-btn {
   width: 34px;
   height: 34px;
@@ -577,8 +576,6 @@ body {
 .settings-section h3 {
   margin: 0 0 12px;
   font-size: var(--fs-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--muted);
 }
 .env-list {
@@ -752,7 +749,6 @@ body {
   color: var(--accent);
 }
 
-/* Usage: a quiet line under the composer that opens a card with the limits. */
 .composer-footer {
   width: calc(100% - 32px);
   max-width: 760px;
@@ -849,7 +845,6 @@ button.usage-line:hover {
   flex: 1;
 }
 
-/* Model menu: effort on the chip, padlocks and login */
 .model-chip-effort {
   color: var(--muted);
 }
@@ -878,7 +873,6 @@ button.usage-line:hover {
   margin-left: 8px;
 }
 
-/* Settings: assistants and usage */
 .env-row .btn-small {
   margin-left: auto;
   align-self: center;
@@ -898,7 +892,6 @@ button.usage-line:hover {
   font-weight: 400;
 }
 
-/* Model menu in two steps: service, then its models; effort as one segmented row. */
 .model-menu .menu {
   min-width: 280px;
 }
@@ -944,7 +937,6 @@ button.usage-line:hover {
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 
-/* Settings, laid out like Antigravity's: pages on the left, cards of rows on the right. */
 dialog.modal .settings-panel {
   display: flex;
   max-width: 760px;
@@ -1098,7 +1090,8 @@ dialog.modal .settings-panel {
   flex: 1;
   overflow-y: auto;
   padding: 28px 32px;
-  max-width: 860px;
+  max-width: 1200px;
+  margin: 0 auto;
   width: 100%;
   box-sizing: border-box;
 }
@@ -1243,10 +1236,6 @@ dialog.modal .settings-panel {
   margin-top: 4px;
 }
 
-/* Database chip menu: two-line choices */
-.db-menu {
-  min-width: 280px;
-}
 .menu-item-2line {
   white-space: normal;
 }
@@ -1278,7 +1267,6 @@ dialog.modal .settings-panel {
   cursor: not-allowed;
 }
 
-/* First-run setup: one centred card, four rows, one main button. */
 .setup {
   position: fixed;
   inset: 0;
@@ -1291,12 +1279,12 @@ dialog.modal .settings-panel {
 }
 .setup-card {
   width: 100%;
-  max-width: 560px;
-  padding: 32px 32px 20px;
+  max-width: 760px;
+  padding: 32px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
-  box-shadow: 0 8px 40px rgb(0 0 0 / 0.08);
+  box-shadow: none;
 }
 .setup-loading {
   display: flex;
@@ -1310,7 +1298,7 @@ dialog.modal .settings-panel {
   font-weight: 600;
 }
 .setup-lead {
-  margin: 8px 0 20px;
+  margin: 8px 0 24px;
   color: var(--muted);
   font-size: var(--fs-md);
 }
@@ -1388,7 +1376,6 @@ dialog.modal .settings-panel {
   background: var(--bg);
   color: var(--muted);
 }
-/* A step's details: the full width, under its text (past the icon). */
 .setup-row-more {
   flex-basis: 100%;
   padding-left: 36px;
@@ -1484,7 +1471,6 @@ dialog.modal .settings-panel {
   font-size: var(--fs-sm);
 }
 
-/* Sidebar: a download still going on */
 .sidebar-download {
   display: flex;
   align-items: center;
@@ -1506,7 +1492,6 @@ dialog.modal .settings-panel {
   flex-shrink: 0;
 }
 
-/* The session's database: chip plus its Open button */
 .db-chip-group {
   display: flex;
   gap: 4px;
@@ -1518,7 +1503,6 @@ dialog.modal .settings-panel {
   color: var(--text);
 }
 
-/* "A new version is ready" */
 .update-banner {
   padding: 8px 16px;
   border-bottom: 1px solid var(--border);
@@ -1543,7 +1527,6 @@ dialog.modal .settings-panel {
   font-size: var(--fs-sm);
 }
 
-/* The assistant's steps: one line that rolls to the latest step. */
 .tool-steps {
   margin: 0 0 8px 2px;
 }
@@ -1600,7 +1583,6 @@ dialog.modal .settings-panel {
   padding: 0;
 }
 
-/* A chip that still needs a choice (the hosting before it is set). */
 .chip-attention {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -1620,7 +1602,6 @@ dialog.modal .settings-panel {
   gap: 8px;
 }
 
-/* Both Claude limits on the usage line: "5h ▬ 21% · Week ▬ 71%". */
 .usage-pair {
   display: inline-flex;
   align-items: center;
@@ -1630,7 +1611,6 @@ dialog.modal .settings-panel {
   width: 40px;
 }
 
-/* Where a version's files are, and where downloads go. */
 .settings-path {
   font-family: ui-monospace, monospace;
   font-size: var(--fs-xs);
@@ -1641,7 +1621,6 @@ dialog.modal .settings-panel {
   font-size: 0.92em;
 }
 
-/* "Loading versions…" in the chat's version menu. */
 .menu-loading {
   display: flex;
   align-items: center;
@@ -1682,7 +1661,6 @@ dialog.modal .settings-panel {
   font-weight: 600;
 }
 
-/* Files attached to the next message. */
 .attachments {
   display: flex;
   flex-wrap: wrap;
@@ -1716,7 +1694,6 @@ dialog.modal .settings-panel {
   font-size: var(--fs-xs);
 }
 
-/* A setup step's title opens what it checked. */
 .setup-row-toggle {
   display: inline-flex;
   align-items: center;
@@ -1769,7 +1746,6 @@ dialog.modal .settings-panel {
   word-break: break-all;
 }
 
-/* Setup doctor: check again / report, help under a problem, moved folders. */
 .setup-tools {
   display: flex;
   gap: 8px;
@@ -1802,7 +1778,6 @@ dialog.modal .settings-panel {
   background: var(--surface);
 }
 
-/* The open session: its title bar, then the chat (and the spec panel when shown). */
 .session-view {
   flex: 1;
   min-height: 0;
@@ -1821,7 +1796,7 @@ dialog.modal .settings-panel {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 46px;
+  height: 48px;
   padding: 0 16px 0 20px;
   border-bottom: 1px solid var(--border);
   background: var(--bg);
@@ -1871,7 +1846,6 @@ dialog.modal .settings-panel {
   border-radius: var(--r-sm);
 }
 
-/* "The spec is drawn" in the chat, with Open spec. */
 .spec-card {
   display: flex;
   align-items: center;
@@ -2077,7 +2051,6 @@ dialog.modal .settings-panel {
   font-size: var(--fs-sm);
 }
 
-/* Sidebar: every row is the same height, icon size and type. */
 .sidebar-title {
   display: flex;
   align-items: center;
@@ -2387,13 +2360,13 @@ dialog.modal > * {
   margin-top: 0;
   padding-top: 8px;
   height: 40px;
-  background: var(--surface);
+  background: var(--sidebar-bg);
 }
 .tree-project-header {
   position: sticky;
   top: 40px;
   z-index: 2;
-  background: var(--surface);
+  background: var(--sidebar-bg);
 }
 .tree-project-header:hover {
   background: var(--bg);
@@ -2469,11 +2442,6 @@ dialog.modal:focus {
   transform: rotate(-90deg);
 }
 /* Database menu: Automatic and the actions stay put, only the list scrolls. */
-.db-menu {
-  width: 320px;
-  max-height: none;
-  overflow: visible;
-}
 .menu-scroll {
   max-height: 340px;
   overflow-y: auto;
@@ -2593,8 +2561,8 @@ dialog.modal:focus {
 .project-page {
   flex: 1;
   display: flex;
-  gap: 40px;
-  padding: 40px 48px;
+  gap: 48px;
+  padding: 48px 32px;
   overflow-y: auto;
   min-height: 0;
 }
@@ -2613,41 +2581,51 @@ dialog.modal:focus {
 }
 .project-head h1 {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 1.5rem;
   font-weight: 600;
 }
 .project-tabs {
   position: relative;
   display: flex;
   gap: 4px;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 16px;
+  margin-bottom: 24px;
 }
 .project-tab {
   font: inherit;
   color: var(--muted);
   background: none;
   border: 0;
+  border-bottom: 2px solid transparent;
   padding: 8px 12px;
+  border-radius: 0;
+  margin-bottom: -1px;
   cursor: pointer;
-  transition: color 0.2s;
+  transition:
+    color 0.3s var(--motion),
+    background-color 0.3s var(--motion);
 }
 .project-tab:hover,
+.project-tab[aria-selected="true"] {
+  color: var(--text);
+}
 .project-tab[aria-selected="true"] {
   color: var(--text);
 }
 .project-tab-bar {
   position: absolute;
   bottom: -1px;
+  left: 0;
   height: 2px;
-  border-radius: 2px;
-  background: var(--text);
-  transition:
-    left 0.25s cubic-bezier(0.4, 0, 0.2, 1),
-    width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  width: 1px;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 0.3s var(--motion);
+  pointer-events: none;
 }
 .project-panel {
-  animation: panel-in 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  animation: panel-in 0.3s var(--motion);
 }
 .project-panel.from-left {
   --panel-from: -24px;
@@ -2658,14 +2636,7 @@ dialog.modal:focus {
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: translateX(var(--panel-from));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .project-panel,
-  .project-tab-bar {
-    animation: none;
-    transition: none;
+    transform: translateX(var(--panel-from, 24px));
   }
 }
 .project-count {
@@ -2689,7 +2660,7 @@ dialog.modal:focus {
   background: none;
   border: 0;
   border-bottom: 1px solid var(--border);
-  padding: 12px 4px;
+  padding: 16px 12px;
   cursor: pointer;
 }
 .project-row:hover {
@@ -2747,12 +2718,13 @@ dialog.modal:focus {
   font-weight: 600;
 }
 .project-side {
-  width: 320px;
+  width: 288px;
   flex-shrink: 0;
 }
 .project-side h2 {
   margin: 0 0 4px;
-  font-size: var(--fs-lg);
+  font-size: var(--fs-md);
+  font-weight: 600;
 }
 .file-viewer {
   max-width: 860px;
@@ -2778,7 +2750,7 @@ dialog.modal:focus {
   flex-shrink: 0;
 }
 
-/* Context rows, like a Claude Desktop project */
+/* Project context */
 .context-rows {
   list-style: none;
   margin: 0;
@@ -2791,8 +2763,8 @@ dialog.modal:focus {
   gap: 8px;
   margin: 0 -12px;
   padding: 0 12px;
-  border-radius: 10px;
-  transition: background 0.15s;
+  border-radius: var(--r-md);
+  transition: background-color 0.3s var(--motion);
 }
 /* The line between rows, hidden around the row under the pointer. */
 .context-row + .context-row::before {
@@ -2812,6 +2784,7 @@ dialog.modal:focus {
   opacity: 0;
 }
 .context-row-main {
+  border-radius: var(--r-md);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -2840,21 +2813,6 @@ dialog.modal:focus {
   color: var(--muted);
   font-size: var(--fs-xs);
 }
-.context-row-action {
-  flex-shrink: 0;
-  font: inherit;
-  color: var(--text);
-  background: none;
-  border: 0;
-  border-radius: var(--r-md);
-  padding: 4px 8px;
-  cursor: pointer;
-}
-
-.context-row-action:disabled {
-  color: var(--muted);
-  cursor: default;
-}
 .context-detail .context-list {
   margin-bottom: 8px;
 }
@@ -2872,7 +2830,6 @@ dialog.modal:focus {
   white-space: nowrap;
 }
 
-/* Custom modules: one group per linked folder, its path at the top */
 .module-groups {
   display: flex;
   flex-direction: column;
@@ -2899,7 +2856,6 @@ dialog.modal:focus {
   min-width: 0;
 }
 
-/* The project's databases */
 .database-row {
   cursor: default;
 }
@@ -2909,7 +2865,6 @@ dialog.modal:focus {
 .database-row .context-name {
   flex: 1;
 }
-/* Open, Stop and remove: one height, the remove button square. */
 .database-row .btn {
   height: 34px;
   min-width: 64px;
@@ -2944,14 +2899,15 @@ dialog.modal:focus {
   min-width: 220px;
 }
 
-/* Windows like Claude Desktop's: title, actions and × on one line */
+/* Detail sheets */
 .dialog.sheet {
+  animation: dialog-in 0.3s var(--motion);
   max-width: none;
   display: flex;
   flex-direction: column;
   max-height: min(80vh, 760px);
   padding: 18px 20px 16px;
-  border-radius: 14px;
+  border-radius: 16px;
 }
 .sheet-head {
   display: flex;
@@ -2970,17 +2926,6 @@ dialog.modal:focus {
   align-items: center;
   gap: 4px;
 }
-.sheet-tool {
-  font: inherit;
-  font-size: var(--fs-sm);
-  color: var(--text);
-  background: none;
-  border: 0;
-  border-radius: var(--r-md);
-  padding: 6px 10px;
-  cursor: pointer;
-}
-.sheet-tool:hover:not(:disabled),
 .sheet-close:hover {
   background: var(--hover, rgb(127 127 127 / 0.12));
 }
@@ -3053,7 +2998,6 @@ dialog.modal:focus {
   color: var(--muted);
   font-size: var(--fs-xs);
 }
-/* The remove button shows on the row under the pointer. */
 .sheet-remove {
   opacity: 0;
 }
@@ -3090,4 +3034,373 @@ dialog.modal:focus {
 .module-group-head {
   border-bottom: 0;
   padding-bottom: 4px;
+}
+
+[data-pointer-focus]:focus {
+  outline: none;
+}
+.project-eyebrow,
+.setup-eyebrow {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.project-side > .context-lead {
+  margin-bottom: 16px;
+}
+.context-row-main:focus-visible {
+  outline-offset: -2px;
+}
+.project-empty {
+  padding: 32px 12px;
+  color: var(--muted);
+}
+.project-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  color: var(--danger);
+}
+.setup-download {
+  margin-top: 24px;
+}
+.setup-download summary {
+  cursor: pointer;
+  padding: 8px 0;
+  font-weight: 500;
+}
+.setup-download .context-lead {
+  margin: 4px 0 16px;
+}
+.download-form {
+  overflow: visible;
+}
+.download-form > p,
+.download-form > [role="alert"] {
+  margin: 0;
+  padding: 16px;
+}
+.download-form .segmented {
+  flex-wrap: wrap;
+}
+.setup-download-progress {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+  font-size: var(--fs-sm);
+}
+.setup-download-progress > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.setup-download-progress progress {
+  width: 100%;
+  accent-color: var(--text);
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.btn,
+.icon-btn {
+  transition:
+    background-color 0.3s var(--motion),
+    color 0.3s var(--motion);
+}
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+@media (max-width: 1100px) {
+  .project-page {
+    flex-direction: column;
+    gap: 32px;
+    padding: 24px;
+  }
+  .project-main,
+  .project-side {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+  }
+  .project-side {
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+  }
+}
+@media (max-width: 700px) {
+  .setup {
+    padding: 12px;
+    place-items: start center;
+  }
+  .setup-card {
+    padding: 24px 16px;
+  }
+  .download-form .settings-row {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .project-head {
+    flex-wrap: wrap;
+  }
+  .project-row {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-tab-bar,
+  .project-panel,
+  .dialog.sheet {
+    animation: none;
+    transition: none;
+  }
+  .btn,
+  .icon-btn,
+  .project-tab {
+    transition: none;
+  }
+}
+
+.context-row-chevron {
+  display: inline-flex;
+  margin-left: auto;
+  transform: rotate(-90deg);
+}
+.context-row-main:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+.sheet-empty-state {
+  padding: 20px 0 16px;
+}
+.sheet-empty-state p {
+  margin: 0 0 12px;
+}
+.sheet-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 12px 0;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.database-controls {
+  position: sticky;
+  top: -28px;
+  z-index: 2;
+  padding-top: 20px;
+  background: var(--bg);
+}
+.database-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.database-search {
+  flex: 1 1 260px;
+}
+.database-filters input,
+.database-filters select {
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 12px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+}
+.database-search input {
+  width: 100%;
+}
+.database-filters input:focus-visible,
+.database-filters select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.database-results {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  border-bottom: 1px solid var(--border);
+}
+.database-results h3 {
+  margin: 0 auto 0 0;
+  color: var(--text);
+}
+.databases-list {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.databases-list .database-row {
+  padding: 12px 8px;
+  align-items: center;
+}
+.database-description {
+  min-width: 0;
+}
+.database-label,
+.database-id,
+.database-details {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.database-label {
+  font-weight: 500;
+}
+.database-id {
+  font-family: var(--font-mono, monospace);
+}
+.database-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 0;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.database-pagination > span {
+  margin-right: auto;
+}
+.project-create {
+  padding: 24px;
+}
+.project-create .sheet-head {
+  margin-bottom: 12px;
+}
+.project-create .sheet-head h2 {
+  font-size: var(--fs-xl);
+}
+.project-create-lead {
+  margin: 0 0 24px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.project-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+.project-create-field input {
+  height: 42px;
+}
+.project-create .dialog-actions {
+  margin-top: 24px;
+}
+.db-menu {
+  left: auto;
+  right: 0;
+  min-width: 280px;
+  overflow: visible;
+  width: min(380px, calc(100vw - 48px));
+  max-height: min(560px, calc(100vh - 200px));
+  display: flex;
+  flex-direction: column;
+}
+.db-menu > .db-choices {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.db-menu .menu-scroll {
+  min-height: 0;
+  max-height: 240px;
+}
+.db-menu .menu-item-text > span,
+.db-menu .menu-item-text > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.database-name-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.database-name-line .database-label {
+  min-width: 0;
+}
+.database-name-line .database-id {
+  flex-shrink: 0;
+  max-width: 35%;
+}
+.database-status {
+  flex: 0 0 160px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+@media (max-width: 1100px) {
+  .database-name-line {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .database-name-line .database-id {
+    max-width: 100%;
+    margin-left: 0;
+  }
+  .database-name-line .database-label {
+    max-width: 100%;
+  }
+  .database-status {
+    flex-basis: 120px;
+  }
+}
+
+.db-menu > .menu-group:not(.db-choices) {
+  flex-shrink: 0;
+}
+
+@media (max-width: 1100px) {
+  .database-filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .database-search {
+    grid-column: 1 / -1;
+  }
+  .database-filters select {
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.database-filters select[data-pointer-focus]:focus {
+  outline: none;
+}
+
+.project-head h1:focus {
+  outline: none;
 }

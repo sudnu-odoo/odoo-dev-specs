@@ -5,11 +5,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
-
-/// Odoo fixes its branches every week: a version is brought up to date after that.
-const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 
 use odoo_runtime::runtime::{
     BrokenSource, Edition, FoundSource, NoAccess, Runtime as OdooRuntime, SourceState, VersionInfo,
@@ -19,6 +16,12 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::commands::AppState;
+
+mod tasks;
+use tasks::TaskRegistry;
+pub use tasks::{Task, TaskState};
+
+const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 
 /// Name of the event carrying a [`TaskUpdate`] to the UI.
 pub const SETUP_EVENT: &str = "setup-progress";
@@ -63,32 +66,6 @@ impl Default for SetupHooks {
     }
 }
 
-/// Where a long setup step is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[derive(ts_rs::TS)]
-#[ts(export)]
-pub enum TaskState {
-    Running,
-    Done,
-    Failed,
-    /// GitHub refused: the person's account cannot read that repository.
-    NoAccess,
-}
-
-/// A long setup step, as the UI shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[derive(ts_rs::TS)]
-#[ts(export)]
-pub struct Task {
-    pub state: TaskState,
-    /// 0..=100 while downloading; none while waiting on something without progress.
-    pub progress: Option<u8>,
-    /// What is happening, or what went wrong, in plain words.
-    pub message: String,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskUpdate {
@@ -99,23 +76,15 @@ pub struct TaskUpdate {
 #[derive(Default)]
 pub struct SetupState {
     pub hooks: SetupHooks,
-    tasks: Mutex<HashMap<String, Task>>,
+    tasks: TaskRegistry,
 }
 
 impl SetupState {
     pub fn new(hooks: SetupHooks) -> Self {
         Self {
             hooks,
-            tasks: Mutex::default(),
+            tasks: TaskRegistry::default(),
         }
-    }
-
-    fn running(&self, key: &str) -> bool {
-        self.tasks
-            .lock()
-            .unwrap()
-            .get(key)
-            .is_some_and(|t| t.state == TaskState::Running)
     }
 }
 
@@ -149,11 +118,19 @@ fn task_key(edition: Edition, version: &str) -> String {
 
 /// Record a task's state and tell the UI.
 fn update<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) {
-    setup
-        .tasks
-        .lock()
-        .unwrap()
-        .insert(key.to_string(), task.clone());
+    setup.tasks.update(key, task.clone());
+    emit_task(app, key, task);
+}
+
+fn start_task<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) -> bool {
+    if !setup.tasks.start(key, task.clone()) {
+        return false;
+    }
+    emit_task(app, key, task);
+    true
+}
+
+fn emit_task<R: Runtime>(app: &AppHandle<R>, key: &str, task: Task) {
     let _ = app.emit(
         SETUP_EVENT,
         TaskUpdate {
@@ -201,7 +178,7 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
             broken: odoo.broken_sources(),
             found,
             ai_ready: providers().iter().any(|p| p.ready()),
-            tasks: setup.tasks.lock().unwrap().clone(),
+            tasks: setup.tasks.snapshot(),
         }
     })
     .await
@@ -246,12 +223,17 @@ pub async fn install_tools<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let setup = state.setup.clone();
-    if setup.running("tools") {
-        return Err("The tools are already being installed.".into());
-    }
     let user = setup.hooks.user.clone();
     if !system::valid_user(&user) {
         return Err(format!("Cannot set up a database user for \"{user}\"."));
+    }
+    if !start_task(
+        &app,
+        &setup,
+        "tools",
+        running(None, "Installing… (type your password in the window)"),
+    ) {
+        return Err("The tools are already being installed.".into());
     }
     let fixes = system::plan(&(setup.hooks.probe)());
     if fixes.is_empty() {
@@ -263,12 +245,6 @@ pub async fn install_tools<R: Runtime>(
         );
         return Ok(());
     }
-    update(
-        &app,
-        &setup,
-        "tools",
-        running(None, "Installing… (type your password in the window)"),
-    );
     let script = system::script(&fixes, &user);
     let result = tauri::async_runtime::spawn_blocking(move || {
         (setup.hooks.elevate)(&script).and_then(|_| {
@@ -281,7 +257,7 @@ pub async fn install_tools<R: Runtime>(
         })
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .unwrap_or_else(|e| Err(e.to_string()));
     let setup = &state.setup;
     match result {
         Ok(()) => {
@@ -308,14 +284,11 @@ pub async fn repair_postgres<R: Runtime>(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     let setup = state.setup.clone();
-    if setup.running("tools") {
-        return Err("The tools are already being installed.".into());
-    }
     let user = setup.hooks.user.clone();
     if !system::valid_user(&user) {
         return Err(format!("Cannot set up a database user for \"{user}\"."));
     }
-    update(
+    if !start_task(
         &app,
         &setup,
         "tools",
@@ -323,7 +296,9 @@ pub async fn repair_postgres<R: Runtime>(
             None,
             "Repairing PostgreSQL… (type your password in the window)",
         ),
-    );
+    ) {
+        return Err("The tools are already being installed.".into());
+    }
     let script = system::repair_script(&user);
     let check = setup.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -336,7 +311,7 @@ pub async fn repair_postgres<R: Runtime>(
         })
     })
     .await
-    .map_err(|e| e.to_string())?;
+    .unwrap_or_else(|e| Err(e.to_string()));
     match result {
         Ok(()) => {
             update(
@@ -384,16 +359,15 @@ pub fn prepare_odoo<R: Runtime>(
     }
     let key = format!("python:{version}");
     let setup = state.setup.clone();
-    if setup.running(&key) {
-        return Ok(());
-    }
-    let odoo = state.odoo.clone();
-    update(
+    if !start_task(
         &app,
         &setup,
         &key,
         running(None, "Installing Odoo's Python packages… (a few minutes)"),
-    );
+    ) {
+        return Ok(());
+    }
+    let odoo = state.odoo.clone();
     std::thread::spawn(move || {
         let task = match odoo.ensure_venv(&version) {
             Ok(_) => finished(TaskState::Done, "Ready."),
@@ -466,8 +440,7 @@ pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> 
         }
         let failed: Vec<String> = setup
             .tasks
-            .lock()
-            .unwrap()
+            .snapshot()
             .iter()
             .filter(|(_, t)| t.state == TaskState::Failed)
             .map(|(k, t)| format!("  {k}: {}", t.message))
@@ -510,11 +483,10 @@ pub fn download_odoo<R: Runtime>(
 ) -> Result<(), String> {
     let key = task_key(edition, &version);
     let setup = state.setup.clone();
-    if setup.running(&key) {
+    if !start_task(&app, &setup, &key, running(Some(0), "Downloading…")) {
         return Ok(());
     }
     let odoo = state.odoo.clone();
-    update(&app, &setup, &key, running(Some(0), "Downloading…"));
     std::thread::spawn(move || {
         let outcome = odoo.download_and_prepare(&version, edition, &mut |progress| {
             let message = match progress {
@@ -681,8 +653,8 @@ fn run_as_root(script: &str) -> Result<String, String> {
             Err("The password was not given, so nothing was installed.".into())
         }
         _ => {
-            let last: Vec<&str> = text.lines().rev().take(6).collect();
-            let last: Vec<&str> = last.into_iter().rev().collect();
+            let mut last: Vec<&str> = text.lines().rev().take(6).collect();
+            last.reverse();
             Err(format!("Installing failed:\n{}", last.join("\n")))
         }
     }

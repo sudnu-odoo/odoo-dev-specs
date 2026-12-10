@@ -1,3 +1,4 @@
+import type { OdooDownloads } from "../app/useOdooDownloads";
 import Modal from "./Modal";
 import { useState } from "react";
 import { useAssistants } from "../app/useAssistants";
@@ -10,6 +11,7 @@ import { setTextSize, stepTextSize, TEXT_SIZES, useTextSize } from "../lib/textS
 import type { EnvCheck, ProviderStatus } from "../lib/types";
 
 export interface SettingsPanelProps {
+  sourceDownloads: OdooDownloads;
   onClose: () => void;
   /** Open the first-run setup again (check the computer, downloads, logins). */
   onOpenSetup?: () => void;
@@ -20,11 +22,7 @@ const OFFLINE_VERSIONS = ["19.0", "18.0", "17.0"];
 
 type Page = "general" | "versions" | "ai";
 
-/**
- * Settings laid out like Antigravity's: a few pages on the left; on the right, titled
- * cards of rows, each a name, one grey line and one control. Changes save at once.
- */
-export default function SettingsPanel({ onClose, onOpenSetup }: SettingsPanelProps) {
+export default function SettingsPanel({ onClose, onOpenSetup, sourceDownloads }: SettingsPanelProps) {
   const [page, setPage] = useState<Page>("general");
   const canvasTheme = useCanvasTheme();
   const textSize = useTextSize();
@@ -169,7 +167,7 @@ export default function SettingsPanel({ onClose, onOpenSetup }: SettingsPanelPro
             </>
           )}
 
-          {page === "versions" && <VersionsPage />}
+          {page === "versions" && <VersionsPage sourceDownloads={sourceDownloads} />}
 
           {page === "ai" && (
             <>

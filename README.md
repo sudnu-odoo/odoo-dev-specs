@@ -51,7 +51,7 @@ databases on your own computer, filled with Odoo's demo data.
   source already on your computer (e.g. odev's worktrees), every version,
   and uses it where it is.
 - **Odoo versions**: each spec uses its client's version. Versions can also be
-  downloaded from GitHub in Settings, and are then kept up to date every week.
+  downloaded from GitHub during setup or in Settings, and are then kept up to date every week.
 - **Updates from inside the app**: a new version is one click away.
 - **Usage at a glance**: for Claude, your 5-hour and weekly limits under the
   message box.
@@ -67,7 +67,7 @@ databases on your own computer, filled with Odoo's demo data.
 - Ubuntu 22.04 or 24.04, 64-bit, with admin rights (you type your password
   once during the setup).
 - Odoo's source code on your computer, e.g. the worktrees odev makes. (Or
-  download versions from GitHub in Settings; Enterprise needs a GitHub
+  download versions from GitHub during setup or in Settings; Enterprise needs a GitHub
   account with access.)
 - An AI assistant installed on your computer: [Claude
   Code](https://code.claude.com/docs) or Antigravity.
@@ -97,8 +97,10 @@ Click **Set up everything**:
    database user.
 2. **Odoo source**: the app shows the versions it found on your computer
    (odev's worktrees and the usual folders) and uses them where they are:
-   nothing is downloaded and your folders are never changed. Nothing found?
-   Click **Choose a folder…** and pick your Odoo folder.
+   your folders are never changed. You can also choose an existing folder.
+   Nothing found? Open **Download Odoo source** in the setup, connect GitHub,
+   and choose your version and editions. Progress and retries stay in the setup.
+   These controls are also available later in **Settings → Odoo versions**.
 3. **AI assistant**: click **Log in** if you are not logged in yet. A window
    opens for it.
 
@@ -164,7 +166,7 @@ page first if you want them gone).
   Antigravity, as if you used them yourself.
 - **What goes online besides the AI**: Chrome's download (Google), the app's
   update check (GitHub, at each start), and only if you download Odoo
-  versions in Settings, the Odoo source (GitHub, over SSH with the app's own
+  versions during setup or in Settings, the Odoo source (GitHub, over SSH with the app's own
   key, plus a weekly update of those versions).
 - Your specs are plain files in `~/OdooSpecs/<Project>/<session>/`:
   `spec.excalidraw`, the screenshots, and the chat.

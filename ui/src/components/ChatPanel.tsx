@@ -20,7 +20,6 @@ export interface ChatPanelProps {
   /** Reasoning effort ("" = the CLI's default). */
   effort?: string;
   onEffortChange?: (effort: string) => void;
-  /** Log in to a provider whose models are locked. */
   onLogin?: (provider: string) => void;
   /** Provider the open session is tied to (after its first message). */
   sessionProvider?: string;
@@ -33,9 +32,7 @@ export interface ChatPanelProps {
   composerExtras?: ReactNode;
   /** Pick and prepare a file to attach; null when the person cancels. */
   onAttach?: () => Promise<Attachment | null>;
-  /** A line above the composer, e.g. that the message waits for a database. */
   notice?: string;
-  /** Show the spec panel (offered once the assistant has drawn the spec). */
   onOpenSpec?: () => void;
 }
 

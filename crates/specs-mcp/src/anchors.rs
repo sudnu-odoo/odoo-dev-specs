@@ -65,14 +65,11 @@ pub fn locate(elements: &[Element], anchor: &str) -> Result<Area> {
             .find(|e| e.kind == kind && !e.name.is_empty() && e.name == wanted)
     };
     let found = match kind {
-        Some("row") => {
-            let parts: Vec<Area> = ["label", "field"]
-                .iter()
-                .filter_map(|k| by_name(k))
-                .map(Area::of)
-                .collect();
-            parts.into_iter().reduce(Area::union)
-        }
+        Some("row") => ["label", "field"]
+            .iter()
+            .filter_map(|k| by_name(k))
+            .map(Area::of)
+            .reduce(Area::union),
         Some("text") => by_text(elements, wanted, None),
         Some(kind) => by_name(kind)
             .map(Area::of)
@@ -120,7 +117,6 @@ fn is_kind(k: &str) -> bool {
     )
 }
 
-/// Visible text, exact (ignoring case) first, then contained.
 /// The element showing `wanted`: an exact text before one that only contains it, and a
 /// real element (button, field, label…) before loose text such as a chatter line; among
 /// equals, the top-most one.
@@ -221,7 +217,7 @@ mod tests {
             900.0
         );
         // Two activities: which one is meant is unknown, so it is not guessed.
-        let mut two = one.clone();
+        let mut two = one;
         two.push(el(
             "activity",
             "",

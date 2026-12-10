@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::fsutil::write_atomic;
 
-/// Which AI assistant answers by default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(ts_rs::TS)]
@@ -20,8 +19,6 @@ pub enum Provider {
     Antigravity,
 }
 
-/// Persisted preferences. `#[serde(default)]` keeps every field optional on disk,
-/// so a missing field falls back to its default instead of failing to load.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 #[derive(ts_rs::TS)]

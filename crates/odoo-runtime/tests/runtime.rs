@@ -458,6 +458,10 @@ fn two_callers_creating_the_same_database_wait_for_one_complete_creation() {
 fn two_callers_starting_the_same_server_share_one() {
     let env = Env::new(&["specs_19_0_base_demo"], false);
     let ports: Vec<u16> = std::thread::scope(|s| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "Start every worker before joining to exercise concurrent startup"
+        )]
         let handles: Vec<_> = (0..2)
             .map(|_| {
                 s.spawn(|| {

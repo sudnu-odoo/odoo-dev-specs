@@ -10,17 +10,12 @@ export interface DatabaseMenuProps {
   disabled?: boolean;
   onChange: (name: string | null) => void;
   onManage: () => void;
-  /** Make a new database for this session. */
   onCreate?: () => void;
-  /** A database is being made: the chip says so. */
   creating?: boolean;
-  /** Open the session's database in the browser. */
   onOpen?: () => void;
-  /** It is starting (the Open button waits). */
   opening?: boolean;
 }
 
-/** Databases listed before "Show all". */
 const SHOWN = 5;
 
 const DbIcon = () => (
@@ -35,12 +30,6 @@ const DbIcon = () => (
   </svg>
 );
 
-/**
- * The session's database, as a quiet chip next to the model: "Automatic" until the
- * first screenshots (or the user) pick one. The menu lists the databases given (the
- * session's version), most recently used first: five, then "Show all", and a search
- * once there are more. Automatic stays on top and the actions at the bottom.
- */
 export default function DatabaseMenu({
   databases,
   selected,
@@ -70,7 +59,7 @@ export default function DatabaseMenu({
   const found = [...databases]
     .sort((a, b) => b.lastUsed - a.lastUsed)
     .filter((d) => {
-      const text = `${d.label} ${d.version} ${appsText(d.modules)}`.toLowerCase();
+      const text = `${d.label} ${d.name} ${d.version} ${appsText(d.modules)}`.toLowerCase();
       return words.every((w) => text.includes(w));
     });
   // Searching shows every match; otherwise the five most recent, and the chosen one.
@@ -87,7 +76,13 @@ export default function DatabaseMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled || creating}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open) {
+            setQuery("");
+            setAll(false);
+          }
+          setOpen((o) => !o);
+        }}
       >
         {creating ? <span className="spinner spinner-small" aria-hidden="true" /> : <DbIcon />}
         {label}
@@ -132,16 +127,16 @@ export default function DatabaseMenu({
             />
           </div>
           {databases.length > 0 && (
-            <div role="group" aria-label="Your databases" className="menu-group">
+            <div role="group" aria-label="Your databases" className="menu-group db-choices">
               <div className="menu-head" aria-hidden="true">
                 Your databases
               </div>
-              {databases.length > SHOWN && (
+              {databases.length > 0 && (
                 <input
                   autoFocus
                   className="menu-search"
                   aria-label="Search databases"
-                  placeholder="Search by name or app…"
+                  placeholder="Search names, versions or apps…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {

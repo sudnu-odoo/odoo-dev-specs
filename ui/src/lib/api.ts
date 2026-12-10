@@ -1,4 +1,4 @@
-// Typed wrappers around the Tauri commands in src-tauri/src/commands.rs.
+// Typed IPC boundary; command handlers live in src-tauri/src/commands/.
 // Components never call `invoke` directly.
 import type { Attachment } from "./bindings/Attachment";
 import type { ContextFile } from "./bindings/ContextFile";

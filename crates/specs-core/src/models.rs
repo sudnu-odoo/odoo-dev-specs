@@ -6,7 +6,6 @@ use serde::Serialize;
 
 use crate::settings::Provider;
 
-/// One selectable model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[derive(ts_rs::TS)]
@@ -47,7 +46,6 @@ impl Provider {
         PROVIDERS.into_iter().find(|p| p.id() == id)
     }
 
-    /// Name shown in the picker.
     pub fn display_name(self) -> &'static str {
         match self {
             Provider::Claude => "Claude",
@@ -130,7 +128,6 @@ pub fn provider_of(id: &str) -> Option<Provider> {
     PROVIDERS.into_iter().find(|p| is_valid(*p, id))
 }
 
-/// The default model id for a provider (the first in its list).
 pub fn default_model(provider: Provider) -> String {
     models(provider)
         .into_iter()

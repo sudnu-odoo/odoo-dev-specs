@@ -2,7 +2,14 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
-import VersionsPage from "./VersionsPage";
+import VersionsPageView from "./VersionsPage";
+import { useOdooDownloads } from "../app/useOdooDownloads";
+
+const refreshDownloads = () => {};
+function VersionsPage() {
+  const downloads = useOdooDownloads(refreshDownloads);
+  return <VersionsPageView sourceDownloads={downloads} />;
+}
 
 vi.mock("../lib/api", () => ({
   api: {
@@ -130,13 +137,13 @@ describe("VersionsPage", () => {
     mocked.odooPublishedVersions.mockReturnValue(new Promise(() => {}));
     render(<VersionsPage />);
     expect(await screen.findByRole("group", { name: "Odoo 19.2" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Loading the versions Odoo publishes…");
+    expect(screen.getByRole("status")).toHaveTextContent("Loading available versions…");
   });
 
   it("says when GitHub cannot be reached", async () => {
     mocked.odooPublishedVersions.mockRejectedValue("GitHub did not answer within 20 s.");
     render(<VersionsPage />);
-    expect(await screen.findByText(/Could not get the versions from GitHub/)).toHaveTextContent(
+    expect(await screen.findByText(/Could not load Odoo versions/)).toHaveTextContent(
       "GitHub did not answer within 20 s.",
     );
   });

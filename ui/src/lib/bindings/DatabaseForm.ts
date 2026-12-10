@@ -7,8 +7,4 @@ export type DatabaseForm = {
 /**
  * The next free name, e.g. "db-19-3".
  */
-suggestedLabel: string, 
-/**
- * This computer has the enterprise source for the version.
- */
-enterpriseAvailable: boolean, };
+suggestedLabel: string, enterpriseAvailable: boolean, };

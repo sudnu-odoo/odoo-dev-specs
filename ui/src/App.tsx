@@ -86,6 +86,16 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [view, setView] = useState<"session" | "databases" | "project">("session");
   const [pageProject, setPageProject] = useState<string | null>(null);
+  const main = useRef<HTMLDivElement>(null);
+  const focusCreatedProject = useRef(false);
+  useEffect(() => {
+    if (view !== "project" || !focusCreatedProject.current) return;
+    const heading = main.current?.querySelector<HTMLElement>(".project-head h1");
+    if (heading) {
+      heading.focus({ preventScroll: true });
+      focusCreatedProject.current = false;
+    }
+  }, [view, pageProject]);
   // A project to show in the sidebar, chosen in the search (`at` makes each pick new).
   const [reveal, setReveal] = useState<{ project: string; at: number } | null>(null);
   // "New database…" from a session's chip: the form, then the session it is for.
@@ -128,10 +138,13 @@ export default function App() {
     reloadDatabases();
   }, [app.projects, reloadDatabases]);
   // First run: the setup shows by itself until the computer is ready.
-  const setup = useSetup();
+  const setup = useSetup(versions.reload);
   // Shown by itself while the computer is not ready, until the person opens or closes it.
   const [setupChoice, setSetupOpen] = useState<boolean | null>(null);
   const setupOpen = setupChoice ?? (setup.status ? !setup.complete : null);
+  useEffect(() => {
+    if (setupChoice === null && setup.status) setSetupOpen(!setup.complete);
+  }, [setupChoice, setup.status, setup.complete]);
   const providers = useAssistants(!!setupOpen).assistants ?? [];
   const download = setup.downloading
     ? {
@@ -205,6 +218,7 @@ export default function App() {
     <div className="app">
       <Sidebar
         projects={app.projects}
+        sessionLastUsed={app.sessionLastUsed}
         reveal={reveal}
         selected={app.selected}
         onSelect={(ref) => {
@@ -234,13 +248,14 @@ export default function App() {
         onOpenProjectContext={setContextProject}
         projectOpen={view === "project" ? pageProject : null}
         onOpenProject={(name) => {
+          app.visitProject(name);
           setPageProject(name);
           setView("project");
         }}
         onRenameSession={app.renameSession}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <div className="main">
+      <div className="main" ref={main}>
         <UpdateBanner />
         {app.error && (
           <div role="alert" className="banner-error">
@@ -357,6 +372,11 @@ export default function App() {
           onCancel={() => setDialog(null)}
           onCreate={async (name) => {
             await app.createProject(name);
+            focusCreatedProject.current = true;
+            app.close();
+            setPageProject(name);
+            setView("project");
+            setReveal({ project: name, at: Date.now() });
             setDialog(null);
           }}
         />
@@ -390,16 +410,19 @@ export default function App() {
       {setupOpen && (
         <SetupScreen
           setup={setup}
+          versions={versions}
           providers={providers}
           onLogin={app.login}
           onDone={() => {
             setSetupOpen(false);
+            versions.reload();
             app.reloadModels();
           }}
         />
       )}
       {settingsOpen && (
         <SettingsPanel
+          sourceDownloads={setup.sourceDownloads}
           onClose={() => {
             setSettingsOpen(false);
             // A provider may have been logged in: refresh the model picker.

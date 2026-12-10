@@ -18,9 +18,7 @@ use crate::workspace::Workspace;
 /// dirs, diagram tools, Odoo runtime, demo data) is used whichever provider answers.
 #[derive(Debug, Clone)]
 pub struct ClaudeConfig {
-    /// The `claude` executable.
     pub program: PathBuf,
-    /// Which assistant answers (from the user's settings).
     pub provider: Provider,
     /// Read-only folders for the assistant, e.g. the Odoo source checkouts.
     pub read_dirs: Vec<PathBuf>,
@@ -81,7 +79,6 @@ pub async fn send_message(
 ) -> Result<ChatEvent> {
     let meta = workspace.session(project, session_id)?;
     let cwd = workspace.session_dir(project, session_id)?;
-    // The guides the assistant reads on demand, refreshed when the app is updated.
     claude::guides::install(&cwd)?;
     workspace.append_transcript(
         project,
@@ -94,7 +91,6 @@ pub async fn send_message(
     // The assistant reads the client's linked modules from up-to-date copies.
     if !project.trim().is_empty() {
         let _ = crate::project_context::addons(workspace, project);
-        // Screenshots on the project's database, which runs the client's modules.
         if let Some(dir) = &claude.runtime_dir {
             let runtime = odoo_runtime::runtime::Runtime::for_app(
                 dir.clone(),
@@ -177,7 +173,6 @@ pub async fn send_message(
         turn,
         parse,
         |event| {
-            // The assistants' failures, said plainly (also in the saved transcript).
             let event = match event {
                 ChatEvent::Finished {
                     is_error: true,

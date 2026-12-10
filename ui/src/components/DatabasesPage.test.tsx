@@ -60,12 +60,37 @@ function setup(over: Partial<Databases> = {}, usage: Record<string, number> = {}
 describe("DatabasesPage", () => {
   it("lists every database in one list, with their details", () => {
     setup({}, { specs_db_sales: 2 });
-    const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(["Your databases"]);
     const row = screen.getByRole("listitem", { name: "Sales demo" });
     expect(row).toHaveTextContent("19.0 · Sales, CRM · Community · demo data");
     expect(row).toHaveTextContent(/Running · 420 MB · used today · 2 sessions/);
     expect(screen.getByRole("listitem", { name: "Auto 19.0: stock" })).toHaveTextContent("Stopped");
+  });
+
+  it("bounds a large collection and combines search, version and status filters", async () => {
+    const many = Array.from({ length: 65 }, (_, i) =>
+      db({
+        name: `db_${i}`,
+        label: `Client ${String(i).padStart(2, "0")}`,
+        lastUsed: 100 - i,
+        version: i % 2 ? "18.0" : "19.0",
+        running: i === 64,
+        modules: i === 64 ? ["crm"] : [],
+      }),
+    );
+    setup({ databases: many });
+    expect(screen.getAllByRole("listitem")).toHaveLength(20);
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("listitem", { name: "Client 20" })).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search databases" }), "crm");
+    await userEvent.selectOptions(screen.getByLabelText("Filter by Odoo version"), "19.0");
+    await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "running");
+    expect(screen.getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.getByRole("listitem", { name: "Client 64" })).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Filter by Odoo version"), "18.0");
+    expect(screen.getByText("No matching databases.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getAllByRole("listitem")).toHaveLength(20);
+    expect(screen.getByRole("listitem", { name: "Client 00" })).toBeInTheDocument();
   });
 
   it("opens a database in the browser and stops a running one", async () => {
@@ -170,7 +195,7 @@ describe("DatabasesPage", () => {
 
   it("invites to create a first database", () => {
     setup({ databases: [] });
-    expect(screen.getByText(/None yet/)).toBeInTheDocument();
+    expect(screen.getByText("No databases yet.")).toBeInTheDocument();
   });
 
   it("offers only the Odoo versions on this computer, 19.0 or not", async () => {

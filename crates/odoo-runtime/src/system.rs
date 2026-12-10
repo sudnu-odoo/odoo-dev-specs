@@ -682,7 +682,7 @@ mod tests {
             postgres_port_taken: true,
             ..all_good()
         };
-        let r = postgres(taken.clone());
+        let r = postgres(taken);
         assert_eq!(
             (r.cause, r.fix),
             (Some(Cause::PostgresPortTaken), Some(FixKind::Manual))

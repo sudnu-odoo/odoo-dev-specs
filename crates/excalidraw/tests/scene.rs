@@ -587,7 +587,7 @@ fn overlaps_between_texts_and_boxes_are_reported() {
     )
     .unwrap();
     assert_eq!(s.overlapping(&boxed), vec![title.clone()]);
-    assert_eq!(s.overlapping(&title), vec![boxed.clone()]);
+    assert_eq!(s.overlapping(&title), vec![boxed]);
     // Writing on a screenshot, or outlining part of it, is meant to overlap it.
     assert!(s.overlapping(&on_shot).is_empty());
 }

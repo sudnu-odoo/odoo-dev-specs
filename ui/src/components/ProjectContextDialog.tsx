@@ -39,7 +39,6 @@ export interface ProjectContextDialogProps {
   onChanged?: () => void;
 }
 
-/** Any file, like Claude Desktop. */
 const FILE_KINDS: { name: string; extensions: string[] }[] = [];
 const ZIP = [{ name: "Zip", extensions: ["zip"] }];
 
@@ -54,10 +53,6 @@ function size(bytes: number): string {
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-/**
- * What every session of a project reads, laid out like a Claude Desktop project:
- * one row per part, its details in a small window.
- */
 export default function ProjectContextDialog({
   project,
   actions,
@@ -73,14 +68,21 @@ export default function ProjectContextDialog({
   const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
+    let current = true;
     setCtx(null);
+    setError(null);
     actions
       .load(project)
-      .then(setCtx)
-      .catch((e) => setError(String(e)));
-    // Loaded once per project.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project]);
+      .then((context) => {
+        if (current) setCtx(context);
+      })
+      .catch((e) => {
+        if (current) setError(String(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [project, actions]);
 
   async function run(label: string, work: () => Promise<void>) {
     setBusy(label);
@@ -97,7 +99,6 @@ export default function ProjectContextDialog({
     }
   }
 
-  /** After the modules change: install them into the project's databases. */
   async function changeModules(label: string, work: () => Promise<void>) {
     await run(label, async () => {
       await work();
@@ -132,11 +133,6 @@ export default function ProjectContextDialog({
     const path = await actions.pickFolder("Folder of the client's modules");
     if (path) await changeModules("modules", async () => void (await actions.addModuleFolder(project, path)));
   };
-  const uploadZip = async () => {
-    const path = await actions.pickFile("Modules (.zip)", ZIP);
-    if (path)
-      await changeModules("modules", async () => imported(await actions.importModules(project, path)));
-  };
 
   const studio = ctx?.modules.filter((m) => m.source === "studio") ?? [];
   const uploaded = ctx?.modules.filter((m) => m.source === "module") ?? [];
@@ -144,28 +140,21 @@ export default function ProjectContextDialog({
   const moduleCount = uploaded.length + folders.reduce((n, f) => n + f.modules.length, 0);
   const memory = ctx?.memory.split("\n").filter((l) => l.trim()) ?? [];
 
-  const row = (
-    d: Detail,
-    icon: IconName,
-    label: string,
-    meta: string | null,
-    action: string,
-    onAction: () => void,
-  ) => (
+  const row = (d: Detail, icon: IconName, label: string, meta: string | null) => (
     <li className="context-row">
-      <button type="button" className="context-row-main" onClick={() => show(d)}>
+      <button
+        type="button"
+        className="context-row-main"
+        aria-label={`View ${label.toLowerCase()}`}
+        disabled={busy !== null || !ctx}
+        onClick={() => show(d)}
+      >
         <Icon name={icon} size={18} />
         <span className="context-row-label">{label}</span>
         {meta && <span className="context-row-meta">{meta}</span>}
-      </button>
-      <button
-        type="button"
-        className="context-row-action"
-        aria-label={`${action} ${label.toLowerCase()}`}
-        disabled={busy !== null || !ctx}
-        onClick={onAction}
-      >
-        {busy === d ? "…" : action}
+        <span className="context-row-chevron">
+          <Icon name="chevron" size={16} />
+        </span>
       </button>
     </li>
   );
@@ -183,19 +172,13 @@ export default function ProjectContextDialog({
     </button>
   );
 
-  /**
-   * A window like Claude Desktop's: the title, the window's actions and × on one
-   * line, the content, and a summary or buttons at the bottom.
-   */
   const popup = ({
     title,
-    tools,
     lead,
     body,
     foot,
   }: {
     title: string;
-    tools?: ReactNode;
     lead?: string;
     body: ReactNode;
     foot?: ReactNode;
@@ -205,7 +188,6 @@ export default function ProjectContextDialog({
         <div className="sheet-head">
           <h2>{title}</h2>
           <div className="sheet-tools">
-            {tools}
             <button
               type="button"
               className="icon-btn sheet-close"
@@ -235,7 +217,7 @@ export default function ProjectContextDialog({
   );
 
   const tool = (label: string, onClick: () => void) => (
-    <button type="button" className="sheet-tool" disabled={busy !== null} onClick={onClick}>
+    <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onClick}>
       {label}
     </button>
   );
@@ -323,54 +305,73 @@ export default function ProjectContextDialog({
     files: () =>
       popup({
         title: "Files",
-        tools: tool("Add", addFile),
         body: (
-          <ul className="sheet-list">
-            {ctx?.files.length === 0 && <li className="sheet-empty">No files yet.</li>}
-            {ctx?.files.map((f) =>
-              item(
-                f.name,
-                "files",
-                f.name,
-                size(f.bytes),
-                remove(f.name, () => run("files", () => actions.removeFile(project, f.name))),
-              ),
+          <>
+            {ctx?.files.length === 0 ? (
+              <div className="sheet-empty-state">
+                <p>No project files yet.</p>
+                <p className="sheet-lead">Add reference files to share across this project's sessions.</p>
+                {tool("Add files", addFile)}
+              </div>
+            ) : (
+              <div className="sheet-toolbar">{tool("Add files", addFile)}</div>
             )}
-          </ul>
+            <ul className="sheet-list">
+              {ctx?.files.map((f) =>
+                item(
+                  f.name,
+                  "files",
+                  f.name,
+                  size(f.bytes),
+                  remove(f.name, () => run("files", () => actions.removeFile(project, f.name))),
+                ),
+              )}
+            </ul>
+          </>
         ),
-        foot: <span className="sheet-summary">{plural(ctx?.files.length ?? 0, "file")}</span>,
       }),
     studio: () =>
       popup({
         title: "Studio",
-        tools: tool(studio.length ? "Replace" : "Import", importStudio),
         body: (
-          <ul className="sheet-list">
-            {studio.length === 0 && <li className="sheet-empty">No Studio export yet.</li>}
-            {studio.map((m) =>
-              item(
-                m.name,
-                "wand",
-                m.name,
-                m.removedRecords > 0 ? `${plural(m.removedRecords, "record")} left out` : null,
-                remove(m.name, () => run("studio", () => actions.removeModule(project, m.name))),
-              ),
+          <>
+            {studio.length === 0 ? (
+              <div className="sheet-empty-state">
+                <p>No Studio export yet.</p>
+                <p className="sheet-lead">Import the client's Odoo Studio export for this project.</p>
+                {tool("Import Studio export", importStudio)}
+              </div>
+            ) : (
+              <div className="sheet-toolbar">{tool("Replace export", importStudio)}</div>
             )}
-          </ul>
+            <ul className="sheet-list">
+              {studio.map((m) =>
+                item(
+                  m.name,
+                  "wand",
+                  m.name,
+                  m.removedRecords > 0 ? `${plural(m.removedRecords, "record")} left out` : null,
+                  remove(m.name, () => run("studio", () => actions.removeModule(project, m.name))),
+                ),
+              )}
+            </ul>
+          </>
         ),
       }),
     modules: () =>
       popup({
         title: "Custom modules",
-        tools: (
-          <>
-            {tool("Upload zip", uploadZip)}
-            {tool("Add folder", addFolder)}
-          </>
-        ),
         body: (
           <div className="module-groups">
-            {moduleCount === 0 && folders.length === 0 && <p className="sheet-empty">No modules yet.</p>}
+            {moduleCount === 0 && folders.length === 0 ? (
+              <div className="sheet-empty-state">
+                <p>No custom modules yet.</p>
+                <p className="sheet-lead">Add a local folder containing the client's Odoo modules.</p>
+                {tool("Add folder", addFolder)}
+              </div>
+            ) : (
+              <div className="sheet-toolbar">{tool("Add folder", addFolder)}</div>
+            )}
             {folders.map((f) => (
               <section key={f.path} className="module-group" aria-label={f.path}>
                 <div className="sheet-item module-group-head">
@@ -415,43 +416,17 @@ export default function ProjectContextDialog({
             )}
           </div>
         ),
-        foot: <span className="sheet-summary">{plural(moduleCount, "module")}</span>,
       }),
   };
 
   const content = (
     <>
       <ul className="context-rows" aria-label="Project context">
-        {row("instructions", "note", "Instructions", null, ctx?.instructions ? "Edit" : "Add", () =>
-          show("instructions"),
-        )}
-        {row(
-          "files",
-          "files",
-          "Files",
-          ctx?.files.length ? plural(ctx.files.length, "file") : null,
-          "Add",
-          addFile,
-        )}
-        {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null, "View", () =>
-          show("memory"),
-        )}
-        {row(
-          "studio",
-          "wand",
-          "Studio",
-          studio[0]?.name ?? null,
-          studio.length ? "Replace" : "Import",
-          importStudio,
-        )}
-        {row(
-          "modules",
-          "code",
-          "Custom modules",
-          moduleCount ? plural(moduleCount, "module") : null,
-          "Add",
-          () => show("modules"),
-        )}
+        {row("instructions", "note", "Instructions", ctx?.instructions ? "Set" : null)}
+        {row("files", "files", "Files", ctx?.files.length ? plural(ctx.files.length, "file") : null)}
+        {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null)}
+        {row("studio", "wand", "Studio", studio[0]?.name ?? null)}
+        {row("modules", "code", "Custom modules", moduleCount ? plural(moduleCount, "module") : null)}
       </ul>
       {busy === "install" && !detail && (
         <p role="status" className="context-hint">

@@ -25,7 +25,7 @@ bindings:           ## TypeScript types for the UI, generated from the Rust ones
 	cargo test -q --workspace export_bindings
 
 lint:               ## Static checks (no changes)
-	cargo clippy --workspace --all-targets -- -D warnings
+	cargo clippy --workspace --all-targets --locked -- -D warnings
 	npm --prefix ui run -s lint
 	npm --prefix ui run -s typecheck
 

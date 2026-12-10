@@ -18,6 +18,7 @@ vi.mock("../lib/api", () => ({
 }));
 
 const mocked = vi.mocked(api);
+const downloads = { downloads: {}, download: vi.fn(), addEnterprise: vi.fn(), inProgress: () => false };
 const settings: Settings = { provider: "claude", defaultVersion: "19.0", demoData: true };
 const healthy: EnvReport = {
   checks: [
@@ -45,14 +46,14 @@ beforeEach(() => {
 
 describe("SettingsPanel", () => {
   it("offers the versions Odoo publishes on GitHub while none is downloaded", async () => {
-    render(<SettingsPanel onClose={() => {}} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={() => {}} />);
     expect(await screen.findByRole("option", { name: "saas-20.1" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "20.0" })).toBeInTheDocument();
   });
 
   it("makes the text bigger or smaller, and back to 100%", async () => {
     localStorage.removeItem("textSize");
-    render(<SettingsPanel onClose={() => {}} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={() => {}} />);
     const size = await screen.findByRole("button", { name: "100%" });
     await userEvent.click(screen.getByRole("button", { name: "Larger text" }));
     expect(size).toHaveTextContent("110%");
@@ -64,13 +65,13 @@ describe("SettingsPanel", () => {
   });
 
   it("shows the Odoo settings on the General page", async () => {
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     expect(await screen.findByLabelText("Odoo version")).toHaveValue("19.0");
     expect(screen.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("saves each change at once, without a Save button", async () => {
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     await screen.findByRole("option", { name: "20.0" });
     await userEvent.selectOptions(screen.getByLabelText("Odoo version"), "20.0");
     expect(mocked.saveSettings).toHaveBeenLastCalledWith({ ...settings, defaultVersion: "20.0" });
@@ -84,7 +85,7 @@ describe("SettingsPanel", () => {
   });
 
   it("hides a healthy setup and shows only what needs fixing", async () => {
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     await screen.findByLabelText("Odoo version");
     expect(screen.queryByText("/usr/bin/git")).not.toBeInTheDocument();
     expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
@@ -103,7 +104,7 @@ describe("SettingsPanel", () => {
         },
       ],
     });
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     expect(await screen.findByText("Install Google Chrome or Chromium.")).toBeInTheDocument();
     expect(screen.getByText("Needs attention")).toBeInTheDocument();
     expect(screen.getByText("Chrome").closest("[data-status]")).toHaveAttribute("data-status", "missing");
@@ -111,20 +112,20 @@ describe("SettingsPanel", () => {
 
   it("can be closed", async () => {
     const onClose = vi.fn();
-    render(<SettingsPanel onClose={onClose} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={onClose} />);
     await userEvent.click(await screen.findByRole("button", { name: "Close settings" }));
     expect(onClose).toHaveBeenCalled();
   });
 
   it("has no usage or preferred assistant: those live in the chat", async () => {
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     await screen.findByLabelText("Odoo version");
     expect(screen.queryByText(/preferred assistant/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/usage/i)).not.toBeInTheDocument();
   });
 
   it("lists each AI service as connected or with a login button", async () => {
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     await userEvent.click(await screen.findByRole("button", { name: "AI services" }));
     expect(await screen.findByRole("group", { name: "Claude" })).toHaveTextContent("Connected");
     await userEvent.click(screen.getByRole("button", { name: "Log in to Antigravity" }));
@@ -133,7 +134,7 @@ describe("SettingsPanel", () => {
 
   it("chooses the diagram theme, light by default", async () => {
     localStorage.clear();
-    render(<SettingsPanel onClose={vi.fn()} />);
+    render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
     const theme = await screen.findByRole("radiogroup", { name: "Theme" });
     expect(theme.querySelector('[aria-checked="true"]')).toHaveTextContent("Light");
     await userEvent.click(screen.getByRole("radio", { name: "Dark" }));

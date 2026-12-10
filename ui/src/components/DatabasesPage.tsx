@@ -1,5 +1,5 @@
 import RowMenu from "./RowMenu";
-import { useState } from "react";
+import { useRef, useState, type PointerEvent, type KeyboardEvent, type FocusEvent } from "react";
 import type { Databases, DatabaseBusy } from "../app/useDatabases";
 import { appsText, sizeText, usedText } from "../lib/odooApps";
 import type { DatabaseInfo } from "../lib/types";
@@ -14,6 +14,16 @@ export interface DatabasesPageProps {
   versions?: string[];
 }
 
+const selectFocus = {
+  onPointerDown: (event: PointerEvent<HTMLSelectElement>) =>
+    event.currentTarget.setAttribute("data-pointer-focus", ""),
+  onKeyDown: (event: KeyboardEvent<HTMLSelectElement>) =>
+    event.currentTarget.removeAttribute("data-pointer-focus"),
+  onBlur: (event: FocusEvent<HTMLSelectElement>) => event.currentTarget.removeAttribute("data-pointer-focus"),
+};
+
+const PAGE_SIZE = 20;
+
 const BUSY_TEXT: Record<DatabaseBusy, string> = {
   starting: "Starting…",
   stopping: "Stopping…",
@@ -22,24 +32,55 @@ const BUSY_TEXT: Record<DatabaseBusy, string> = {
   deleting: "Deleting…",
 };
 
-/**
- * The local Odoo databases, most recently used first (also the ones the assistant
- * made for screenshots: they are databases like any other). Each can be opened in the browser, stopped, renamed, copied,
- * reset or deleted; new ones are made fresh with the chosen apps.
- */
 export default function DatabasesPage({ dbs, usage, defaultVersion = "19.0", versions }: DatabasesPageProps) {
+  const container = useRef<HTMLElement>(null);
   const [creatingForm, setCreatingForm] = useState(false);
   const [asking, setAsking] = useState<{ kind: "rename" | "duplicate"; db: DatabaseInfo } | null>(null);
-  const all = [...dbs.databases].sort((a, b) => b.lastUsed - a.lastUsed);
+  const [query, setQuery] = useState("");
+  const [version, setVersion] = useState("");
+  const [status, setStatus] = useState("");
+  const [sort, setSort] = useState("recent");
+  const [page, setPage] = useState(0);
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const availableVersions = [...new Set(dbs.databases.map((db) => db.version).filter(Boolean))].sort((a, b) =>
+    b.localeCompare(a, undefined, { numeric: true }),
+  );
+  const filtered = dbs.databases
+    .filter((db) => {
+      const text =
+        `${db.label} ${db.name} ${db.version} ${appsText(db.modules)} ${db.enterprise ? "Enterprise" : "Community"}`.toLowerCase();
+      return (
+        words.every((word) => text.includes(word)) &&
+        (!version || db.version === version) &&
+        (!status || db.running === (status === "running"))
+      );
+    })
+    .sort((a, b) => {
+      if (sort === "name")
+        return a.label.localeCompare(b.label, undefined, { numeric: true }) || a.name.localeCompare(b.name);
+      if (sort === "version")
+        return (
+          b.version.localeCompare(a.version, undefined, { numeric: true }) || a.label.localeCompare(b.label)
+        );
+      return b.lastUsed - a.lastUsed || a.name.localeCompare(b.name);
+    });
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1));
+  const start = currentPage * PAGE_SIZE;
+  const shown = filtered.slice(start, start + PAGE_SIZE);
+  const hasFilters = !!(query || version || status);
+  function clearFilters() {
+    setQuery("");
+    setVersion("");
+    setStatus("");
+    setPage(0);
+  }
 
   return (
-    <section className="databases" aria-labelledby="databases-title">
+    <section ref={container} className="databases" aria-labelledby="databases-title">
       <header className="databases-header">
         <div>
           <h2 id="databases-title">Databases</h2>
-          <p className="settings-lead">
-            Local Odoo for screenshots and trying things out. Demo data only, never client data.
-          </p>
+          <p className="settings-lead">Manage local Odoo databases for your sessions and screenshots.</p>
         </div>
         <button className="btn btn-primary" onClick={() => setCreatingForm(true)} disabled={dbs.creating}>
           New database
@@ -61,13 +102,124 @@ export default function DatabasesPage({ dbs, usage, defaultVersion = "19.0", ver
         </div>
       )}
 
-      <h3>Your databases</h3>
-      {all.length === 0 ? (
-        <p className="settings-muted databases-empty">
-          None yet. Create one to set Odoo up like your client, then pick it in a session.
-        </p>
+      <div className="database-controls">
+        <div className="database-filters">
+          <label className="database-search">
+            <span className="sr-only">Search databases</span>
+            <input
+              type="search"
+              value={query}
+              placeholder="Search names, apps or database IDs…"
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(0);
+              }}
+            />
+          </label>
+          <label>
+            <span className="sr-only">Filter by Odoo version</span>
+            <select
+              {...selectFocus}
+              value={version}
+              onChange={(e) => {
+                setVersion(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">All versions</option>
+              {availableVersions.map((v) => (
+                <option key={v} value={v}>
+                  Odoo {v}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Filter by status</span>
+            <select
+              {...selectFocus}
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">All statuses</option>
+              <option value="running">Running</option>
+              <option value="stopped">Stopped</option>
+            </select>
+          </label>
+          <label>
+            <span className="sr-only">Sort databases</span>
+            <select
+              {...selectFocus}
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="recent">Recently used</option>
+              <option value="name">Name</option>
+              <option value="version">Odoo version</option>
+            </select>
+          </label>
+        </div>
+        <div className="database-results">
+          <h3>
+            Your databases <span className="project-count">{dbs.databases.length}</span>
+          </h3>
+          <span aria-live="polite">
+            {hasFilters
+              ? `${filtered.length} matching`
+              : `${dbs.databases.filter((db) => db.running).length} running`}
+          </span>
+          {hasFilters && (
+            <button className="btn btn-quiet btn-small" onClick={clearFilters}>
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+      {dbs.databases.length === 0 ? (
+        <div className="sheet-empty-state">
+          <p>No databases yet.</p>
+          <p className="settings-muted">Create a database, then use it in a session.</p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="sheet-empty-state">
+          <p>No matching databases.</p>
+          <p className="settings-muted">Try another name, app or version, or clear your filters.</p>
+        </div>
       ) : (
-        renderList(all)
+        renderList(shown)
+      )}
+      {filtered.length > PAGE_SIZE && (
+        <nav className="database-pagination" aria-label="Database pages">
+          <span>
+            {start + 1}–{Math.min(start + PAGE_SIZE, filtered.length)} of {filtered.length}
+          </span>
+          <button
+            className="btn btn-small"
+            disabled={currentPage === 0}
+            onClick={() => {
+              setPage(currentPage - 1);
+              container.current?.scrollTo?.({ top: 0 });
+            }}
+          >
+            Previous
+          </button>
+          <button
+            className="btn btn-small"
+            disabled={start + PAGE_SIZE >= filtered.length}
+            onClick={() => {
+              setPage(currentPage + 1);
+              container.current?.scrollTo?.({ top: 0 });
+            }}
+          >
+            Next
+          </button>
+        </nav>
       )}
 
       {creatingForm && (
@@ -145,8 +297,9 @@ function DatabaseRow({
   onReset,
   onDelete,
 }: RowProps) {
+  const displayLabel = db.label === "Auto" ? db.name : db.label;
   const details = [
-    db.version,
+    db.version || "Version unknown",
     appsText(db.modules),
     db.enterprise ? "Enterprise" : "Community",
     db.demoData ? "demo data" : "no demo data",
@@ -160,13 +313,24 @@ function DatabaseRow({
     .filter(Boolean)
     .join(" · ");
   return (
-    <li className="settings-row database-row" aria-label={db.label} aria-busy={!!busy || undefined}>
+    <li className="settings-row database-row" aria-label={displayLabel} aria-busy={!!busy || undefined}>
       <span className="database-dot" data-running={db.running} aria-hidden="true" />
-      <div className="settings-row-text">
-        <span>{db.label}</span>
-        <small>{details}</small>
-        <small>{status}</small>
+      <div className="settings-row-text database-description">
+        <div className="database-name-line">
+          <span className="database-label" title={displayLabel}>
+            {displayLabel}
+          </span>
+          {displayLabel !== db.name && (
+            <small className="database-id" title={db.name}>
+              {db.name}
+            </small>
+          )}
+        </div>
+        <small className="database-details" title={details}>
+          {details}
+        </small>
       </div>
+      <span className="database-status">{status}</span>
       <button className="btn btn-small" onClick={onOpen} disabled={!!busy} title="Open in your browser">
         Open
       </button>

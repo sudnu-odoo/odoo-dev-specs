@@ -2,7 +2,6 @@ import type { Hosting } from "../lib/types";
 import { usePopover } from "../app/usePopover";
 import { newestFirst } from "../lib/versions";
 
-/** "saas-19.2" -> "19.2"; stable versions stay as they are. */
 export const versionLabel = (v: string) => v.replace(/^saas-/, "");
 
 const HOSTINGS: { value: Hosting; title: string; detail: string }[] = [
@@ -45,7 +44,6 @@ export default function HostingMenu({
   const current = HOSTINGS.find((h) => h.value === hosting);
   const label = current ? `${current.title}${version ? ` · ${versionLabel(version)}` : ""}` : "Hosting?";
 
-  /** The version a hosting starts with: keep the current one when it fits. */
   const versionFor = (h: Hosting): string => {
     if (h === "online")
       return version && all.includes(version) ? version : (all[0] ?? version ?? defaultVersion);

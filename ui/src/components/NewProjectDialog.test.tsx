@@ -9,7 +9,7 @@ describe("NewProjectDialog", () => {
     render(<NewProjectDialog existing={["Acme"]} onCreate={onCreate} onCancel={vi.fn()} />);
     const field = screen.getByRole("textbox", { name: "Project name" });
     expect(field).toHaveFocus();
-    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create project" })).toBeDisabled();
     await userEvent.type(field, "  Umbrella {Enter}");
     expect(onCreate).toHaveBeenCalledWith("Umbrella");
   });

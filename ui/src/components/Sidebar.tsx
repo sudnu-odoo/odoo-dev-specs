@@ -8,29 +8,23 @@ import RowMenu from "./RowMenu";
 export interface SidebarProps {
   /** Projects; the sessions without a project come as the one named "". */
   projects: ProjectInfo[];
+  sessionLastUsed?: (session: SessionMeta) => number;
   selected: SessionRef | null;
   onSelect: (ref: SessionRef) => void;
   /** Start a session without a project (Ctrl+N). */
   onNewSession: () => void;
-  /** Open the search (Ctrl+K). */
   onSearch: () => void;
-  /** Ask for a new project's name. */
   onNewProject: () => void;
   onCreateSession: (project: string) => void;
   onDeleteSession: (ref: SessionRef) => void;
-  /** Delete a project and all its sessions (asks first). */
   onDeleteProject: (project: string) => void;
-  /** Open the project's context: instructions, files, the client's customizations. */
   onOpenProjectContext: (project: string) => void;
-  /** Open the project's page (its sessions, drawings and files). */
   onOpenProject: (project: string) => void;
-  /** The project whose page is open. */
   projectOpen?: string | null;
   /** Put a session in a project ("" = none), by drag and drop. */
   onMoveSession: (ref: SessionRef, project: string) => void;
   onRenameSession: (ref: SessionRef, title: string) => Promise<void>;
   onOpenSettings: () => void;
-  /** The Databases page is showing (instead of a session). */
   databasesOpen?: boolean;
   onOpenDatabases?: () => void;
   /** Ids of the sessions whose assistant is answering right now. */
@@ -38,7 +32,6 @@ export interface SidebarProps {
   /** A setup download still going on; clicking it opens the setup. */
   download?: { label: string; percent: number | null } | null;
   onOpenSetup?: () => void;
-  /** Pin a session or a project at the top of the list, or unpin it. */
   onPinSession: (ref: SessionRef, pinned: boolean) => void;
   onPinProject: (project: string, pinned: boolean) => void;
   /** A project to unfold and scroll to (picked in the search); `at` makes each pick new. */
@@ -49,11 +42,11 @@ const PINNED = "\u0000pinned";
 const PROJECTS = "\u0000projects";
 const SESSIONS = "\u0000sessions";
 
-/** Sessions shown per project (and without one) before "Show more". */
 export const SHOWN = 5;
 
 export default function Sidebar({
   projects,
+  sessionLastUsed = (session) => session.updated_at,
   selected,
   onSelect,
   onNewSession,
@@ -105,6 +98,7 @@ export default function Sidebar({
   }, [openId, openProjectName]);
   useEffect(() => {
     if (!reveal) return;
+    openProject(PROJECTS);
     openProject(reveal.project);
     requestAnimationFrame(() =>
       tree.current
@@ -123,16 +117,15 @@ export default function Sidebar({
         {showAll.has(key) ? "Show less" : `Show ${sessions.length - listed(sessions, key).length} more`}
       </button>
     );
-  // The session being dragged, and the place it would land ("" = no project).
   const [dragging, setDragging] = useState<SessionRef | null>(null);
   const [over, setOver] = useState<string | null>(null);
   // Pinned sessions are listed only in Pinned.
   const loose = (projects.find((p) => p.name === "")?.sessions ?? []).filter((s) => !s.pinned);
   const named = projects.filter((p) => p.name !== "" && !p.pinned);
   const pinnedProjects = projects.filter((p) => p.name !== "" && p.pinned);
-  const pinnedSessions = projects.flatMap((p) =>
-    p.sessions.filter((s) => s.pinned).map((s) => ({ session: s, project: p.name })),
-  );
+  const pinnedSessions = projects
+    .flatMap((p) => p.sessions.filter((s) => s.pinned).map((s) => ({ session: s, project: p.name })))
+    .sort((a, b) => sessionLastUsed(b.session) - sessionLastUsed(a.session));
 
   /** Props that make an element a place to drop a session into `project`. */
   const dropInto = (project: string) => ({
@@ -280,8 +273,10 @@ export default function Sidebar({
           </div>
         )}
         <SectionTitle title="Projects" folded={fold.has(PROJECTS)} onToggle={() => fold.toggle(PROJECTS)}>
-          <button className="icon-btn" aria-label="New project" onClick={onNewProject}>
-            <Icon name="plus" />
+          <button className="icon-btn" aria-label="New project" title="New project" onClick={onNewProject}>
+            <svg className="icon" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 8h10M8 3v10" fill="none" stroke="currentColor" strokeWidth="2" />
+            </svg>
           </button>
         </SectionTitle>
         {!fold.has(PROJECTS) && (
