@@ -54,7 +54,8 @@ The four main pieces have different jobs:
 ## Workspace features
 
 - **Projects and sessions:** keep each client's work together, pin useful
-  items, and return to recently used projects and conversations.
+  items, and drag projects or sessions into your preferred order. Opening an
+  item keeps its position; a newly created project starts at the top.
 - **Shared project context:** manage instructions, files, assistant memory,
   Studio exports, and custom module folders from the project page.
 - **Database management:** search by name, app, or database ID; filter by

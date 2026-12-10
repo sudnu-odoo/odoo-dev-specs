@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
 import type { Model, ProjectInfo, SessionData, SessionRef, Hosting } from "../lib/types";
 import type { Attachment } from "../lib/bindings/Attachment";
-import { useRecentActivity } from "./useRecentActivity";
+import { useWorkspaceOrder } from "./useWorkspaceOrder";
 import { pickFile } from "../lib/pickFile";
 
 const sameRef = (a: SessionRef | null, b: SessionRef | null) =>
@@ -15,8 +15,9 @@ const sameRef = (a: SessionRef | null, b: SessionRef | null) =>
 /** App-level state and actions: projects, the open session, and its chat. */
 export function useSpecsApp() {
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
-  const recent = useRecentActivity(projects);
-  const visit = recent.visit;
+  const ordered = useWorkspaceOrder(projects);
+  const addProject = ordered.addProject;
+  const addSession = ordered.addSession;
   const [selected, setSelected] = useState<SessionRef | null>(null);
   const [session, setSession] = useState<SessionData | null>(null);
   // Every session's chat, so one can keep answering while another is open.
@@ -105,31 +106,27 @@ export function useSpecsApp() {
     }
   }, [diagramDetached, selected, openTitle]);
 
-  const open = useCallback(
-    async (ref: SessionRef) => {
-      setSelected(ref);
-      // Never pair the new selection with the previous session's data while loading.
-      setSession(null);
-      try {
-        const [data, running] = await Promise.all([
-          api.loadSession(ref),
-          // The backend knows which turns are still going, also after a UI reload.
-          api.runningSessions().catch(() => [] as string[]),
-        ]);
-        setSession(data);
-        visit(ref.project, ref.sessionId);
-        dispatch({
-          type: "opened",
-          sessionId: ref.sessionId,
-          transcript: data.transcript,
-          running: running.includes(ref.sessionId),
-        });
-      } catch (e) {
-        setError(String(e));
-      }
-    },
-    [visit],
-  );
+  const open = useCallback(async (ref: SessionRef) => {
+    setSelected(ref);
+    // Never pair the new selection with the previous session's data while loading.
+    setSession(null);
+    try {
+      const [data, running] = await Promise.all([
+        api.loadSession(ref),
+        // The backend knows which turns are still going, also after a UI reload.
+        api.runningSessions().catch(() => [] as string[]),
+      ]);
+      setSession(data);
+      dispatch({
+        type: "opened",
+        sessionId: ref.sessionId,
+        transcript: data.transcript,
+        running: running.includes(ref.sessionId),
+      });
+    } catch (e) {
+      setError(String(e));
+    }
+  }, []);
 
   const close = useCallback(() => {
     setSelected(null);
@@ -139,23 +136,24 @@ export function useSpecsApp() {
   const createProject = useCallback(
     async (name: string) => {
       await api.createProject(name);
-      visit(name);
+      addProject(name);
       await refresh();
     },
-    [refresh, visit],
+    [refresh, addProject],
   );
 
   const createSession = useCallback(
     async (project: string) => {
       try {
         const meta = await api.createSession(project, DEFAULT_TITLE);
+        addSession(meta.id);
         await refresh();
         await open({ project, sessionId: meta.id });
       } catch (e) {
         setError(String(e));
       }
     },
-    [open, refresh],
+    [open, refresh, addSession],
   );
 
   /** A new session without a project (Ctrl+N). */
@@ -332,9 +330,10 @@ export function useSpecsApp() {
   }, []);
 
   return {
-    projects: recent.projects,
-    visitProject: visit,
-    sessionLastUsed: recent.sessionLastUsed,
+    projects: ordered.projects,
+    reorderProject: ordered.reorderProject,
+    reorderSession: ordered.reorderSession,
+    sessionPosition: ordered.sessionPosition,
     selected,
     session,
     chat,

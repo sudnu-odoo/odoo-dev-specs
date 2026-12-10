@@ -70,6 +70,24 @@ describe("Sidebar", () => {
     expect(within(invoice).getByRole("status", { name: "Working" })).toBeInTheDocument();
   });
 
+  it("reorders projects and sessions without moving sessions between projects", () => {
+    const props = setup({ onReorderProject: vi.fn(), onReorderSession: vi.fn() });
+    const transfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+    const acme = screen.getByRole("button", { name: "Acme" }).closest(".tree-project")!;
+    const globex = screen.getByRole("button", { name: "Globex" }).closest(".tree-project")!;
+    fireEvent.dragStart(globex.querySelector(".tree-project-header")!, { dataTransfer: transfer });
+    fireEvent.dragOver(acme, { dataTransfer: transfer });
+    fireEvent.drop(acme, { dataTransfer: transfer });
+    expect(props.onReorderProject).toHaveBeenCalledWith("Globex", "Acme", false);
+    const source = screen.getByRole("button", { name: "Invoice layout" }).closest(".tree-session")!;
+    const target = screen.getByRole("button", { name: "Delivery window" }).closest(".tree-session")!;
+    fireEvent.dragStart(source, { dataTransfer: transfer });
+    fireEvent.dragOver(target, { dataTransfer: transfer });
+    fireEvent.drop(target, { dataTransfer: transfer });
+    expect(props.onReorderSession).toHaveBeenCalledWith("s2", "s1", false);
+    expect(props.onMoveSession).not.toHaveBeenCalled();
+  });
+
   it("opens a project's page when its name is clicked", async () => {
     const props = setup();
     await userEvent.click(screen.getByRole("button", { name: "Acme" }));

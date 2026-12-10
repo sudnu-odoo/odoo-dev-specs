@@ -218,7 +218,9 @@ export default function App() {
     <div className="app">
       <Sidebar
         projects={app.projects}
-        sessionLastUsed={app.sessionLastUsed}
+        sessionPosition={app.sessionPosition}
+        onReorderProject={app.reorderProject}
+        onReorderSession={app.reorderSession}
         reveal={reveal}
         selected={app.selected}
         onSelect={(ref) => {
@@ -248,7 +250,6 @@ export default function App() {
         onOpenProjectContext={setContextProject}
         projectOpen={view === "project" ? pageProject : null}
         onOpenProject={(name) => {
-          app.visitProject(name);
           setPageProject(name);
           setView("project");
         }}

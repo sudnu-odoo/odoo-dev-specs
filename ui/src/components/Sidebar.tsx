@@ -8,7 +8,9 @@ import RowMenu from "./RowMenu";
 export interface SidebarProps {
   /** Projects; the sessions without a project come as the one named "". */
   projects: ProjectInfo[];
-  sessionLastUsed?: (session: SessionMeta) => number;
+  sessionPosition?: (id: string) => number;
+  onReorderProject?: (source: string, target: string, after: boolean) => void;
+  onReorderSession?: (source: string, target: string, after: boolean) => void;
   selected: SessionRef | null;
   onSelect: (ref: SessionRef) => void;
   /** Start a session without a project (Ctrl+N). */
@@ -46,7 +48,9 @@ export const SHOWN = 5;
 
 export default function Sidebar({
   projects,
-  sessionLastUsed = (session) => session.updated_at,
+  sessionPosition,
+  onReorderProject,
+  onReorderSession,
   selected,
   onSelect,
   onNewSession,
@@ -108,7 +112,7 @@ export default function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
 
-  /** The sessions listed: the most recent ones, and the open one wherever it is. */
+  /** Keep the open session visible even when it falls outside the first five. */
   const listed = (sessions: SessionMeta[], key: string) =>
     showAll.has(key) ? sessions : sessions.filter((s, i) => i < SHOWN || s.id === openId);
   const more = (sessions: SessionMeta[], key: string, nested: boolean) =>
@@ -119,18 +123,46 @@ export default function Sidebar({
     );
   const [dragging, setDragging] = useState<SessionRef | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [draggingProject, setDraggingProject] = useState<string | null>(null);
+  const [insertion, setInsertion] = useState<{ key: string; after: boolean } | null>(null);
+  const clearDrag = () => {
+    setDragging(null);
+    setDraggingProject(null);
+    setOver(null);
+    setInsertion(null);
+  };
+  const afterRow = (event: DragEvent) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return event.clientY > bounds.top + bounds.height / 2;
+  };
   // Pinned sessions are listed only in Pinned.
   const loose = (projects.find((p) => p.name === "")?.sessions ?? []).filter((s) => !s.pinned);
   const named = projects.filter((p) => p.name !== "" && !p.pinned);
   const pinnedProjects = projects.filter((p) => p.name !== "" && p.pinned);
   const pinnedSessions = projects
     .flatMap((p) => p.sessions.filter((s) => s.pinned).map((s) => ({ session: s, project: p.name })))
-    .sort((a, b) => sessionLastUsed(b.session) - sessionLastUsed(a.session));
+    .sort((a, b) =>
+      sessionPosition
+        ? sessionPosition(a.session.id) - sessionPosition(b.session.id)
+        : b.session.updated_at - a.session.updated_at,
+    );
 
   /** Props that make an element a place to drop a session into `project`. */
   const dropInto = (project: string) => ({
     "data-drop": dragging && dragging.project !== project && over === project ? "true" : undefined,
     onDragOver: (e: DragEvent) => {
+      if (draggingProject !== null) {
+        if (!project || draggingProject === project || !onReorderProject) return;
+        const source = projects.find((p) => p.name === draggingProject);
+        const target = projects.find((p) => p.name === project);
+        if (!!source?.pinned !== !!target?.pinned) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        const header = e.currentTarget.querySelector(".tree-project-header");
+        const bounds = header?.getBoundingClientRect() ?? e.currentTarget.getBoundingClientRect();
+        setInsertion({ key: `project:${project}`, after: e.clientY > bounds.top + bounds.height / 2 });
+        return;
+      }
       if (!dragging || dragging.project === project) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
@@ -142,12 +174,13 @@ export default function Sidebar({
     },
     onDrop: (e: DragEvent) => {
       e.preventDefault();
-      if (dragging && dragging.project !== project) {
+      if (draggingProject !== null && insertion?.key === `project:${project}`) {
+        onReorderProject?.(draggingProject, project, insertion.after);
+      } else if (dragging && dragging.project !== project) {
         if (project) closed.open(project);
         onMoveSession(dragging, project);
       }
-      setDragging(null);
-      setOver(null);
+      clearDrag();
     },
   });
 
@@ -168,10 +201,30 @@ export default function Sidebar({
         onSelect={() => onSelect(ref)}
         onRename={(title) => onRenameSession(ref, title)}
         onDelete={() => onDeleteSession(ref)}
-        onDragStart={() => setDragging(ref)}
-        onDragEnd={() => {
-          setDragging(null);
+        onDragStart={() => {
+          setDragging(ref);
+          setDraggingProject(null);
+        }}
+        onDragEnd={clearDrag}
+        insertion={insertion?.key === `session:${s.id}` ? (insertion.after ? "after" : "before") : undefined}
+        onDragOver={(event) => {
+          if (!dragging || dragging.sessionId === s.id || !onReorderSession) return;
+          const source = projects
+            .flatMap((p) => p.sessions)
+            .find((session) => session.id === dragging.sessionId);
+          if (!!source?.pinned !== !!s.pinned || (!s.pinned && dragging.project !== project)) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.dataTransfer.dropEffect = "move";
           setOver(null);
+          setInsertion({ key: `session:${s.id}`, after: afterRow(event) });
+        }}
+        onDrop={(event) => {
+          if (!dragging || insertion?.key !== `session:${s.id}`) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onReorderSession?.(dragging.sessionId, s.id, afterRow(event));
+          clearDrag();
         }}
       />
     );
@@ -183,7 +236,21 @@ export default function Sidebar({
     const open = !closed.has(p.name);
     return (
       <div key={p.name} className="tree-project" data-project={p.name} {...dropInto(p.name)}>
-        <div className="side-row tree-project-header">
+        <div
+          className="side-row tree-project-header"
+          draggable={!!onReorderProject}
+          data-reorder={
+            insertion?.key === `project:${p.name}` ? (insertion.after ? "after" : "before") : undefined
+          }
+          onDragStart={(event) => {
+            event.stopPropagation();
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", p.name);
+            setDraggingProject(p.name);
+            setDragging(null);
+          }}
+          onDragEnd={clearDrag}
+        >
           <button
             className="icon-btn tree-toggle"
             aria-expanded={open}
@@ -390,6 +457,9 @@ interface SessionRowProps {
   onDelete: () => void;
   onDragStart: () => void;
   onDragEnd: () => void;
+  onDragOver: (event: DragEvent) => void;
+  onDrop: (event: DragEvent) => void;
+  insertion?: "before" | "after";
 }
 
 function SessionRow(p: SessionRowProps) {
@@ -442,7 +512,11 @@ function SessionRow(p: SessionRowProps) {
     <div
       className={className}
       draggable
+      data-reorder={p.insertion}
+      onDragOver={p.onDragOver}
+      onDrop={p.onDrop}
       onDragStart={(e) => {
+        e.stopPropagation();
         e.dataTransfer.effectAllowed = "move";
         e.dataTransfer.setData("text/plain", title);
         p.onDragStart();

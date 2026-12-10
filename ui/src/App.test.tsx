@@ -714,6 +714,34 @@ describe("App", () => {
     expect(projectRows[0]).toHaveAttribute("data-project", "Umbrella");
   });
 
+  it("keeps project and session positions when they are opened", async () => {
+    projects = [...projects, { name: "Globex", sessions: [] }];
+    render(<App />);
+    await screen.findByRole("button", { name: "Delivery window" });
+    const projectNames = () =>
+      [...screen.getByRole("navigation", { name: "Projects" }).querySelectorAll(".tree-project")].map((row) =>
+        row.getAttribute("data-project"),
+      );
+    const sessionNames = () =>
+      [
+        ...screen
+          .getByRole("button", { name: "Acme" })
+          .closest(".tree-project")!
+          .querySelectorAll(".tree-session .side-row-label"),
+      ].map((label) => label.textContent);
+    const originalProjects = projectNames();
+    const originalSessions = sessionNames();
+    await userEvent.click(screen.getByRole("button", { name: "Globex" }));
+    expect(await screen.findByRole("heading", { name: "Globex" })).toBeInTheDocument();
+    expect(projectNames()).toEqual(originalProjects);
+    await userEvent.click(screen.getByRole("button", { name: "New spec" }));
+    await waitFor(() =>
+      expect(mocked.loadSession).toHaveBeenCalledWith({ project: "Acme", sessionId: "s2" }),
+    );
+    expect(projectNames()).toEqual(originalProjects);
+    expect(sessionNames()).toEqual(originalSessions);
+  });
+
   it("moves the open session to another project by drag and drop", async () => {
     projects = [...projects, { name: "Globex", sessions: [] }];
     await openSession("Delivery window");
