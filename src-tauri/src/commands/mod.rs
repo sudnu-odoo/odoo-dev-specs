@@ -4,6 +4,7 @@ mod chat;
 mod databases;
 mod projects;
 mod providers;
+mod running;
 mod sessions;
 mod settings;
 mod state;

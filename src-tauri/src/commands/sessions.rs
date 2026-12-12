@@ -4,6 +4,16 @@ use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::SessionMeta;
 use tauri::State;
 
+use super::running::Reservation;
+
+/// Keep a turn from starting while a command changes the session.
+fn reserve(state: &AppState, session_id: &str, busy: &str) -> CmdResult<Reservation> {
+    state
+        .running
+        .reserve(&[session_id.to_string()])
+        .ok_or_else(|| busy.to_string())
+}
+
 #[derive(Debug, Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct SessionData {
@@ -32,7 +42,13 @@ pub async fn move_session(
     session_id: String,
     project: String,
 ) -> CmdResult<()> {
+    let reservation = reserve(
+        &state,
+        &session_id,
+        "Stop the assistant before moving this session.",
+    )?;
     with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
         workspace.move_session(&session_id, &project)
     })
     .await
@@ -57,7 +73,13 @@ pub async fn rename_session(
     session_id: String,
     title: String,
 ) -> CmdResult<SessionMeta> {
+    let reservation = reserve(
+        &state,
+        &session_id,
+        "Stop the assistant before renaming this session.",
+    )?;
     with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
         workspace.rename_session(&project, &session_id, &title)
     })
     .await
@@ -69,10 +91,13 @@ pub async fn delete_session(
     project: String,
     session_id: String,
 ) -> CmdResult<()> {
-    if state.running.lock().unwrap().contains_key(&session_id) {
-        return Err("Stop the assistant before deleting this session.".into());
-    }
+    let reservation = reserve(
+        &state,
+        &session_id,
+        "Stop the assistant before deleting this session.",
+    )?;
     with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
         workspace.delete_session(&project, &session_id)
     })
     .await
@@ -171,10 +196,13 @@ pub async fn set_session_database(
     session_id: String,
     database: Option<String>,
 ) -> CmdResult<()> {
-    if state.running.lock().unwrap().contains_key(&session_id) {
-        return Err("Wait until the assistant has finished to change the database.".into());
-    }
+    let reservation = reserve(
+        &state,
+        &session_id,
+        "Wait until the assistant has finished to change the database.",
+    )?;
     with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
         workspace.set_database(&project, &session_id, database.as_deref())
     })
     .await

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use odoo_runtime::doctor::Probe;
@@ -7,7 +6,6 @@ use specs_core::chat::ClaudeConfig;
 use specs_core::providers::ProviderStatus;
 use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
-use tokio::sync::oneshot;
 
 /// Opens a command for the user to follow (a login), or says why it could not.
 pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
@@ -15,10 +13,7 @@ pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
 pub struct AppState {
     pub workspace: Arc<Workspace>,
     pub claude: Option<ClaudeConfig>,
-    /// Session id -> cancel switch of its running turn. The entry stays until the
-    /// turn has really ended (the switch is taken when cancelling), so a new turn
-    /// cannot start while the old process is still shutting down.
-    pub running: Mutex<HashMap<String, Option<oneshot::Sender<()>>>>,
+    pub running: super::running::RunningSessions,
     pub providers: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
     pub launch: Arc<Launcher>,
     pub settings: Arc<SettingsStore>,
@@ -41,7 +36,7 @@ impl AppState {
         Self {
             workspace: Arc::new(workspace),
             claude,
-            running: Mutex::default(),
+            running: Default::default(),
             providers: Arc::new(crate::environment::provider_status),
             launch: Arc::new(crate::environment::open_in_terminal),
             settings: Arc::new(settings),

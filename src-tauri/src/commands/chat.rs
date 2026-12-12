@@ -4,8 +4,7 @@ use serde::Serialize;
 use specs_core::chat;
 use specs_core::events::ChatEvent;
 use specs_core::providers::ProviderStatus;
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
-use tokio::sync::oneshot;
+use tauri::{AppHandle, Emitter, Runtime, State};
 
 /// Name of the event carrying [`ChatEventPayload`] to the UI.
 pub const CHAT_EVENT: &str = "chat-event";
@@ -47,6 +46,10 @@ pub async fn send_message<R: Runtime>(
     let Some(base) = &state.claude else {
         return Err("The assistant is not set up.".into());
     };
+    // Reserve before anything is persisted, so a rejected send changes nothing.
+    let Some((reservation, cancel_rx)) = state.running.reserve_turn(&session_id) else {
+        return Err("The assistant is still answering in this session.".into());
+    };
     let meta = state
         .workspace
         .session(&project, &session_id)
@@ -82,43 +85,39 @@ pub async fn send_message<R: Runtime>(
             .map_err(user_error)?;
     }
     let claude = turn.config;
-    let (cancel_tx, cancel_rx) = oneshot::channel();
-    {
-        let mut running = state.running.lock().unwrap();
-        if running.contains_key(&session_id) {
-            return Err("The assistant is still answering in this session.".into());
-        }
-        running.insert(session_id.clone(), Some(cancel_tx));
-    }
 
     let workspace = state.workspace.clone();
-    tauri::async_runtime::spawn(async move {
-        let emit = |event: ChatEvent| {
-            let payload = ChatEventPayload {
-                session_id: session_id.clone(),
-                event,
-            };
-            let _ = app.emit(CHAT_EVENT, payload);
+    let turn_session = session_id.clone();
+    let emit = move |event: ChatEvent| {
+        let payload = ChatEventPayload {
+            session_id: session_id.clone(),
+            event,
         };
-        let result = chat::send_message(
-            &workspace,
-            &project,
-            &session_id,
-            &text,
-            &claude,
-            emit,
-            cancel_rx,
-        )
-        .await;
+        let _ = app.emit(CHAT_EVENT, payload);
+    };
+    tauri::async_runtime::spawn(async move {
+        let turn_emit = emit.clone();
+        // A turn of its own, so a panic in it still frees the session and ends
+        // with a `finished` event.
+        let turn = tauri::async_runtime::spawn(async move {
+            chat::send_message(
+                &workspace,
+                &project,
+                &turn_session,
+                &text,
+                &claude,
+                turn_emit,
+                cancel_rx,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        });
+        let result = turn.await.map_err(|e| e.to_string()).and_then(|r| r);
         // Free the session before announcing the end, so the UI can send right away.
-        app.state::<AppState>()
-            .running
-            .lock()
-            .unwrap()
-            .remove(&session_id);
-        let last = result.unwrap_or_else(|e| ChatEvent::Finished {
+        drop(reservation);
+        let last = result.unwrap_or_else(|message| ChatEvent::Finished {
             is_error: true,
-            message: Some(e.to_string()),
+            message: Some(message),
         });
         emit(last);
     });
@@ -150,20 +149,10 @@ pub async fn attach_file(
 /// it opens one of them (also after the UI reloaded).
 #[tauri::command]
 pub fn running_sessions(state: State<'_, AppState>) -> Vec<String> {
-    let mut ids: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
-    ids.sort();
-    ids
+    state.running.turns()
 }
 
 #[tauri::command]
 pub fn cancel_turn(state: State<'_, AppState>, session_id: String) {
-    if let Some(cancel) = state
-        .running
-        .lock()
-        .unwrap()
-        .get_mut(&session_id)
-        .and_then(Option::take)
-    {
-        let _ = cancel.send(());
-    }
+    state.running.cancel(&session_id);
 }
