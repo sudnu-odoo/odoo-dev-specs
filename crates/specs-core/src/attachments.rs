@@ -75,9 +75,9 @@ fn pdf_text(
         name.to_lowercase().ends_with(".pdf"),
         "Only PDF files can be attached for now."
     );
-    let stem = safe_stem(&name);
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
+    let stem = free_name(&folder, &safe_stem(&name), &[".md", "-layout.png"]);
 
     let text = run(
         &tools.pdftotext,
@@ -232,7 +232,7 @@ fn attach_with(
     }
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
-    let stem = safe_stem(&name);
+    let stem = free_name(&folder, &safe_stem(&name), &[".md"]);
     let plain = |kept: String, removed: u32| -> Result<Attachment> {
         let text_file = format!("{FOLDER}/{stem}.md");
         std::fs::write(session_dir.join(&text_file), kept)?;
@@ -259,7 +259,15 @@ fn attach_with(
         })
     };
     // Kept files keep the name the person knows.
-    let safe_name = name.replace(['/', '\\'], "_");
+    let safe_name = {
+        let name = name.replace(['/', '\\'], "_");
+        match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => {
+                format!("{}.{ext}", free_name(&folder, stem, &[&format!(".{ext}")]))
+            }
+            _ => free_name(&folder, &name, &[""]),
+        }
+    };
 
     if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods") {
         let (text, removed) = spreadsheet_text(file, &name, keep_amounts)?;
@@ -446,6 +454,22 @@ fn redact_with(text: &str, keep_amounts: bool) -> (String, u32) {
         count += n;
     }
     (out, count)
+}
+
+/// `stem`, or `stem-2`, `stem-3`...: the first for which no `stem + suffix` is in
+/// `folder` yet, so an attachment never replaces one an older message points at.
+fn free_name(folder: &Path, stem: &str, suffixes: &[&str]) -> String {
+    (1..)
+        .map(|n| match n {
+            1 => stem.to_string(),
+            n => format!("{stem}-{n}"),
+        })
+        .find(|candidate| {
+            suffixes
+                .iter()
+                .all(|suffix| !folder.join(format!("{candidate}{suffix}")).exists())
+        })
+        .expect("an unbounded range always finds a free name")
 }
 
 /// A file name the session folder can hold: letters, digits, - and _.

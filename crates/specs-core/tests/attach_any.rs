@@ -160,3 +160,40 @@ fn a_project_document_keeps_its_amounts_but_not_personal_data() {
     let (_, text) = attach_here(&d.path().join("s"), &policy);
     assert!(!text.contains("50,000"), "{text}");
 }
+
+#[test]
+fn attaching_files_with_the_same_name_keeps_each_one() {
+    let d = tempfile::tempdir().unwrap();
+    let session = d.path().join("s");
+    let first = d.path().join("v1/notes.txt");
+    let second = d.path().join("v2/notes.txt");
+    fs::create_dir_all(first.parent().unwrap()).unwrap();
+    fs::create_dir_all(second.parent().unwrap()).unwrap();
+    fs::write(&first, "First version").unwrap();
+    fs::write(&second, "Second version").unwrap();
+    let (a, _) = attach_here(&session, &first);
+    let (b, text) = attach_here(&session, &second);
+    assert_ne!(a.text_file, b.text_file);
+    assert_eq!(text, "Second version");
+    assert_eq!(
+        fs::read_to_string(session.join(&a.text_file)).unwrap(),
+        "First version",
+        "an older message still points at its own file"
+    );
+
+    // Different files that both become text: report.dump -> report.md, report.xlsx -> report.md.
+    let dump = d.path().join("report.dump");
+    fs::write(&dump, [0u8, 1, 2]).unwrap();
+    let xlsx = d.path().join("report.xlsx");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prices.xlsx"),
+        &xlsx,
+    )
+    .unwrap();
+    let (c, _) = attach_here(&session, &dump);
+    let (e, _) = attach_here(&session, &xlsx);
+    assert_ne!(c.text_file, e.text_file);
+    assert!(fs::read_to_string(session.join(&c.text_file))
+        .unwrap()
+        .contains("report.dump"));
+}
