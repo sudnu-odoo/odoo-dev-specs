@@ -560,13 +560,16 @@ pub fn remove_module(ws: &Workspace, project: &str, name: &str) -> Result<()> {
 }
 
 /// What the AI is told with each message of the project's sessions, or `None`
-/// when the project has no context.
-pub fn prompt(ws: &Workspace, project: &str) -> Option<String> {
+/// for a session without a project.
+///
+/// # Errors
+/// The project's context cannot be read.
+pub fn prompt(ws: &Workspace, project: &str) -> Result<Option<String>> {
     if project.trim().is_empty() {
-        return None;
+        return Ok(None);
     }
-    let ctx = read(ws, project).ok()?;
-    let root = dir(ws, project).ok()?;
+    let ctx = read(ws, project)?;
+    let root = dir(ws, project)?;
     let mut out = format!(
         "[Project context, for every session of this client (folder {}):",
         root.display()
@@ -627,7 +630,7 @@ files or the person's message, a decision taken, what already exists in their se
 for things. Skip what the memory already says; never customer records or personal data.",
     );
     out.push(']');
-    Some(out)
+    Ok(Some(out))
 }
 
 fn plain_name(name: &str) -> Result<&str> {

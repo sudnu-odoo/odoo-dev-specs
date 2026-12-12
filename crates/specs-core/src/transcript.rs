@@ -56,6 +56,9 @@ impl TurnRecorder {
                 self.entries.push(TranscriptEntry::Error { message });
             }
             ChatEvent::Finished { .. } => {}
+            ChatEvent::Warning { message } => self.entries.push(TranscriptEntry::Error {
+                message: message.clone(),
+            }),
             // Usage is live-only UI info, not part of the saved conversation.
             ChatEvent::Usage { .. }
             | ChatEvent::PlanUsage { .. }

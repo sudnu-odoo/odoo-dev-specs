@@ -114,6 +114,8 @@ function applyEvent(state: ChatState, event: ChatEvent): ChatState {
           ? [...items, { role: "error", message: event.message ?? "Something went wrong." }]
           : items,
       };
+    case "warning":
+      return { ...state, items: [...items, { role: "error", message: event.message }] };
     case "conversation":
       // Only the backend needs it (to resume the conversation).
       return state;

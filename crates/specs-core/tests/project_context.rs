@@ -156,13 +156,18 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
     assert!(
         !project_context::prompt(&ws, "Acme")
             .unwrap()
+            .unwrap()
             .contains("Instructions"),
         "nothing but the memory"
     );
-    assert_eq!(project_context::prompt(&ws, ""), None, "no project");
+    assert_eq!(
+        project_context::prompt(&ws, "").unwrap(),
+        None,
+        "no project"
+    );
     project_context::set_instructions(&ws, "Acme", "Two companies.").unwrap();
     project_context::import_studio(&ws, "Acme", &studio_zip(d.path())).unwrap();
-    let text = project_context::prompt(&ws, "Acme").unwrap();
+    let text = project_context::prompt(&ws, "Acme").unwrap().unwrap();
     assert!(text.contains("Two companies."), "{text}");
     assert!(text.contains("studio_customization"), "{text}");
     assert!(
@@ -173,11 +178,17 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
 
 #[test]
 fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
-    let msg = specs_core::chat::with_hosting("Draw it", Some("sh"), Some("19.0"));
-    let out = specs_core::chat::with_project(&msg, Some("[Project context: X]"));
+    let mut prompt = specs_core::chat::Prompt {
+        hosting: Some("sh"),
+        version: Some("19.0"),
+        project: Some("[Project context: X]"),
+        text: "Draw it",
+    };
+    let out = prompt.render();
     assert!(out.starts_with("[Hosting: Odoo.sh, Odoo 19.0."), "{out}");
     assert!(out.contains("]\n[Project context: X]\n\nDraw it"), "{out}");
-    assert_eq!(specs_core::chat::with_project(&msg, None), msg);
+    prompt.project = None;
+    assert!(prompt.render().ends_with(".]\n\nDraw it"));
 }
 
 #[test]
@@ -301,7 +312,7 @@ fn each_project_has_its_own_memory_the_ai_may_write() {
     );
     assert_eq!(project_context::read(&ws, "Other").unwrap().memory, "");
     let file = project_context::memory_file(&ws, "Acme").unwrap();
-    let text = project_context::prompt(&ws, "Acme").unwrap();
+    let text = project_context::prompt(&ws, "Acme").unwrap().unwrap();
     assert!(text.contains("'offers'"), "{text}");
     assert!(
         text.contains(file.to_str().unwrap()),

@@ -33,31 +33,37 @@ pub struct ClaudeConfig {
     pub demo_data: bool,
 }
 
-/// The message as the AI gets it: one line on the client's hosting and Odoo version,
-/// then the text.
-pub fn with_hosting(text: &str, hosting: Option<&str>, version: Option<&str>) -> String {
-    let odoo = version.map(|v| format!(", Odoo {v}")).unwrap_or_default();
-    let line = match hosting {
-        Some("online") => format!(
-            "[Hosting: Odoo Online (SaaS){odoo}. No custom Python code; check what is possible first.]"
-        ),
-        Some("sh") => format!("[Hosting: Odoo.sh{odoo}. Custom modules with Python are possible.]"),
-        _ => format!(
-            "[Hosting: not chosen yet{odoo}. Ask whether the client is on Odoo Online or Odoo.sh before the feasibility check.]"
-        ),
-    };
-    format!("{line}\n\n{text}")
+/// The message as the AI gets it: one line on the client's hosting and Odoo
+/// version, the project's context (instructions, files, the client's
+/// customizations) when there is one, then the text as typed. Both are sent with
+/// every message, so a change reaches the AI at once.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Prompt<'a> {
+    pub hosting: Option<&'a str>,
+    pub version: Option<&'a str>,
+    pub project: Option<&'a str>,
+    pub text: &'a str,
 }
 
-/// The project's context (instructions, files, the client's customizations) goes
-/// after the hosting line, with every message, so a change reaches the AI at once.
-pub fn with_project(text: &str, context: Option<&str>) -> String {
-    match context {
-        Some(c) => match text.split_once("\n\n") {
-            Some((hosting, rest)) => format!("{hosting}\n{c}\n\n{rest}"),
-            None => format!("{c}\n\n{text}"),
-        },
-        None => text.to_string(),
+impl Prompt<'_> {
+    pub fn render(&self) -> String {
+        let odoo = self
+            .version
+            .map(|v| format!(", Odoo {v}"))
+            .unwrap_or_default();
+        let hosting = match self.hosting {
+            Some("online") => format!(
+                "[Hosting: Odoo Online (SaaS){odoo}. No custom Python code; check what is possible first.]"
+            ),
+            Some("sh") => format!("[Hosting: Odoo.sh{odoo}. Custom modules with Python are possible.]"),
+            _ => format!(
+                "[Hosting: not chosen yet{odoo}. Ask whether the client is on Odoo Online or Odoo.sh before the feasibility check.]"
+            ),
+        };
+        match self.project {
+            Some(context) => format!("{hosting}\n{context}\n\n{}", self.text),
+            None => format!("{hosting}\n\n{}", self.text),
+        }
     }
 }
 
@@ -99,15 +105,39 @@ pub async fn send_message(
             );
         }
     }
-    let text = &with_project(
-        &with_hosting(text, meta.hosting.as_deref(), meta.version.as_deref()),
-        crate::project_context::prompt(workspace, project).as_deref(),
-    );
+    let mut warnings = Vec::new();
+    let context = match crate::project_context::prompt(workspace, project) {
+        Ok(context) => context,
+        Err(e) => {
+            warnings.push(format!(
+                "The project context could not be read, so this message goes without it: {e:#}"
+            ));
+            None
+        }
+    };
+    for message in warnings {
+        workspace.append_transcript(
+            session_id,
+            &[TranscriptEntry::Error {
+                message: message.clone(),
+            }],
+        )?;
+        on_event(ChatEvent::Warning { message });
+    }
+    let text = &Prompt {
+        hosting: meta.hosting.as_deref(),
+        version: meta.version.as_deref(),
+        project: context.as_deref(),
+        text,
+    }
+    .render();
     let mut read_dirs = claude.read_dirs.clone();
     let mut write_files = vec![];
-    if text.contains("[Project context") {
-        read_dirs.extend(crate::project_context::dir(workspace, project).ok());
-        write_files.extend(crate::project_context::memory_file(workspace, project).ok());
+    // Access to the project's folder and memory goes with its context, never
+    // with what the message happens to say.
+    if context.is_some() {
+        read_dirs.push(crate::project_context::dir(workspace, project)?);
+        write_files.push(crate::project_context::memory_file(workspace, project)?);
     }
     let spec = TurnSpec {
         session_id: meta.id.clone(),
