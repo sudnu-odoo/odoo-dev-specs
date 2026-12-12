@@ -48,6 +48,7 @@ pub(crate) const RPC_JS: &str = r#"
 /// Visible fields, labels, buttons, list columns and tabs with their boxes; on pages
 /// without any (reports), short visible texts instead. Returned as a JSON string.
 const ELEMENTS_JS: &str = r#"(() => {
+  const K = __KINDS__;
   const out = [], seen = new Set();
   const add = (kind, name, text, el) => {
     const r = el.getBoundingClientRect();
@@ -66,36 +67,36 @@ const ELEMENTS_JS: &str = r#"(() => {
   // An open pop-up comes first: what is behind it is not what the reader sees.
   const dialog = document.querySelector('.modal.show .modal-content, .o_dialog .modal-content');
   if (dialog) {
-    add('dialog', 'dialog', (dialog.querySelector('.modal-title') || {}).innerText, dialog);
+    add(K.dialog, 'dialog', (dialog.querySelector('.modal-title') || {}).innerText, dialog);
     dialog.querySelectorAll('button, a.btn').forEach(el =>
-      add('dialog', el.getAttribute('name') || '', el.innerText, el));
+      add(K.dialog, el.getAttribute('name') || '', el.innerText, el));
   }
   // The status bar, and each of its steps: "statusbar", "status:ready".
-  all('.o_statusbar_status', el => add('statusbar', 'statusbar', el.innerText, el));
+  all('.o_statusbar_status', el => add(K.statusbar, 'statusbar', el.innerText, el));
   all('.o_statusbar_status button, .o_statusbar_status .o_arrow_button', el =>
-    add('status', el.getAttribute('data-value') || (el.innerText || '').trim().toLowerCase(), el.innerText, el));
+    add(K.status, el.getAttribute('data-value') || (el.innerText || '').trim().toLowerCase(), el.innerText, el));
   // The chatter: scheduled activities and messages.
-  all('.o-mail-Activity', el => add('activity', '', el.innerText, el));
-  all('.o-mail-Message', el => add('message', '', (el.querySelector('.o-mail-Message-body') || el).innerText, el));
+  all('.o-mail-Activity', el => add(K.activity, '', el.innerText, el));
+  all('.o-mail-Message', el => add(K.message, '', (el.querySelector('.o-mail-Message-body') || el).innerText, el));
   // List cells of the first rows, by their field: "cell:product_id".
   document.querySelectorAll('.o_data_row').forEach((row, i) => {
-    if (i < 3) row.querySelectorAll('td[name]').forEach(el => add('cell', el.getAttribute('name'), el.innerText, el));
+    if (i < 3) row.querySelectorAll('td[name]').forEach(el => add(K.cell, el.getAttribute('name'), el.innerText, el));
   });
-  all('.o_field_widget[name]', el => add('field', el.getAttribute('name'), el.innerText, el));
+  all('.o_field_widget[name]', el => add(K.field, el.getAttribute('name'), el.innerText, el));
   all('.o_form_label, label[for]', el =>
-    add('label', (el.getAttribute('for') || '').replace(/_\d+$/, ''), el.innerText, el));
-  all('th[data-name]', el => add('column', el.dataset.name, el.innerText, el));
+    add(K.label, (el.getAttribute('for') || '').replace(/_\d+$/, ''), el.innerText, el));
+  all('th[data-name]', el => add(K.column, el.dataset.name, el.innerText, el));
   all('button, a.btn, .oe_stat_button', el => {
     if (el.closest('.o_statusbar_status, .modal-content, .o-mail-Chatter')) return;
-    add('button', el.getAttribute('name'), el.innerText, el);
+    add(K.button, el.getAttribute('name'), el.innerText, el);
   });
   all('.o_notebook_headers .nav-link, .nav-tabs .nav-link', el =>
-    add('tab', el.getAttribute('name'), el.innerText, el));
-  if (!out.some(e => e.kind === 'field' || e.kind === 'column')) {
+    add(K.tab, el.getAttribute('name'), el.innerText, el));
+  if (!out.some(e => e.kind === K.field || e.kind === K.column)) {
     all('h1, h2, h3, h4, strong, span, td, th, p, div', el => {
       if (el.children.length) return;
       const t = (el.innerText || '').trim();
-      if (t && t.length <= 60) add('text', '', t, el);
+      if (t && t.length <= 60) add(K.text, '', t, el);
     });
   }
   return JSON.stringify(out.slice(0, 300));
@@ -158,12 +159,93 @@ pub struct ShotScenario {
     pub popup: Option<String>,
 }
 
+/// What an [`Element`] is. The page script names kinds from [`Kind::ALL`], so
+/// Rust and JavaScript spell them the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// An open pop-up (named "dialog") or one of its buttons.
+    Dialog,
+    Statusbar,
+    /// One step of the status bar.
+    Status,
+    Activity,
+    Message,
+    /// A list cell of one of the first rows.
+    Cell,
+    Field,
+    Label,
+    Column,
+    Button,
+    Tab,
+    /// A short visible text, on pages without fields (reports).
+    Text,
+    /// A kind this version does not know (e.g. from an older saved map).
+    #[serde(other)]
+    Unknown,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 12] = [
+        Kind::Dialog,
+        Kind::Statusbar,
+        Kind::Status,
+        Kind::Activity,
+        Kind::Message,
+        Kind::Cell,
+        Kind::Field,
+        Kind::Label,
+        Kind::Column,
+        Kind::Button,
+        Kind::Tab,
+        Kind::Text,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Dialog => "dialog",
+            Kind::Statusbar => "statusbar",
+            Kind::Status => "status",
+            Kind::Activity => "activity",
+            Kind::Message => "message",
+            Kind::Cell => "cell",
+            Kind::Field => "field",
+            Kind::Label => "label",
+            Kind::Column => "column",
+            Kind::Button => "button",
+            Kind::Tab => "tab",
+            Kind::Text => "text",
+            Kind::Unknown => "unknown",
+        }
+    }
+
+    /// The known kind called `name`.
+    pub fn named(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.name() == name)
+    }
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// [`ELEMENTS_JS`] with its kind names.
+fn elements_js() -> String {
+    let kinds: serde_json::Map<String, serde_json::Value> = Kind::ALL
+        .iter()
+        .map(|k| (k.name().to_string(), k.name().into()))
+        .collect();
+    ELEMENTS_JS.replace("__KINDS__", &serde_json::Value::Object(kinds).to_string())
+}
+
 /// Something visible on a screenshot, in the screenshot's own pixels: a field, its
 /// label, a button, a list column, a tab, or (on pages without fields, such as
 /// reports) a short visible text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Element {
-    pub kind: String,
+    pub kind: Kind,
     /// Technical name when Odoo gives one (field, column, button), else empty.
     pub name: String,
     pub text: String,
@@ -174,13 +256,19 @@ pub struct Element {
 }
 
 impl Element {
+    /// Where it is on the screenshot, in its pixels.
+    pub fn rect(&self) -> excalidraw::Rect {
+        excalidraw::Rect::new(self.x, self.y, self.w, self.h)
+    }
+
     /// How an anchor names it: `kind:name`, or `kind:"text"` when it has no name.
-    pub fn anchor(&self) -> String {
-        if self.name.is_empty() {
-            format!("{}:\"{}\"", self.kind, self.text)
+    pub fn anchor(&self) -> crate::anchors::Anchor {
+        let name = if self.name.is_empty() {
+            format!("\"{}\"", self.text)
         } else {
-            format!("{}:{}", self.kind, self.name)
-        }
+            self.name.clone()
+        };
+        crate::anchors::Anchor::Of(self.kind, name)
     }
 }
 
@@ -544,9 +632,9 @@ async fn open_wanted_tab(tab: &Page, want: &[String]) {
 /// screenshot: if the page moved in between (a pop-up still opening, the chatter
 /// loading), wait and take both again, so outlines land on what the picture shows.
 async fn take_settled(tab: &Page, shot: &Shot) -> Result<Vec<Element>> {
+    let script = elements_js();
     let elements = || async {
-        serde_json::from_str::<Vec<Element>>(&eval_string(tab, ELEMENTS_JS).await)
-            .unwrap_or_default()
+        serde_json::from_str::<Vec<Element>>(&eval_string(tab, &script).await).unwrap_or_default()
     };
     let mut found = Vec::new();
     for attempt in 0..3 {
@@ -711,13 +799,25 @@ mod tests {
 
     fn at(y: f64, h: f64) -> Element {
         Element {
-            kind: "field".into(),
+            kind: Kind::Field,
             name: String::new(),
             text: String::new(),
             x: 0.0,
             y,
             w: 10.0,
             h,
+        }
+    }
+
+    #[test]
+    fn the_page_script_names_every_kind_as_rust_reads_it() {
+        let js = elements_js();
+        assert!(!js.contains("__KINDS__"));
+        for kind in Kind::ALL {
+            let name = kind.name();
+            assert!(js.contains(&format!("\"{name}\":\"{name}\"")), "{name}");
+            let parsed: Kind = serde_json::from_str(&format!("\"{name}\"")).unwrap();
+            assert_eq!(parsed, kind);
         }
     }
 

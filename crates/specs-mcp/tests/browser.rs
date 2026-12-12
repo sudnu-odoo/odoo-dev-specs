@@ -230,7 +230,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
     let form = &maps[0].map;
     let find = |kind: &str, name: &str| {
         form.iter()
-            .find(|e| e.kind == kind && e.name == name)
+            .find(|e| e.kind.name() == kind && e.name == name)
             .unwrap_or_else(|| panic!("no {kind} {name} in {form:?}"))
     };
     let field = find("field", "validity_date");
@@ -256,7 +256,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
         .find(|e| e.text == "Quotation # S00003")
         .unwrap_or_else(|| panic!("{report:?}"));
     assert_eq!(
-        (heading.kind.as_str(), heading.x, heading.y),
+        (heading.kind.name(), heading.x, heading.y),
         ("text", 60.0, 500.0)
     );
 }
@@ -329,7 +329,7 @@ async fn the_chatter_is_hidden_when_asked() {
     .await
     .expect("timed out")
     .unwrap();
-    let has = |i: usize, kind: &str| maps[i].map.iter().any(|e| e.kind == kind);
+    let has = |i: usize, kind: &str| maps[i].map.iter().any(|e| e.kind.name() == kind);
     assert!(has(0, "activity") && has(0, "field"));
     assert!(!has(1, "activity") && has(1, "field"), "{:?}", maps[1]);
 }

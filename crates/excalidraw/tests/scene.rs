@@ -1,4 +1,4 @@
-use excalidraw::{Color, Placement, Scene, Target};
+use excalidraw::{Color, Placement, Rect, Scene, Target};
 use serde_json::Value;
 
 const EMPTY: &str = r##"{"type":"excalidraw","version":2,"source":"x","elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##;
@@ -617,7 +617,7 @@ fn an_image_remembers_the_screenshot_it_came_from() {
 fn an_outline_is_plain_and_drawn_behind_everything() {
     let mut s = empty();
     let text = s.add_text("Hello", at(10.0, 10.0), None, None);
-    let panel = s.add_outline((0.0, 0.0, 400.0, 200.0));
+    let panel = s.add_outline(Rect::new(0.0, 0.0, 400.0, 200.0));
     let d = doc(&s);
     let elements = d["elements"].as_array().unwrap();
     assert_eq!(
@@ -662,7 +662,7 @@ fn tagged_elements_are_found_again_and_measured_together() {
     want.sort();
     assert_eq!(found, want);
     assert!(!s.tagged("spec").contains(&mine));
-    let (x, y, w, h) = s.bounds(&[one, two]).unwrap();
+    let Rect { x, y, w, h } = s.bounds(&[one, two]).unwrap();
     assert_eq!((x, y), (0.0, 0.0));
     assert!(w > 100.0 && h > 300.0);
 }
@@ -671,7 +671,7 @@ fn tagged_elements_are_found_again_and_measured_together() {
 fn texts_are_told_apart_from_other_elements() {
     let mut s = empty();
     let t = s.add_text("One", at(0.0, 0.0), None, None);
-    let o = s.add_outline((0.0, 0.0, 10.0, 10.0));
+    let o = s.add_outline(Rect::new(0.0, 0.0, 10.0, 10.0));
     assert!(s.is_text(&t));
     assert!(!s.is_text(&o));
     assert!(!s.is_text("nope"));

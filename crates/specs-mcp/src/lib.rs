@@ -805,7 +805,7 @@ impl DiagramServer {
         scene: &Scene,
         image: &Option<String>,
         anchor: &Option<String>,
-    ) -> Result<Option<anchors::Area>> {
+    ) -> Result<Option<excalidraw::Rect>> {
         match (image, anchor) {
             (Some(image), Some(anchor)) => self.anchor_area(scene, image, anchor).map(Some),
             (None, Some(_)) => bail!("Give image_id with anchor."),
@@ -814,7 +814,7 @@ impl DiagramServer {
     }
 
     /// Where `anchor` is on the screenshot shown by `image`, from the map saved with it.
-    fn anchor_area(&self, scene: &Scene, image: &str, anchor: &str) -> Result<anchors::Area> {
+    fn anchor_area(&self, scene: &Scene, image: &str, anchor: &str) -> Result<excalidraw::Rect> {
         let source = scene.source_of(image).with_context(|| {
             format!("Element {image} is not a screenshot placed with diagram_add_image.")
         })?;
@@ -825,7 +825,7 @@ impl DiagramServer {
             })?;
         let map: Vec<Element> = serde_json::from_str(&fs::read_to_string(map_path)?)
             .context("The screenshot's map is unreadable.")?;
-        anchors::locate(&map, anchor)
+        anchors::locate(&map, &anchor.into())
     }
 
     fn scene_path(&self) -> PathBuf {

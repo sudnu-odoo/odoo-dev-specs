@@ -16,6 +16,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 pub use color::Color;
+pub use png::dimensions as png_size;
 
 /// Space left between an automatically placed element and the content above it.
 const GAP: f64 = 40.0;
@@ -61,26 +62,78 @@ pub struct Placement {
     pub y: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Rect {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+/// A box: left, top, width and height, on the canvas or in a screenshot's pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 impl Rect {
+    pub const fn new(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
     fn of(e: &Value) -> Rect {
         let f = |k: &str| e[k].as_f64().unwrap_or(0.0);
-        Rect {
-            x: f("x"),
-            y: f("y"),
-            w: f("width"),
-            h: f("height"),
-        }
+        Rect::new(f("x"), f("y"), f("width"), f("height"))
     }
-    fn center(&self) -> (f64, f64) {
+
+    pub fn right(&self) -> f64 {
+        self.x + self.w
+    }
+
+    pub fn bottom(&self) -> f64 {
+        self.y + self.h
+    }
+
+    pub fn center(&self) -> (f64, f64) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+
+    /// Whether the two share some area (touching edges do not).
+    pub fn intersects(&self, o: &Rect) -> bool {
+        self.x < o.right() && o.x < self.right() && self.y < o.bottom() && o.y < self.bottom()
+    }
+
+    /// Whether `o` lies inside this box, give or take `slack` on each side.
+    pub fn contains(&self, o: &Rect, slack: f64) -> bool {
+        o.x >= self.x - slack
+            && o.y >= self.y - slack
+            && o.right() <= self.right() + slack
+            && o.bottom() <= self.bottom() + slack
+    }
+
+    /// Whether the point is strictly inside the box grown by `margin` (a negative
+    /// margin shrinks it).
+    pub fn has_point(&self, (x, y): (f64, f64), margin: f64) -> bool {
+        x > self.x - margin
+            && x < self.right() + margin
+            && y > self.y - margin
+            && y < self.bottom() + margin
+    }
+
+    /// The box grown by `margin` on every side.
+    pub fn grow(&self, margin: f64) -> Rect {
+        Rect::new(
+            self.x - margin,
+            self.y - margin,
+            self.w + 2.0 * margin,
+            self.h + 2.0 * margin,
+        )
+    }
+
+    /// The smallest box around both.
+    pub fn union(&self, o: &Rect) -> Rect {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        Rect::new(
+            x,
+            y,
+            self.right().max(o.right()) - x,
+            self.bottom().max(o.bottom()) - y,
+        )
     }
 }
 
@@ -174,7 +227,7 @@ impl Scene {
             rect["strokeColor"] = json!(c.stroke());
         }
         let id = str_of(&rect, "id").to_string();
-        let label = label_element(&wrapped, label, &id, Rect { x, y, w, h }, frame);
+        let label = label_element(&wrapped, label, &id, Rect::new(x, y, w, h), frame);
         rect["boundElements"] = json!([{ "type": "text", "id": label["id"] }]);
         self.push(rect);
         self.push(label);
@@ -192,7 +245,7 @@ impl Scene {
         let size = font_size.unwrap_or(text::FONT_SIZE);
         let (w, h) = text::measure(content, size);
         let (x, y) = self.position(at);
-        let y = self.below_overlapping_text(Rect { x, y, w, h });
+        let y = self.below_overlapping_text(Rect::new(x, y, w, h));
         let mut e = base("text", x, y, w, h);
         if let Some(c) = color {
             e["strokeColor"] = json!(c.stroke());
@@ -211,14 +264,9 @@ impl Scene {
                 "There is no element with id {end}."
             );
         }
-        let mut arrow = base("arrow", 0.0, 0.0, 0.0, 0.0);
-        arrow["roundness"] = json!({ "type": 2 });
-        arrow["startBinding"] = json!({ "elementId": from, "focus": 0, "gap": ARROW_GAP });
-        arrow["endBinding"] = json!({ "elementId": to, "focus": 0, "gap": ARROW_GAP });
-        arrow["startArrowhead"] = Value::Null;
-        arrow["endArrowhead"] = json!("arrow");
-        arrow["lastCommittedPoint"] = Value::Null;
-        arrow["elbowed"] = json!(false);
+        let mut arrow = arrow_element(&[(0.0, 0.0), (0.0, 0.0)], INK, true);
+        arrow["startBinding"] = binding(from);
+        arrow["endBinding"] = binding(to);
         let id = str_of(&arrow, "id").to_string();
         self.push(arrow);
         self.route_arrow(&id);
@@ -232,13 +280,18 @@ impl Scene {
                 json!([{ "type": "text", "id": label_id }]);
         }
         for end in [from, to] {
-            let e = self.find_mut(end).expect("checked above");
-            let mut bound = e["boundElements"].as_array().cloned().unwrap_or_default();
-            bound.push(json!({ "type": "arrow", "id": id }));
-            e["boundElements"] = json!(bound);
-            bump(e);
+            self.bind(end, &id);
         }
         Ok(id)
+    }
+
+    /// Record on `element` that the arrow is attached to it, so it follows moves.
+    fn bind(&mut self, element: &str, arrow: &str) {
+        let e = self.find_mut(element).expect("caller checked");
+        let mut bound = e["boundElements"].as_array().cloned().unwrap_or_default();
+        bound.push(json!({ "type": "arrow", "id": arrow }));
+        e["boundElements"] = json!(bound);
+        bump(e);
     }
 
     /// Texts and labelled boxes that cover element `id` (also a text or labelled box).
@@ -251,10 +304,7 @@ impl Scene {
         let r = Rect::of(me);
         self.live()
             .filter(|e| str_of(e, "id") != id && self.is_readable_block(e))
-            .filter(|e| {
-                let o = Rect::of(e);
-                r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h
-            })
+            .filter(|e| r.intersects(&Rect::of(e)))
             .map(|e| str_of(e, "id").to_string())
             .collect()
     }
@@ -277,7 +327,7 @@ impl Scene {
                 .live()
                 .filter(|e| e["type"] == "text" && !is_label(e))
                 .map(Rect::of)
-                .find(|o| r.x < o.x + o.w && o.x < r.x + r.w && r.y < o.y + o.h && o.y < r.y + r.h);
+                .find(|o| r.intersects(o));
             match hit {
                 Some(o) => r.y = o.y + o.h + NOTE_GAP,
                 None => return r.y,
@@ -308,10 +358,12 @@ impl Scene {
             .split_once(',')
             .map(|(_, d)| d)
             .context("The screenshot has no image data.")?;
-        let png = base64::engine::general_purpose::STANDARD
-            .decode(data)
+        // The size is in the first 24 bytes, the first 32 base64 characters: the
+        // rest of a screenshot is megabytes not worth decoding here.
+        let header = base64::engine::general_purpose::STANDARD
+            .decode(data.get(..32).unwrap_or(data))
             .context("The screenshot data is not valid.")?;
-        let (pw, _) = png::dimensions(&png)?;
+        let (pw, _) = png::dimensions(&header)?;
         let r = Rect::of(e);
         Ok((r, r.w / pw as f64))
     }
@@ -336,41 +388,17 @@ impl Scene {
                 .with_context(|| format!("There is no element with id {from}."))?,
         );
         let (tx, ty) = self.resolve(to)?;
-        let (sx, sy) = edge_towards(r, via.first().copied().unwrap_or((tx, ty)));
-        let path: Vec<(f64, f64)> = std::iter::once((sx, sy))
+        let start = edge_towards(r, via.first().copied().unwrap_or((tx, ty)));
+        let path: Vec<(f64, f64)> = std::iter::once(start)
             .chain(via.iter().copied())
             .chain(std::iter::once((tx, ty)))
             .collect();
-        let (minx, maxx) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
-        let (miny, maxy) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
-        let mut arrow = base("arrow", sx, sy, maxx - minx, maxy - miny);
-        arrow["points"] = json!(path
-            .iter()
-            .map(|(x, y)| [x - sx, y - sy])
-            .collect::<Vec<_>>());
-        arrow["strokeColor"] = json!(color.unwrap_or(Color::Red).stroke());
-        arrow["roundness"] = if via.is_empty() {
-            json!({ "type": 2 })
-        } else {
-            Value::Null
-        };
-        arrow["startBinding"] = json!({ "elementId": from, "focus": 0, "gap": ARROW_GAP });
-        arrow["endBinding"] = Value::Null;
-        arrow["startArrowhead"] = Value::Null;
-        arrow["endArrowhead"] = json!("arrow");
-        arrow["lastCommittedPoint"] = Value::Null;
-        arrow["elbowed"] = json!(false);
+        let stroke = color.unwrap_or(Color::Red).stroke();
+        let mut arrow = arrow_element(&path, stroke, via.is_empty());
+        arrow["startBinding"] = binding(from);
         let id = str_of(&arrow, "id").to_string();
         self.push(arrow);
-        let e = self.find_mut(from).expect("checked above");
-        let mut bound = e["boundElements"].as_array().cloned().unwrap_or_default();
-        bound.push(json!({ "type": "arrow", "id": id }));
-        e["boundElements"] = json!(bound);
-        bump(e);
+        self.bind(from, &id);
         Ok(id)
     }
 
@@ -402,25 +430,7 @@ impl Scene {
             .chain(via.iter().copied())
             .chain(std::iter::once((tx, ty)))
             .collect();
-        let (minx, maxx) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
-        let (miny, maxy) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
-        let mut arrow = base("arrow", sx, sy, maxx - minx, maxy - miny);
-        arrow["points"] = json!(path
-            .iter()
-            .map(|(x, y)| [x - sx, y - sy])
-            .collect::<Vec<_>>());
-        arrow["strokeColor"] = json!(color.stroke());
-        arrow["roundness"] = Value::Null;
-        arrow["startBinding"] = Value::Null;
-        arrow["endBinding"] = Value::Null;
-        arrow["startArrowhead"] = Value::Null;
-        arrow["endArrowhead"] = json!("arrow");
-        arrow["lastCommittedPoint"] = Value::Null;
-        arrow["elbowed"] = json!(false);
+        let arrow = arrow_element(&path, color.stroke(), false);
         let id = str_of(&arrow, "id").to_string();
         self.push(arrow);
         let label = label.filter(|l| !l.trim().is_empty()).map(|label| {
@@ -641,8 +651,8 @@ impl Scene {
     }
 
     /// A plain outline around one requirement of a spec, drawn behind everything.
-    pub fn add_outline(&mut self, (x, y, w, h): (f64, f64, f64, f64)) -> String {
-        let mut e = base("rectangle", x, y, w, h);
+    pub fn add_outline(&mut self, r: Rect) -> String {
+        let mut e = base("rectangle", r.x, r.y, r.w, r.h);
         e["strokeColor"] = json!("#868e96");
         e["backgroundColor"] = json!("transparent");
         e["strokeWidth"] = json!(1);
@@ -683,8 +693,8 @@ impl Scene {
         self.find_live(id).is_some_and(|e| e["type"] == "text")
     }
 
-    /// The box (x, y, width, height) around the given live elements.
-    pub fn bounds(&self, ids: &[String]) -> Option<(f64, f64, f64, f64)> {
+    /// The box around the given live elements.
+    pub fn bounds(&self, ids: &[String]) -> Option<Rect> {
         let rects: Vec<Rect> = ids
             .iter()
             .filter_map(|id| self.find_live(id))
@@ -692,9 +702,9 @@ impl Scene {
             .collect();
         let x = rects.iter().map(|r| r.x).reduce(f64::min)?;
         let y = rects.iter().map(|r| r.y).reduce(f64::min)?;
-        let right = rects.iter().map(|r| r.x + r.w).reduce(f64::max)?;
-        let bottom = rects.iter().map(|r| r.y + r.h).reduce(f64::max)?;
-        Some((x, y, right - x, bottom - y))
+        let right = rects.iter().map(Rect::right).reduce(f64::max)?;
+        let bottom = rects.iter().map(Rect::bottom).reduce(f64::max)?;
+        Some(Rect::new(x, y, right - x, bottom - y))
     }
 
     fn elements(&self) -> &Vec<Value> {
@@ -879,21 +889,8 @@ impl Scene {
         let Some(&next) = rest.first() else { return };
         let start = edge_towards(from, next);
         let path: Vec<(f64, f64)> = std::iter::once(start).chain(rest).collect();
-        let (minx, maxx) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
-        let (miny, maxy) = path
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
         let e = self.find_mut(arrow_id).expect("found above");
-        e["x"] = json!(start.0);
-        e["y"] = json!(start.1);
-        e["points"] = json!(path
-            .iter()
-            .map(|(px, py)| [px - start.0, py - start.1])
-            .collect::<Vec<_>>());
-        e["width"] = json!(maxx - minx);
-        e["height"] = json!(maxy - miny);
+        set_path(e, &path);
         bump(e);
     }
 }
@@ -927,6 +924,50 @@ fn base(kind: &str, x: f64, y: f64, width: f64, height: f64) -> Value {
         "link": null,
         "locked": false,
     })
+}
+
+/// An unbound arrow along `path` (canvas points, at least two), rounded or with
+/// sharp corners.
+fn arrow_element(path: &[(f64, f64)], stroke: &str, rounded: bool) -> Value {
+    let mut arrow = base("arrow", 0.0, 0.0, 0.0, 0.0);
+    set_path(&mut arrow, path);
+    arrow["strokeColor"] = json!(stroke);
+    arrow["roundness"] = if rounded {
+        json!({ "type": 2 })
+    } else {
+        Value::Null
+    };
+    arrow["startBinding"] = Value::Null;
+    arrow["endBinding"] = Value::Null;
+    arrow["startArrowhead"] = Value::Null;
+    arrow["endArrowhead"] = json!("arrow");
+    arrow["lastCommittedPoint"] = Value::Null;
+    arrow["elbowed"] = json!(false);
+    arrow
+}
+
+/// Put a line through `path`: it starts at the first point, its points are relative
+/// to it, and its size is the box around them.
+fn set_path(e: &mut Value, path: &[(f64, f64)]) {
+    let (sx, sy) = path[0];
+    let (minx, maxx) = path
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+    let (miny, maxy) = path
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    e["x"] = json!(sx);
+    e["y"] = json!(sy);
+    e["points"] = json!(path
+        .iter()
+        .map(|(x, y)| [x - sx, y - sy])
+        .collect::<Vec<_>>());
+    e["width"] = json!(maxx - minx);
+    e["height"] = json!(maxy - miny);
+}
+
+fn binding(element: &str) -> Value {
+    json!({ "elementId": element, "focus": 0, "gap": ARROW_GAP })
 }
 
 /// Text centred in `container` (a box or an arrow's bounding box).

@@ -5,12 +5,12 @@
 use std::collections::HashMap;
 
 use anyhow::{bail, ensure, Result};
-use excalidraw::{Color, Placement, Scene, Target};
+use excalidraw::{Color, Placement, Rect, Scene, Target};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-use crate::anchors;
-use crate::browser::{Element, ShotProblem};
+use crate::anchors::{self, Anchor};
+use crate::browser::{Element, Kind, ShotProblem};
 
 /// Elements made by the builder carry this tag, so a new plan replaces them.
 pub const TAG: &str = "spec_build";
@@ -403,13 +403,15 @@ pub fn wanted_fields(screen: &Screen) -> Vec<String> {
         .notes
         .iter()
         .filter_map(|n| n.anchor.as_deref())
-        .filter_map(|a| match a.split_once(':') {
-            Some(("field" | "row" | "label", name)) => Some(name.trim()),
-            None => Some(a.trim()),
-            _ => None,
+        .filter_map(|a| match Anchor::from(a) {
+            Anchor::Of(Kind::Field | Kind::Label, name) | Anchor::Row(name) | Anchor::Any(name) => {
+                Some(name)
+            }
+            Anchor::Of(..) => None,
         });
-    for name in anchored.chain(screen.new_fields.iter().map(|f| f.technical.as_str())) {
-        if crate::proto::is_field_name(name) && !want.iter().any(|w| w == name) {
+    let new_fields = screen.new_fields.iter().map(|f| f.technical.clone());
+    for name in anchored.chain(new_fields) {
+        if crate::proto::is_field_name(&name) && !want.contains(&name) {
             want.push(name.to_string());
         }
     }
@@ -629,15 +631,15 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
         .filter_map(|screen| Some((screen.model.clone().filter(|m| !m.is_empty())?, screen)))
         .flat_map(|(model, screen)| {
             screen.notes.iter().filter_map(move |n| {
-                let anchor = n.anchor.as_deref()?;
-                let (kind, field) = anchor.split_once(':')?;
-                let field = field.trim();
-                (matches!(kind, "column" | "cell") && crate::proto::is_field_name(field)).then(
-                    || crate::proto::ProtoShow {
-                        model: model.clone(),
-                        field: field.to_string(),
-                    },
-                )
+                let Anchor::Of(Kind::Column | Kind::Cell, field) =
+                    Anchor::from(n.anchor.as_deref()?)
+                else {
+                    return None;
+                };
+                crate::proto::is_field_name(&field).then(|| crate::proto::ProtoShow {
+                    model: model.clone(),
+                    field,
+                })
             })
         })
         .collect();
@@ -917,7 +919,7 @@ enum Side {
 /// A note to place around a screenshot.
 struct Placed {
     text: String,
-    area: Option<anchors::Area>,
+    area: Option<Rect>,
     outline: bool,
     color: Color,
     side: Side,
@@ -934,7 +936,7 @@ impl Placed {
     /// right, so arrows stay short and do not cross.
     fn new(
         text: String,
-        area: Option<anchors::Area>,
+        area: Option<Rect>,
         outline: bool,
         color: Color,
         asked: Option<NoteSide>,
@@ -986,8 +988,6 @@ impl Placed {
     }
 }
 
-/// A box on the canvas: x, y, width, height.
-type Rect = (f64, f64, f64, f64);
 /// A straight line on the canvas, from one point to another.
 type Segment = ((f64, f64), (f64, f64));
 
@@ -996,7 +996,7 @@ fn crosses(a: (f64, f64), b: (f64, f64), r: Rect, margin: f64) -> bool {
     (1..50).any(|i| {
         let t = f64::from(i) / 50.0;
         let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-        x > r.0 - margin && x < r.0 + r.2 + margin && y > r.1 - margin && y < r.1 + r.3 + margin
+        r.has_point((x, y), margin)
     })
 }
 
@@ -1004,21 +1004,11 @@ fn crosses(a: (f64, f64), b: (f64, f64), r: Rect, margin: f64) -> bool {
 const CLEARANCE: f64 = 4.0;
 
 /// The open pop-up `a` is on, if any.
-fn dialog_around(map: &[crate::browser::Element], a: anchors::Area) -> Option<anchors::Area> {
+fn dialog_around(map: &[crate::browser::Element], a: Rect) -> Option<Rect> {
     map.iter()
-        .find(|e| e.kind == "dialog" && e.name == "dialog")
-        .filter(|d| {
-            a.x >= d.x - 1.0
-                && a.y >= d.y - 1.0
-                && a.x + a.w <= d.x + d.w + 1.0
-                && a.y + a.h <= d.y + d.h + 1.0
-        })
-        .map(|d| anchors::Area {
-            x: d.x,
-            y: d.y,
-            w: d.w,
-            h: d.h,
-        })
+        .find(|e| e.kind == Kind::Dialog && e.name == "dialog")
+        .map(Element::rect)
+        .filter(|d| d.contains(&a, 1.0))
 }
 
 /// How far (canvas units) a note above the screenshot may slide sideways from the
@@ -1054,15 +1044,20 @@ fn spill_crowded_top_notes(notes: &mut [Placed], scale: f64) {
 /// above it) where a note of `size` covers nothing on the screen nor another note;
 /// with the side of the element the note is on.
 fn free_spot(
-    element: (f64, f64, f64, f64),
+    element: Rect,
     (w, h): (f64, f64),
-    image: (f64, f64, f64, f64),
-    obstacles: &[(f64, f64, f64, f64)],
-    taken: &[(f64, f64, f64, f64)],
+    image: Rect,
+    obstacles: &[Rect],
+    taken: &[Rect],
     arrows: &[Segment],
     corridors: &[Rect],
 ) -> Option<((f64, f64), Side)> {
-    let (ex, ey, ew, eh) = element;
+    let Rect {
+        x: ex,
+        y: ey,
+        w: ew,
+        h: eh,
+    } = element;
     let gap = 40.0;
     // Level with the element first, then shifted up or down by a note's height.
     let mut candidates = Vec::new();
@@ -1073,9 +1068,9 @@ fn free_spot(
     }
     candidates.push(((ex, ey + eh + gap), Side::Bottom));
     candidates.push(((ex, ey - gap - h), Side::Top));
-    let hits = |r: &(f64, f64, f64, f64), (x, y): (f64, f64)| {
+    let hits = |r: &Rect, (x, y): (f64, f64)| {
         let m = 6.0;
-        x < r.0 + r.2 + m && x + w > r.0 - m && y < r.1 + r.3 + m && y + h > r.1 - m
+        x < r.x + r.w + m && x + w > r.x - m && y < r.y + r.h + m && y + h > r.y - m
     };
     candidates.into_iter().find(|&((x, y), side)| {
         // Where its arrow will end: the element's edge on the note's side.
@@ -1085,14 +1080,16 @@ fn free_spot(
             Side::Bottom => (ex + ew / 2.0, ey + eh),
             Side::Top => (ex + ew / 2.0, ey),
         };
-        x >= image.0 + 8.0
-            && y >= image.1 + 8.0
-            && x + w <= image.0 + image.2 - 8.0
-            && y + h <= image.1 + image.3 - 8.0
+        x >= image.x + 8.0
+            && y >= image.y + 8.0
+            && x + w <= image.x + image.w - 8.0
+            && y + h <= image.y + image.h - 8.0
             && !obstacles.iter().any(|r| hits(r, (x, y)))
             && !taken.iter().any(|r| hits(r, (x, y)))
             // Not on an arrow already drawn, and its own arrow over no other note.
-            && !arrows.iter().any(|&(a, b)| crosses(a, b, (x, y, w, h), CLEARANCE))
+            && !arrows
+                .iter()
+                .any(|&(a, b)| crosses(a, b, Rect::new(x, y, w, h), CLEARANCE))
             && {
                 let own = ((x + w / 2.0, y + h / 2.0), tip);
                 !taken.iter().any(|r| crosses(own.0, own.1, *r, CLEARANCE))
@@ -1105,18 +1102,6 @@ fn free_spot(
                     .is_empty()
             }
     })
-}
-
-/// The screenshot's size in its own pixels (the PNG header).
-fn shot_size(shot: &ShotData) -> (f64, f64) {
-    let at = |i: usize| {
-        shot.png
-            .get(i..i + 4)
-            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as f64)
-            .filter(|v| *v > 0.0)
-            .unwrap_or(1.0)
-    };
-    (at(16), at(20))
 }
 
 /// What a first layout pass learns, for the real one: how far right each stacked
@@ -1175,7 +1160,7 @@ impl Builder<'_> {
     /// crossed. `limit` keeps a run between two screens inside their gap.
     fn free_lane(&self, x: f64, step: f64, y0: f64, y1: f64, limit: Option<f64>) -> f64 {
         let (y0, y1) = (y0.min(y1), y0.max(y1));
-        let texts: Vec<(f64, f64, f64, f64)> = self
+        let texts: Vec<Rect> = self
             .made
             .iter()
             .filter(|id| self.scene.is_text(id))
@@ -1188,7 +1173,7 @@ impl Builder<'_> {
                 .any(|l| (l.0 - x).abs() < LANE_GAP - 2.0 && l.1 < y1 && y0 < l.2)
                 && !texts
                     .iter()
-                    .any(|t| x > t.0 - 6.0 && x < t.0 + t.2 + 6.0 && t.1 < y1 && y0 < t.1 + t.3)
+                    .any(|t| x > t.x - 6.0 && x < t.x + t.w + 6.0 && t.y < y1 && y0 < t.y + t.h)
         };
         let mut lane = x;
         for _ in 0..40 {
@@ -1281,7 +1266,7 @@ impl Builder<'_> {
     fn bottom(&self, id: &str) -> f64 {
         self.scene
             .bounds(&[id.to_string()])
-            .map(|(_, y, _, h)| y + h)
+            .map(|r| r.y + r.h)
             .unwrap_or_default()
     }
 
@@ -1322,12 +1307,20 @@ impl Builder<'_> {
             }
         }
         let ids = self.made[first..].to_vec();
-        let (bx, by, bw, bh) = self.scene.bounds(&ids).unwrap_or((0.0, top, 0.0, 0.0));
+        let Rect {
+            x: bx,
+            y: by,
+            w: bw,
+            h: bh,
+        } = self
+            .scene
+            .bounds(&ids)
+            .unwrap_or(Rect::new(0.0, top, 0.0, 0.0));
         // A frame only tells requirements apart: one requirement needs none.
         if !framed {
             return Ok(by + bh);
         }
-        let panel = self.scene.add_outline((
+        let panel = self.scene.add_outline(Rect::new(
             bx - PANEL_PADDING,
             by - PANEL_PADDING,
             bw + 2.0 * PANEL_PADDING,
@@ -1346,7 +1339,8 @@ impl Builder<'_> {
         width: f64,
     ) -> Result<(f64, f64)> {
         let first = self.made.len();
-        let (pw, ph) = shot_size(shot);
+        let (pw, ph) = excalidraw::png_size(&shot.png)?;
+        let (pw, ph) = (f64::from(pw), f64::from(ph));
         let scale = width / pw;
         // What each note says and points at, in screenshot pixels.
         let mut notes: Vec<Placed> = Vec::new();
@@ -1356,7 +1350,7 @@ impl Builder<'_> {
             notes.push(Placed::new(text, area, true, color, None, pw, ph));
         }
         for nb in &screen.new_buttons {
-            let area = anchors::locate(&shot.map, &format!("button:{}", nb.label)).ok();
+            let area = anchors::locate(&shot.map, &Anchor::Of(Kind::Button, nb.label.clone())).ok();
             if area.is_none() {
                 self.missing.push(format!(
                     "{}: the new button \"{}\" is not on the screenshot (check its `after` button and the screen's `model`).",
@@ -1369,7 +1363,7 @@ impl Builder<'_> {
         }
         for n in &screen.notes {
             let area = match &n.anchor {
-                Some(anchor) => match anchors::locate(&shot.map, anchor) {
+                Some(anchor) => match anchors::locate(&shot.map, &anchor.as_str().into()) {
                     Ok(a) => Some(a),
                     Err(e) => {
                         self.warnings.push(format!("{}: {e:#}", screen.name));
@@ -1437,7 +1431,12 @@ impl Builder<'_> {
         self.scene.set_source(&image, &shot.path)?;
         self.made.push(image.clone());
         self.images.insert(screen.name.clone(), image.clone());
-        let (_, iy, iw, ih) = self
+        let Rect {
+            y: iy,
+            w: iw,
+            h: ih,
+            ..
+        } = self
             .scene
             .bounds(std::slice::from_ref(&image))
             .expect("just added");
@@ -1497,11 +1496,13 @@ impl Builder<'_> {
                 .scene
                 .add_text(&content, at(px + 20.0, py + 20.0), Some(BODY), None);
             self.made.push(id.clone());
-            let (_, _, w, h) = self
+            let Rect { w, h, .. } = self
                 .scene
                 .bounds(std::slice::from_ref(&id))
                 .unwrap_or_default();
-            let frame = self.scene.add_outline((px, py, w + 40.0, h + 40.0));
+            let frame = self
+                .scene
+                .add_outline(Rect::new(px, py, w + 40.0, h + 40.0));
             self.made.push(frame);
             free[0] = py + h + 40.0 + 24.0;
         }
@@ -1510,31 +1511,24 @@ impl Builder<'_> {
         // What is on the screenshot, in canvas units: a note put inside it must not
         // cover any of it, nor another note.
         let on_canvas =
-            |a: anchors::Area| (ix + a.x * scale, iy + a.y * scale, a.w * scale, a.h * scale);
-        let obstacles: Vec<(f64, f64, f64, f64)> = shot
+            |a: Rect| Rect::new(ix + a.x * scale, iy + a.y * scale, a.w * scale, a.h * scale);
+        let obstacles: Vec<Rect> = shot
             .map
             .iter()
             .filter(|e| e.w > 0.0)
-            .map(|e| {
-                on_canvas(anchors::Area {
-                    x: e.x,
-                    y: e.y,
-                    w: e.w,
-                    h: e.h,
-                })
-            })
+            .map(|e| on_canvas(e.rect()))
             .collect();
-        let mut taken: Vec<(f64, f64, f64, f64)> = Vec::new();
+        let mut taken: Vec<Rect> = Vec::new();
         let mut inside_arrows: Vec<((f64, f64), (f64, f64))> = Vec::new();
         // Where the arrows of side notes will run (from their element out to the
         // screenshot's edge): a note put inside the screenshot keeps out of them.
-        let corridors: Vec<Option<(f64, f64, f64, f64)>> = notes
+        let corridors: Vec<Option<Rect>> = notes
             .iter()
             .map(|n| {
                 let e = on_canvas(n.area?);
                 match n.side {
-                    Side::Right => Some((e.0 + e.2, e.1, ix + iw - (e.0 + e.2), e.3)),
-                    Side::Left => Some((ix, e.1, e.0 - ix, e.3)),
+                    Side::Right => Some(Rect::new(e.x + e.w, e.y, ix + iw - (e.x + e.w), e.h)),
+                    Side::Left => Some(Rect::new(ix, e.y, e.x - ix, e.h)),
                     _ => None,
                 }
             })
@@ -1552,7 +1546,7 @@ impl Builder<'_> {
                     Side::Right => free[0] - (cy - LINE / 2.0) > 60.0,
                     Side::Left => free[1] - (cy - LINE / 2.0) > 60.0,
                 };
-            let others: Vec<(f64, f64, f64, f64)> = corridors
+            let others: Vec<Rect> = corridors
                 .iter()
                 .enumerate()
                 .filter(|(j, _)| *j != i)
@@ -1562,7 +1556,7 @@ impl Builder<'_> {
                 free_spot(
                     on_canvas(a),
                     (n.width, n.height),
-                    (ix, iy, iw, ih),
+                    Rect::new(ix, iy, iw, ih),
                     &obstacles
                         .iter()
                         .chain(others.iter())
@@ -1583,14 +1577,14 @@ impl Builder<'_> {
                 (None, side) => side,
             };
             let (nx, ny) = if let Some(((x, y), _)) = inside {
-                taken.push((x, y, n.width, n.height));
+                taken.push(Rect::new(x, y, n.width, n.height));
                 if let Some(a) = n.area {
                     let e = on_canvas(a);
                     let tip = match side {
-                        Side::Right => (e.0 + e.2, e.1 + e.3 / 2.0),
-                        Side::Left => (e.0, e.1 + e.3 / 2.0),
-                        Side::Bottom => (e.0 + e.2 / 2.0, e.1 + e.3),
-                        Side::Top => (e.0 + e.2 / 2.0, e.1),
+                        Side::Right => (e.x + e.w, e.y + e.h / 2.0),
+                        Side::Left => (e.x, e.y + e.h / 2.0),
+                        Side::Bottom => (e.x + e.w / 2.0, e.y + e.h),
+                        Side::Top => (e.x + e.w / 2.0, e.y),
                     };
                     inside_arrows.push(((x + n.width / 2.0, y + n.height / 2.0), tip));
                 }
@@ -1710,7 +1704,7 @@ impl Builder<'_> {
         let right = self
             .scene
             .bounds(&self.made[first..])
-            .map_or(0.0, |(bx, _, bw, _)| bx + bw);
+            .map_or(0.0, |r| r.x + r.w);
         Ok((right, bottom))
     }
 
@@ -1721,15 +1715,12 @@ impl Builder<'_> {
         screen: &Screen,
         shot: &ShotData,
         field: &NewField,
-    ) -> (String, Option<anchors::Area>) {
-        let found = ["row", "column"]
+    ) -> (String, Option<Rect>) {
+        let names = [field.technical.clone(), proto_name(&field.technical)];
+        let found = names
             .iter()
-            .flat_map(|k| {
-                [
-                    format!("{k}:{}", field.technical),
-                    format!("{k}:{}", proto_name(&field.technical)),
-                ]
-            })
+            .map(|n| Anchor::Row(n.clone()))
+            .chain(names.iter().map(|n| Anchor::Of(Kind::Column, n.clone())))
             .find_map(|a| anchors::locate(&shot.map, &a).ok());
         let mut text = field_note(field);
         if let Some(real) = found {
@@ -1747,9 +1738,10 @@ impl Builder<'_> {
         }
         // One that cannot be made as data (a one2many): point at the field it goes
         // next to.
-        match anchors::locate(&shot.map, &format!("field:{}", field.near))
-            .or_else(|_| anchors::locate(&shot.map, &format!("label:{}", field.near)))
-            .or_else(|_| anchors::locate(&shot.map, &field.near))
+        let near = |kind| Anchor::Of(kind, field.near.clone());
+        match anchors::locate(&shot.map, &near(Kind::Field))
+            .or_else(|_| anchors::locate(&shot.map, &near(Kind::Label)))
+            .or_else(|_| anchors::locate(&shot.map, &field.near.as_str().into()))
         {
             Ok(near) => {
                 let place = if field.place == Some(FieldPlace::Right) {
@@ -1790,17 +1782,29 @@ impl Builder<'_> {
         // outlined and the arrow runs from one to the other, as in a mapping.
         let rect =
             |this: &Self, image: &str| this.scene.bounds(&[image.to_string()]).unwrap_or_default();
-        let (fx, fy, fw, fh) = rect(self, &from);
-        let (tx, ty, tw, th) = rect(self, &to);
+        let from_img = rect(self, &from);
+        let to_img = rect(self, &to);
+        let Rect {
+            x: fx,
+            y: fy,
+            w: fw,
+            h: fh,
+        } = from_img;
+        let Rect {
+            x: tx,
+            y: ty,
+            w: tw,
+            h: th,
+        } = to_img;
         let spot = |this: &mut Self,
                     image: &str,
                     screen: &str,
                     anchor: Option<&str>|
-         -> Result<Option<(f64, f64, f64, f64)>> {
+         -> Result<Option<Rect>> {
             let Some(name) = anchor else { return Ok(None) };
             let Some(a) = shots
                 .get(screen)
-                .and_then(|s| anchors::locate(&s.map, name).ok())
+                .and_then(|s| anchors::locate(&s.map, &name.into()).ok())
             else {
                 this.warnings.push(format!(
                     "The link {} -> {}: \"{name}\" is not on screen {screen}, so it goes to the screen itself: point it at something listed there.",
@@ -1819,27 +1823,27 @@ impl Builder<'_> {
             this.made.push(outline);
             let (x0, y0) = this.on_image(image, a.x, a.y)?;
             let (x1, y1) = this.on_image(image, a.x + a.w, a.y + a.h)?;
-            Ok(Some((x0, y0, x1 - x0, y1 - y0)))
+            Ok(Some(Rect::new(x0, y0, x1 - x0, y1 - y0)))
         };
         let start_at = spot(self, &from, &link.from, link.from_anchor.as_deref())?;
         let end_at = spot(self, &to, &link.to, link.to_anchor.as_deref())?;
         let beside = tx >= fx + fw;
-        let mid = |r: (f64, f64, f64, f64)| (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
+        let mid = |r: Rect| (r.x + r.w / 2.0, r.y + r.h / 2.0);
         let (start, end) = if beside {
             // Side by side: from the element's right side (or the screen's right edge)
             // to the target's left side (or the next screen's left edge).
             let (sx, sy) = start_at.map_or((fx + fw + 6.0, fy + fh / 2.0), |r| {
-                if fx + fw - (r.0 + r.2) > MAX_LINK_INSIDE {
+                if fx + fw - (r.x + r.w) > MAX_LINK_INSIDE {
                     (fx + fw + 6.0, mid(r).1)
                 } else {
-                    (r.0 + r.2 + 4.0, mid(r).1)
+                    (r.x + r.w + 4.0, mid(r).1)
                 }
             });
             let (ex, ey) = end_at.map_or((tx - 6.0, sy.clamp(ty, ty + th)), |r| {
-                if r.0 - tx > MAX_LINK_INSIDE {
+                if r.x - tx > MAX_LINK_INSIDE {
                     (tx - 6.0, mid(r).1)
                 } else {
-                    (r.0 - 4.0, mid(r).1)
+                    (r.x - 4.0, mid(r).1)
                 }
             });
             let ((sx, sy), (ex, ey)) = (
@@ -1861,10 +1865,10 @@ impl Builder<'_> {
         } else {
             // One below the other: from the element's bottom to the target's top.
             let (sx, sy) = start_at.map_or((fx + fw / 2.0, fy + fh + 6.0), |r| {
-                (mid(r).0, r.1 + r.3 + 4.0)
+                (mid(r).0, r.y + r.h + 4.0)
             });
             let (ex, ey) =
-                end_at.map_or((sx.clamp(tx, tx + tw), ty - 6.0), |r| (mid(r).0, r.1 - 4.0));
+                end_at.map_or((sx.clamp(tx, tx + tw), ty - 6.0), |r| (mid(r).0, r.y - 4.0));
             (Target::Point(sx, sy), Target::Point(ex, ey))
         };
         // A screenshot between the two would be crossed: go around, below them all.
@@ -1873,16 +1877,16 @@ impl Builder<'_> {
             Target::OnImage { .. } => (0.0, 0.0),
         };
         let (p, q) = (resolve(&start), resolve(&end));
-        let others: Vec<(f64, f64, f64, f64)> = self
+        let others: Vec<Rect> = self
             .images
             .values()
             .filter(|id| **id != from && **id != to)
             .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
             .collect();
-        let in_the_way = |r: &(f64, f64, f64, f64)| {
+        let in_the_way = |r: &Rect| {
             let (x0, x1) = (p.0.min(q.0), p.0.max(q.0));
             let (y0, y1) = (p.1.min(q.1), p.1.max(q.1));
-            r.0 < x1 && r.0 + r.2 > x0 && r.1 < y1.max(y0 + 1.0) && r.1 + r.3 > y0
+            r.x < x1 && r.x + r.w > x0 && r.y < y1.max(y0 + 1.0) && r.y + r.h > y0
         };
         let (arrow, label) = if !others.iter().any(in_the_way) {
             // Out of the first screen into the gap between the two, along it, then
@@ -1904,9 +1908,7 @@ impl Builder<'_> {
                 // Out of an element to the screen's edge; from deep inside the
                 // screen, from the edge itself (the element is outlined), so the
                 // arrow does not run across the screen.
-                let from_img = (fx, fy, fw, fh);
-                let to_img = (tx, ty, tw, th);
-                let texts: Vec<(f64, f64, f64, f64)> = self
+                let texts: Vec<Rect> = self
                     .made
                     .iter()
                     .filter(|id| self.scene.is_text(id))
@@ -1916,12 +1918,12 @@ impl Builder<'_> {
                 // notes beside them (outer), so it crosses none of their arrows.
                 let lane_from = |left: bool, outer: bool, y0: f64, y1: f64| {
                     let (y0, y1) = (y0.min(y1), y0.max(y1));
-                    let beside = texts.iter().filter(|t| t.1 < y1 && t.1 + t.3 > y0);
+                    let beside = texts.iter().filter(|t| t.y < y1 && t.y + t.h > y0);
                     if left {
                         let edge = fx.min(tx);
                         let notes = beside
-                            .filter(|t| t.0 + t.2 <= edge)
-                            .map(|t| t.0)
+                            .filter(|t| t.x + t.w <= edge)
+                            .map(|t| t.x)
                             .fold(edge, f64::min);
                         if outer {
                             notes - 25.0
@@ -1931,8 +1933,8 @@ impl Builder<'_> {
                     } else {
                         let edge = (fx + fw).max(tx + tw);
                         let notes = beside
-                            .filter(|t| t.0 >= edge)
-                            .map(|t| t.0 + t.2)
+                            .filter(|t| t.x >= edge)
+                            .map(|t| t.x + t.w)
                             .fold(edge, f64::max);
                         if outer {
                             notes + 25.0
@@ -1942,11 +1944,11 @@ impl Builder<'_> {
                     }
                 };
                 let route = |this: &Self, left: bool, outer: bool| {
-                    let out = |r: (f64, f64, f64, f64), img: (f64, f64, f64, f64)| {
+                    let out = |r: Rect, img: Rect| {
                         let (edge, inner) = if left {
-                            (img.0, r.0)
+                            (img.x, r.x)
                         } else {
-                            (img.0 + img.2, r.0 + r.2)
+                            (img.x + img.w, r.x + r.w)
                         };
                         let x = if (inner - edge).abs() > MAX_LINK_INSIDE {
                             edge
@@ -2066,15 +2068,15 @@ impl Builder<'_> {
             })
             .unwrap_or_default();
         let num = |e: &serde_json::Value, k: &str| e[k].as_f64().unwrap_or(0.0);
-        let screens: Vec<(String, (f64, f64, f64, f64))> = self
+        let screens: Vec<(String, Rect)> = self
             .images
             .iter()
             .filter_map(|(name, id)| {
                 Some((name.clone(), self.scene.bounds(std::slice::from_ref(id))?))
             })
             .collect();
-        let inside = |(x, y): (f64, f64), r: &(f64, f64, f64, f64)| {
-            x > r.0 + 2.0 && x < r.0 + r.2 - 2.0 && y > r.1 + 2.0 && y < r.1 + r.3 - 2.0
+        let inside = |(x, y): (f64, f64), r: &Rect| {
+            x > r.x + 2.0 && x < r.x + r.w - 2.0 && y > r.y + 2.0 && y < r.y + r.h - 2.0
         };
         let mut found = Vec::new();
         let mut arrows: Vec<Vec<(f64, f64)>> = Vec::new();
@@ -2089,7 +2091,7 @@ impl Builder<'_> {
                     let (x, y, w, h) =
                         (num(e, "x"), num(e, "y"), num(e, "width"), num(e, "height"));
                     for (name, r) in &screens {
-                        if x < r.0 + r.2 && x + w > r.0 && y < r.1 + r.3 && y + h > r.1 {
+                        if x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y {
                             let start: String = text.chars().take(30).collect();
                             found.push(format!("The text \"{start}\" covers screenshot {name}: shorten it, or put the note on the other `side`."));
                         }
@@ -2151,7 +2153,7 @@ impl Builder<'_> {
                         .chars()
                         .take(30)
                         .collect(),
-                    (num(e, "x"), num(e, "y"), num(e, "width"), num(e, "height")),
+                    Rect::new(num(e, "x"), num(e, "y"), num(e, "width"), num(e, "height")),
                 )
             })
             .collect();
@@ -2162,7 +2164,7 @@ impl Builder<'_> {
             .collect();
         for (points, own) in arrows.iter().zip(&starts) {
             for (id, text, r) in &texts {
-                let inner = (r.0 + 3.0, r.1 + 3.0, r.2 - 6.0, r.3 - 6.0);
+                let inner = Rect::new(r.x + 3.0, r.y + 3.0, r.w - 6.0, r.h - 6.0);
                 if id != own && points.windows(2).any(|w| crosses(w[0], w[1], inner, 0.0)) {
                     found.push(format!("An arrow runs through the text \"{text}\": move that note (`side`) or point at another element."));
                 }
@@ -2174,7 +2176,7 @@ impl Builder<'_> {
         for (i, a) in texts.iter().enumerate() {
             for b in &texts[i + 1..] {
                 let (p, q) = (a.2, b.2);
-                if p.0 < q.0 + q.2 && q.0 < p.0 + p.2 && p.1 < q.1 + q.3 && q.1 < p.1 + p.3 {
+                if p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h {
                     found.push(format!(
                         "The texts \"{}\" and \"{}\" overlap: shorten one or move it (`side`).",
                         a.1, b.1

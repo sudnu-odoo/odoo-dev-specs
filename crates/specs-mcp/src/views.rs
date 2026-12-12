@@ -4,6 +4,9 @@
 
 use serde_json::Value;
 
+use crate::anchors::Anchor;
+use crate::browser::Kind;
+
 /// Always hidden: never on any screen, so not worth listing.
 fn always(expr: Option<&str>) -> bool {
     matches!(expr.map(str::trim), Some("1" | "True" | "true"))
@@ -65,7 +68,7 @@ fn columns(
             notes.push(format!("hidden when {expr}"));
         }
         out.push(line(
-            format!("column:{name}"),
+            Anchor::Of(Kind::Column, name.into()).to_string(),
             &label(views, model, col, name),
             &notes,
         ));
@@ -142,14 +145,18 @@ pub fn catalog(model: &str, views: &Value, gated: &[(String, String)]) -> String
                         .map(String::from)
                         .or_else(inner)
                         .unwrap_or_default();
-                    out.push(line(format!("button:{name}"), &text, &notes));
+                    out.push(line(
+                        Anchor::Of(Kind::Button, name.into()).to_string(),
+                        &text,
+                        &notes,
+                    ));
                 }
                 "field" => {
                     let Some(name) = node.attribute("name") else {
                         continue;
                     };
                     out.push(line(
-                        format!("field:{name}"),
+                        Anchor::Of(Kind::Field, name.into()).to_string(),
                         &label(views, model, node, name),
                         &notes,
                     ));
@@ -318,12 +325,12 @@ fn grouped(arch: &str) -> Vec<(String, String)> {
                 .skip(1)
                 .any(|a| a.has_tag_name("list") || a.has_tag_name("tree"));
             let kind = match n.tag_name().name() {
-                "field" if column => "column",
-                "field" => "field",
-                "button" => "button",
+                "field" if column => Kind::Column,
+                "field" => Kind::Field,
+                "button" => Kind::Button,
                 _ => return None,
             };
-            Some((format!("{kind}:{name}"), group.to_string()))
+            Some((Anchor::Of(kind, name.into()).to_string(), group.to_string()))
         })
         .collect()
 }
