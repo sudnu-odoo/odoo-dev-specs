@@ -1,7 +1,8 @@
 //! End-to-end against the real, logged-in Antigravity CLI (`agy`). Uses real quota,
 //! so it is skipped by default. Run with: `make test-live`
 
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::locate::{find_executable, user_bin_dirs};
 use specs_core::providers::Provider;
@@ -9,12 +10,12 @@ use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::Workspace;
 use tokio::sync::oneshot;
 
-fn real_agy() -> ClaudeConfig {
+fn real_agy() -> AssistantConfig {
     let home = dirs::home_dir().unwrap();
     let path = std::env::var("PATH").ok();
     let program = find_executable("agy", path.as_deref(), &user_bin_dirs(&home))
         .expect("Antigravity (agy) is not installed");
-    ClaudeConfig {
+    AssistantConfig {
         program,
         provider: Provider::Antigravity,
         read_dirs: vec![],
@@ -80,7 +81,7 @@ async fn real_agy_draws_with_the_diagram_tools() {
         .create_session("P", "live", Provider::Antigravity)
         .unwrap()
         .id;
-    let agy = ClaudeConfig {
+    let agy = AssistantConfig {
         diagram_tools: Some(mcp),
         model: Some("gemini-3.8-flash-medium".into()),
         ..real_agy()
@@ -121,7 +122,7 @@ async fn real_agy_draws_with_the_diagram_tools() {
     }
 }
 
-async fn turn(ws: &Workspace, id: &str, agy: &ClaudeConfig, text: &str) -> ChatEvent {
+async fn turn(ws: &Workspace, id: &str, agy: &AssistantConfig, text: &str) -> ChatEvent {
     let (_tx, rx) = oneshot::channel();
     send_message(ws, id, text, agy, |_| {}, rx).await.unwrap()
 }
@@ -147,7 +148,7 @@ async fn real_agy_starts_a_screen_change_from_a_screenshot() {
         .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default.
-    let agy = ClaudeConfig {
+    let agy = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         // The Odoo source of the session's version, as the app passes it.

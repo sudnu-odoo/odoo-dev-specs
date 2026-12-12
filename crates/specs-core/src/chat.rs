@@ -7,32 +7,14 @@ use anyhow::Result;
 use tokio::sync::oneshot;
 
 use crate::antigravity;
-use crate::claude::{self, DiagramTools, TurnSpec};
+use crate::assistant::{AssistantConfig, DiagramTools, TurnSpec};
+use crate::claude;
 use crate::events::ChatEvent;
 use crate::providers::Provider;
 use crate::runner::{run_turn, CliTurn};
 use crate::transcript::{TranscriptEntry, TurnRecorder};
 use crate::workspace::Hosting;
 use crate::workspace::Workspace;
-
-/// How to run the AI assistant on this machine. The same shared context (source
-/// dirs, diagram tools, Odoo runtime, demo data) is used whichever provider answers.
-#[derive(Debug, Clone)]
-pub struct ClaudeConfig {
-    pub program: PathBuf,
-    pub provider: Provider,
-    /// Read-only folders for the assistant, e.g. the Odoo source checkouts.
-    pub read_dirs: Vec<PathBuf>,
-    pub model: Option<String>,
-    /// Reasoning effort for the CLI (`low`..`max`); `None` uses its default.
-    pub effort: Option<crate::models::Effort>,
-    /// The `specs-mcp` program giving the assistant diagram tools, when found.
-    pub diagram_tools: Option<PathBuf>,
-    /// Local Odoo runtime folder, for screenshots of a fresh local Odoo.
-    pub runtime_dir: Option<PathBuf>,
-    /// Load Odoo demo data into screenshot databases (realistic records).
-    pub demo_data: bool,
-}
 
 /// The message as the AI gets it: one line on the client's hosting and Odoo
 /// version, the project's context (instructions, files, the client's
@@ -79,7 +61,7 @@ pub async fn send_message(
     workspace: &Workspace,
     session_id: &str,
     text: &str,
-    claude: &ClaudeConfig,
+    assistant: &AssistantConfig,
     mut on_event: impl FnMut(ChatEvent) + Send,
     cancel: oneshot::Receiver<()>,
 ) -> Result<ChatEvent> {
@@ -88,7 +70,7 @@ pub async fn send_message(
     let prepared = {
         let workspace = workspace.clone();
         let (session_id, text) = (session_id.to_string(), text.to_string());
-        let runtime_dir = claude.runtime_dir.clone();
+        let runtime_dir = assistant.runtime_dir.clone();
         tokio::task::spawn_blocking(move || {
             prepare(&workspace, &session_id, &text, runtime_dir.as_deref())
         })
@@ -111,7 +93,7 @@ pub async fn send_message(
         text,
     }
     .render();
-    let mut read_dirs = claude.read_dirs.clone();
+    let mut read_dirs = assistant.read_dirs.clone();
     let mut write_files = vec![];
     // Access to the project's folder and memory goes with its context, never
     // with what the message happens to say.
@@ -120,17 +102,19 @@ pub async fn send_message(
         write_files.push(crate::project_context::memory_file(workspace, &project)?);
     }
     let spec = TurnSpec {
+        prompt: text.clone(),
         session_id: meta.id.clone(),
         resume: meta.started,
+        conversation_id: meta.conversation_id.clone(),
         read_dirs,
         write_files,
-        model: claude.model.clone(),
-        effort: claude.effort,
-        diagram_tools: claude.diagram_tools.clone().map(|program| DiagramTools {
+        model: assistant.model.clone(),
+        effort: assistant.effort,
+        diagram_tools: assistant.diagram_tools.clone().map(|program| DiagramTools {
             program,
             session_dir: cwd.clone(),
-            runtime_dir: claude.runtime_dir.clone(),
-            demo_data: claude.demo_data,
+            runtime_dir: assistant.runtime_dir.clone(),
+            demo_data: assistant.demo_data,
         }),
     };
     let Invocation {
@@ -138,27 +122,20 @@ pub async fn send_message(
         args,
         parse,
         prompt,
-    } = match claude.provider {
+    } = match assistant.provider {
         Provider::Claude => Invocation {
-            program: claude.program.clone(),
+            program: assistant.program.clone(),
             args: claude::args(&spec),
             parse: claude::parse_line,
-            prompt: text.into(),
+            prompt: spec.prompt.clone(),
         },
         Provider::Antigravity => {
             if let Some(tools) = &spec.diagram_tools {
                 antigravity::write_mcp_config(&cwd, tools)?;
             }
             Invocation {
-                program: claude.program.clone(),
-                args: antigravity::args(&antigravity::TurnSpec {
-                    prompt: text.into(),
-                    conversation: meta.conversation_id.clone(),
-                    read_dirs: spec.read_dirs.clone(),
-                    model: spec.model.clone(),
-                    effort: spec.effort,
-                    diagram_tools: spec.diagram_tools.is_some(),
-                }),
+                program: assistant.program.clone(),
+                args: antigravity::args(&spec),
                 parse: antigravity::parse_line,
                 // The prompt is an argument; nothing is read from stdin.
                 prompt: String::new(),
@@ -241,7 +218,7 @@ fn prepare(
     // Where the session is now, not where the caller last saw it: the project
     // decides which context and memory the AI may read and write.
     let project = workspace.project_of(session_id)?;
-    claude::guides::install(&cwd)?;
+    crate::guides::install(&cwd)?;
     workspace.append_transcript(session_id, &[TranscriptEntry::User { text: text.into() }])?;
 
     // The AI is told where the client's Odoo runs with every message, so a change

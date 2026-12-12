@@ -5,7 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::{SessionMeta, Workspace};
@@ -60,7 +61,7 @@ fn fake_agy() -> PathBuf {
 struct Env {
     ws: Workspace,
     session: SessionMeta,
-    config: ClaudeConfig,
+    config: AssistantConfig,
     _dir: TempDir,
 }
 
@@ -72,7 +73,7 @@ fn env() -> Env {
     let session = ws
         .create_session("P", "t", specs_core::providers::Provider::Claude)
         .unwrap();
-    let config = ClaudeConfig {
+    let config = AssistantConfig {
         program,
         provider: specs_core::providers::Provider::Claude,
         read_dirs: vec!["/src/odoo".into()],

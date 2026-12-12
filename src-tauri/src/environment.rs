@@ -8,7 +8,7 @@ use std::time::Duration;
 use odoo_runtime::doctor::Probe;
 use odoo_runtime::process::run_with_timeout;
 use odoo_runtime::runtime::{Runtime, Tools};
-use specs_core::locate::{find_executable, user_bin_dirs};
+use specs_core::locate::locate;
 use specs_core::providers::Provider;
 use specs_core::providers::{self, ProviderStatus};
 
@@ -22,20 +22,15 @@ const CHROME_NAMES: [&str; 4] = [
 
 /// Inspect the real machine.
 pub fn probe() -> Probe {
-    let home = dirs::home_dir().unwrap_or_default();
-    let path = std::env::var("PATH").ok();
-    let bins = user_bin_dirs(&home);
-    let find = |name: &str| find_executable(name, path.as_deref(), &bins);
-
     Probe {
-        python: find("python3"),
-        git: find("git"),
+        python: locate("python3"),
+        git: locate("git"),
         postgres_ready: postgres_ready(),
-        postgres_client: find("pg_isready").is_some() || find("psql").is_some(),
+        postgres_client: locate("pg_isready").is_some() || locate("psql").is_some(),
         odoo_sources: Runtime::new(Runtime::default_root(), Tools::default()).source_dirs(),
-        chrome: CHROME_NAMES.iter().find_map(|name| find(name)),
-        claude: find("claude"),
-        antigravity: find("agy"),
+        chrome: CHROME_NAMES.iter().find_map(|name| locate(name)),
+        claude: locate("claude"),
+        antigravity: locate("agy"),
     }
 }
 
@@ -51,17 +46,12 @@ fn run_ok(program: &str, args: &[&str]) -> bool {
 
 /// Is each AI provider installed and logged in? Asks the CLIs themselves.
 pub fn provider_status() -> Vec<ProviderStatus> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let path = std::env::var("PATH").ok();
-    let bins = user_bin_dirs(&home);
-    let find = |name: &str| find_executable(name, path.as_deref(), &bins);
-
-    let claude = find("claude");
+    let claude = locate("claude");
     let claude_in = claude.as_ref().is_some_and(|p| {
         output_within(p, &["auth", "status", "--json"], LOGIN_CHECK)
             .is_some_and(|out| providers::claude_logged_in(&out))
     });
-    let agy = find("agy");
+    let agy = locate("agy");
     // agy has no status command; listing models needs a login and fails without one.
     let agy_in = agy
         .as_ref()
@@ -96,16 +86,9 @@ fn output_within(program: &Path, args: &[&str], limit: Duration) -> Option<Strin
 
 /// Run `command` in a new terminal window, so the user can follow a login.
 pub fn open_in_terminal(command: &[String]) -> Result<(), String> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let path = std::env::var("PATH").ok();
-    let bins = user_bin_dirs(&home);
-    let terminal = providers::TERMINALS
-        .iter()
-        .find_map(|t| find_executable(t, path.as_deref(), &bins))
-        .ok_or(
-            "No terminal app found. Run the login command yourself: ".to_string()
-                + &command.join(" "),
-        )?;
+    let terminal = providers::TERMINALS.iter().find_map(|t| locate(t)).ok_or(
+        "No terminal app found. Run the login command yourself: ".to_string() + &command.join(" "),
+    )?;
     Command::new(&terminal)
         .args(providers::terminal_args(&terminal, command))
         .stdin(Stdio::null())

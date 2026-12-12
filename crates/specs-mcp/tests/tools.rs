@@ -422,7 +422,7 @@ async fn annotation_mistakes_are_readable() {
 /// call something that is not there.
 #[tokio::test]
 async fn every_tool_the_spec_skill_names_exists() {
-    let skill = include_str!("../../specs-core/src/claude/spec_skill.md");
+    let skill = include_str!("../../specs-core/src/spec_skill.md");
     let dir = session();
     let client = connect(dir.path()).await;
     let offered: Vec<String> = client

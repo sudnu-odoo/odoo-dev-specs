@@ -20,7 +20,8 @@ use anyhow::{bail, Context as _, Result};
 use odoo_runtime::runtime::{Runtime, Tools};
 use serde::Deserialize;
 use serde_json::json;
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::providers::Provider;
 use specs_core::workspace::Workspace;
@@ -152,7 +153,7 @@ async fn main() -> Result<()> {
             )?;
             workspace.set_hosting(&session.id, Some(case.hosting))?;
             workspace.set_version(&session.id, Some(&case.version))?;
-            let config = ClaudeConfig {
+            let config = AssistantConfig {
                 program: which("claude")?,
                 provider: Provider::Claude,
                 read_dirs: runtime.source_dirs_for(&case.version),

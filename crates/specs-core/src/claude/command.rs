@@ -1,62 +1,13 @@
 //! Builds the `claude` command line for one chat turn.
 
-use std::path::PathBuf;
+use crate::assistant::{mcp_config, TurnSpec, MCP_SERVER_NAME, SYSTEM_PROMPT};
 
 /// Tools the assistant may use: read-only access to the Odoo source and the session.
 pub const ALLOWED_TOOLS: &str = "Read,Grep,Glob";
 
-/// How the assistant writes specs (the spec-writing skill), given to every provider.
-/// Kept as Markdown next to this file so it can be read and edited as a document.
-pub const SYSTEM_PROMPT: &str = include_str!("spec_skill.md");
-
-/// Everything needed to run one turn of a session.
-#[derive(Debug, Clone)]
-pub struct TurnSpec {
-    /// Our session id, reused as Claude Code's session id.
-    pub session_id: String,
-    /// False for the first turn (creates the Claude session), true afterwards (resumes it).
-    pub resume: bool,
-    /// Extra read-only directories, e.g. the Odoo source checkouts.
-    pub read_dirs: Vec<PathBuf>,
-    /// Files the assistant may change (the project memory), and nothing else.
-    pub write_files: Vec<PathBuf>,
-    /// Model alias or id; `None` uses the CLI default.
-    pub model: Option<String>,
-    /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
-    pub effort: Option<crate::models::Effort>,
-    /// The diagram tools server for this session, when available.
-    pub diagram_tools: Option<DiagramTools>,
-}
-
-/// `specs-mcp` started by Claude Code for one session folder.
-#[derive(Debug, Clone)]
-pub struct DiagramTools {
-    pub program: PathBuf,
-    pub session_dir: PathBuf,
-    /// Local Odoo runtime folder, enabling Odoo screenshots.
-    pub runtime_dir: Option<PathBuf>,
-    /// Load Odoo demo data into screenshot databases (realistic records).
-    pub demo_data: bool,
-}
-
-/// Name of our MCP server; its tools appear to Claude as `mcp__specs__<tool>`.
-pub const MCP_SERVER_NAME: &str = "specs";
-
-pub(crate) fn mcp_args(tools: &DiagramTools) -> Vec<String> {
-    let mut args = vec![
-        "--session-dir".to_string(),
-        tools.session_dir.display().to_string(),
-    ];
-    if let Some(runtime) = &tools.runtime_dir {
-        args.extend(["--runtime-dir".to_string(), runtime.display().to_string()]);
-    }
-    if !tools.demo_data {
-        args.push("--no-demo-data".to_string());
-    }
-    args
-}
-
-/// Arguments for `claude`. The prompt itself is sent on stdin.
+/// Arguments for `claude`. The prompt itself is sent on stdin, so `spec.prompt`
+/// is not part of them; `spec.conversation_id` is unused: Claude Code takes our
+/// session id as its own.
 pub fn args(spec: &TurnSpec) -> Vec<String> {
     let mut a: Vec<String> = [
         "-p",
@@ -88,13 +39,9 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     }
     match &spec.diagram_tools {
         Some(tools) => {
-            let config = serde_json::json!({ "mcpServers": { MCP_SERVER_NAME: {
-                "command": tools.program,
-                "args": mcp_args(tools),
-            }}});
             a.extend([
                 "--mcp-config".to_string(),
-                config.to_string(),
+                mcp_config(tools).to_string(),
                 "--allowedTools".to_string(),
                 // Pre-approve every tool of our server (headless runs cannot ask the user).
                 format!("{allowed},mcp__{MCP_SERVER_NAME}"),
@@ -131,11 +78,14 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::assistant::DiagramTools;
 
     fn spec(resume: bool) -> TurnSpec {
         TurnSpec {
+            prompt: "Add a field".into(),
             session_id: "abc".into(),
             resume,
+            conversation_id: None,
             read_dirs: vec!["/src/odoo".into(), "/src/enterprise".into()],
             write_files: vec![],
             model: None,

@@ -5,7 +5,7 @@
 use anyhow::{bail, Context, Result};
 use odoo_runtime::runtime::{Runtime, Tools};
 
-use crate::chat::ClaudeConfig;
+use crate::assistant::AssistantConfig;
 use crate::models;
 use crate::providers::Provider;
 use crate::providers::ProviderStatus;
@@ -24,7 +24,7 @@ pub struct TurnRequest<'a> {
 /// A turn ready to run.
 #[derive(Debug)]
 pub struct PreparedTurn {
-    pub config: ClaudeConfig,
+    pub config: AssistantConfig,
     /// Set when the session gets its assistant with this first message.
     pub new_provider: Option<Provider>,
 }
@@ -36,7 +36,7 @@ pub struct PreparedTurn {
 /// A message for the person: an empty message, an assistant not installed or not
 /// logged in, or one that does not match the session.
 pub fn prepare_turn(
-    base: &ClaudeConfig,
+    base: &AssistantConfig,
     settings: &Settings,
     assistants: &[ProviderStatus],
     request: TurnRequest<'_>,
@@ -103,8 +103,8 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn base() -> ClaudeConfig {
-        ClaudeConfig {
+    fn base() -> AssistantConfig {
+        AssistantConfig {
             program: PathBuf::new(),
             provider: Provider::Claude,
             read_dirs: vec![],

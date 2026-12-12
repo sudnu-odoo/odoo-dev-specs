@@ -3,6 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
+/// The executable `name` on this machine: on `PATH`, then in the usual per-user
+/// install folders ([`user_bin_dirs`]).
+pub fn locate(name: &str) -> Option<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    find_executable(
+        name,
+        std::env::var("PATH").ok().as_deref(),
+        &user_bin_dirs(&home),
+    )
+}
+
 /// First executable named `name` in the `PATH`-style list, then in `extra_dirs`.
 pub fn find_executable(
     name: &str,

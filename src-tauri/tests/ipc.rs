@@ -13,7 +13,7 @@ use odoo_runtime::doctor::Probe;
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use odoo_runtime::system::SystemProbe;
 use serde_json::{json, Value};
-use specs_core::chat::ClaudeConfig;
+use specs_core::assistant::AssistantConfig;
 use specs_core::providers::Provider;
 use specs_core::providers::ProviderStatus;
 use specs_core::settings::SettingsStore;
@@ -127,7 +127,7 @@ fn harness_with(with_claude: bool, antigravity: Option<PathBuf>) -> Harness {
     let launched: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
     let record = launched.clone();
     // The shared assistant setup always exists; which CLI is installed is in `statuses`.
-    let claude = Some(ClaudeConfig {
+    let assistant = AssistantConfig {
         program: fake_claude(),
         provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
@@ -136,7 +136,7 @@ fn harness_with(with_claude: bool, antigravity: Option<PathBuf>) -> Harness {
         diagram_tools: None,
         runtime_dir: None,
         demo_data: true,
-    });
+    };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("OdooSpecs");
     let settings = SettingsStore::new(dir.path().join("settings.json"));
@@ -220,7 +220,7 @@ exit 0
         }),
         user: "ana".into(),
     };
-    let state = AppState::new(Workspace::new(&root), claude, settings)
+    let state = AppState::new(Workspace::new(&root), assistant, settings)
         .with_odoo(odoo)
         .with_setup(hooks)
         .with_probe(test_probe)

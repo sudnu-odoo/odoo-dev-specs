@@ -1,19 +1,20 @@
 //! End-to-end against the real, logged-in Claude Code. Costs real tokens, so it is
 //! skipped by default. Run with: `make test-live`
 
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::locate::{find_executable, user_bin_dirs};
 use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::Workspace;
 use tokio::sync::oneshot;
 
-fn real_claude() -> ClaudeConfig {
+fn real_claude() -> AssistantConfig {
     let home = dirs::home_dir().unwrap();
     let path = std::env::var("PATH").ok();
     let program = find_executable("claude", path.as_deref(), &user_bin_dirs(&home))
         .expect("Claude Code is not installed");
-    ClaudeConfig {
+    AssistantConfig {
         program,
         provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
@@ -25,7 +26,7 @@ fn real_claude() -> ClaudeConfig {
     }
 }
 
-async fn turn(ws: &Workspace, id: &str, claude: &ClaudeConfig, text: &str) -> ChatEvent {
+async fn turn(ws: &Workspace, id: &str, claude: &AssistantConfig, text: &str) -> ChatEvent {
     let (_tx, rx) = oneshot::channel();
     send_message(ws, id, text, claude, |_| {}, rx)
         .await
@@ -99,7 +100,7 @@ async fn real_claude_draws_with_the_diagram_tools() {
         .create_session("P", "live", specs_core::providers::Provider::Claude)
         .unwrap()
         .id;
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         ..real_claude()
     };
@@ -164,7 +165,7 @@ async fn real_claude_screenshots_a_fresh_odoo_and_places_it() {
         .create_session("P", "live", specs_core::providers::Provider::Claude)
         .unwrap()
         .id;
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         ..real_claude()
@@ -229,7 +230,7 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
         .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default, not the cheap one.
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         // The Odoo source of the session's version, as the app passes it.
@@ -367,7 +368,7 @@ async fn real_claude_specs_a_report_change_over_two_flows() {
     ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
         .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),
@@ -459,7 +460,7 @@ async fn real_claude_maps_an_attached_client_report() {
     ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
         .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),
@@ -557,7 +558,7 @@ async fn real_claude_specs_a_request_given_by_hand() {
     let hosting = serde_json::from_value(serde_json::json!(hosting)).unwrap();
     ws.set_hosting(&id, Some(hosting)).unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),

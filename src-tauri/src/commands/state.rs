@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use odoo_runtime::doctor::Probe;
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
-use specs_core::chat::ClaudeConfig;
+use specs_core::assistant::AssistantConfig;
 use specs_core::providers::ProviderStatus;
 use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
@@ -12,7 +12,7 @@ pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
 
 pub struct AppState {
     pub workspace: Arc<Workspace>,
-    pub claude: Option<ClaudeConfig>,
+    pub assistant: AssistantConfig,
     pub running: super::running::RunningSessions,
     pub providers: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
     pub launch: Arc<Launcher>,
@@ -28,14 +28,10 @@ pub struct AppState {
 const ASSISTANTS_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl AppState {
-    pub fn new(
-        workspace: Workspace,
-        claude: Option<ClaudeConfig>,
-        settings: SettingsStore,
-    ) -> Self {
+    pub fn new(workspace: Workspace, assistant: AssistantConfig, settings: SettingsStore) -> Self {
         Self {
             workspace: Arc::new(workspace),
-            claude,
+            assistant,
             running: Default::default(),
             providers: Arc::new(crate::environment::provider_status),
             launch: Arc::new(crate::environment::open_in_terminal),

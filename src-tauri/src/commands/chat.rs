@@ -38,9 +38,7 @@ pub async fn send_message<R: Runtime>(
         }
         _ => text,
     };
-    let Some(base) = &state.claude else {
-        return Err("The assistant is not set up.".into());
-    };
+    let base = &state.assistant;
     // Reserve before anything is persisted, so a rejected send changes nothing.
     let Some((reservation, cancel_rx)) = state.running.reserve_turn(&session_id) else {
         return Err("The assistant is still answering in this session.".into());
@@ -84,7 +82,7 @@ pub async fn send_message<R: Runtime>(
             .await?
             .map_err(user_error)?;
     }
-    let claude = turn.config;
+    let assistant = turn.config;
 
     let workspace = state.workspace.clone();
     let turn_session = session_id.clone();
@@ -104,7 +102,7 @@ pub async fn send_message<R: Runtime>(
                 &workspace,
                 &turn_session,
                 &text,
-                &claude,
+                &assistant,
                 turn_emit,
                 cancel_rx,
             )

@@ -79,7 +79,7 @@ mod tests {
     fn the_prompt_lists_every_guide() {
         for (name, _) in GUIDES.iter() {
             assert!(
-                super::super::SYSTEM_PROMPT.contains(name),
+                crate::assistant::SYSTEM_PROMPT.contains(name),
                 "not in the index: {name}"
             );
         }

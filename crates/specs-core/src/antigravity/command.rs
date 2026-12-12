@@ -2,28 +2,18 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::claude::{DiagramTools, MCP_SERVER_NAME, SYSTEM_PROMPT};
-
-/// Everything needed to run one turn.
-#[derive(Debug, Clone)]
-pub struct TurnSpec {
-    pub prompt: String,
-    /// agy's own id of the conversation to resume; `None` on the first turn.
-    pub conversation: Option<String>,
-    /// Extra read-only directories, e.g. the Odoo source checkouts.
-    pub read_dirs: Vec<PathBuf>,
-    /// Model id as listed by `agy models`; `None` uses the CLI default.
-    pub model: Option<String>,
-    /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
-    pub effort: Option<crate::models::Effort>,
-    /// Whether our diagram tools are offered (their config is written by [`write_mcp_config`]).
-    pub diagram_tools: bool,
-}
+use crate::assistant::{mcp_config, DiagramTools, TurnSpec, MCP_SERVER_NAME, SYSTEM_PROMPT};
 
 /// Arguments for `agy`. Unlike Claude it takes the prompt as an argument, and has no
 /// system-prompt flag, so our instructions lead the first message.
+///
+/// agy names conversations itself, so a turn resumes `spec.conversation_id` and
+/// `spec.session_id`/`spec.resume` are unused. `spec.write_files` is ignored: agy
+/// documents no rule allowing edits to one file only, so headless runs cannot
+/// change the project memory. The diagram tools' server config is written by
+/// [`write_mcp_config`]; only their approval is passed here.
 pub fn args(spec: &TurnSpec) -> Vec<String> {
-    let prompt = match &spec.conversation {
+    let prompt = match &spec.conversation_id {
         None => format!(
             "{SYSTEM_PROMPT}\n\n{}\n\n---\n\n{}",
             sources_note(&spec.read_dirs),
@@ -40,12 +30,12 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         "stream-json".into(),
     ]
     .into();
-    if spec.diagram_tools {
+    if spec.diagram_tools.is_some() {
         // Headless runs cannot ask the user: pre-approve every tool of our server.
         let settings = serde_json::json!({ "permissions": { "allow": [format!("mcp({MCP_SERVER_NAME}/*)")] } });
         a.extend(["--settings".to_string(), settings.to_string()]);
     }
-    if let Some(id) = &spec.conversation {
+    if let Some(id) = &spec.conversation_id {
         a.extend(["--conversation".to_string(), id.clone()]);
     }
     for dir in &spec.read_dirs {
@@ -115,11 +105,7 @@ fn source_label(dir: &Path) -> String {
 pub fn write_mcp_config(session_dir: &Path, tools: &DiagramTools) -> std::io::Result<()> {
     let dir = session_dir.join(".agents");
     std::fs::create_dir_all(&dir)?;
-    let config = serde_json::json!({ "mcpServers": { MCP_SERVER_NAME: {
-        "command": tools.program,
-        "args": crate::claude::mcp_args(tools),
-    }}});
-    std::fs::write(dir.join("mcp_config.json"), config.to_string())
+    std::fs::write(dir.join("mcp_config.json"), mcp_config(tools).to_string())
 }
 
 #[cfg(test)]
@@ -129,11 +115,14 @@ mod tests {
     fn spec(conversation: Option<&str>) -> TurnSpec {
         TurnSpec {
             prompt: "Add a field".into(),
-            conversation: conversation.map(String::from),
+            session_id: "s1".into(),
+            resume: conversation.is_some(),
+            conversation_id: conversation.map(String::from),
             read_dirs: vec!["/src/odoo".into()],
+            write_files: vec![],
             model: None,
             effort: None,
-            diagram_tools: false,
+            diagram_tools: None,
         }
     }
 
@@ -252,7 +241,12 @@ mod tests {
     #[test]
     fn diagram_tools_are_preapproved_for_this_run_only() {
         let mut s = spec(None);
-        s.diagram_tools = true;
+        s.diagram_tools = Some(DiagramTools {
+            program: "/app/specs-mcp".into(),
+            session_dir: "/s".into(),
+            runtime_dir: None,
+            demo_data: true,
+        });
         let a = args(&s);
         let settings: serde_json::Value =
             serde_json::from_str(value_after(&a, "--settings").unwrap()).unwrap();
