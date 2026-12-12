@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use excalidraw::Scene;
 use serde_json::{json, Value};
-use specs_mcp::browser::Element;
+use specs_mcp::browser::{Element, ShotProblem};
 use specs_mcp::plan::{build, validate, ShotData, SpecPlan, TAG};
 
 const EMPTY: &str = r##"{"type":"excalidraw","version":2,"source":"x","elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##;
@@ -30,6 +30,7 @@ fn quotation() -> ShotData {
     ShotData {
         path: "screenshots/quotation.png".into(),
         png: png(1440, 900),
+        problems: Vec::new(),
         map: vec![
             el(
                 "label",
@@ -776,15 +777,10 @@ fn a_screen_can_show_an_example_record_of_a_new_model() {
 #[test]
 fn a_popup_odoo_could_not_open_is_drawn_beside_the_screen() {
     let mut shot = quotation();
-    shot.map.push(el(
-        "warning",
-        "",
-        "popup-failed: no dialog",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-    ));
+    shot.problems.push(ShotProblem::PopupFailed {
+        page: "/odoo/sales/1".into(),
+        why: "no dialog".into(),
+    });
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1",

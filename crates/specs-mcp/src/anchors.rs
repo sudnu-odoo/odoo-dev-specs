@@ -160,13 +160,7 @@ fn available(elements: &[Element]) -> String {
     let mut names: Vec<String> = elements
         .iter()
         .filter(|e| e.kind != "text")
-        .map(|e| {
-            if e.name.is_empty() {
-                format!("{}:\"{}\"", e.kind, e.text)
-            } else {
-                format!("{}:{}", e.kind, e.name)
-            }
-        })
+        .map(Element::anchor)
         .collect();
     if names.is_empty() {
         names = elements.iter().map(|e| format!("\"{}\"", e.text)).collect();

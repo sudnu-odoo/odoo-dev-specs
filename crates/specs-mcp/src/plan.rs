@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::anchors;
-use crate::browser::Element;
+use crate::browser::{Element, ShotProblem};
 
 /// Elements made by the builder carry this tag, so a new plan replaces them.
 pub const TAG: &str = "spec_build";
@@ -142,7 +142,7 @@ pub struct Note {
     /// "left" or "right" (default) of the screenshot: put a note on the side of what it
     /// points at, so arrows stay short.
     #[serde(default)]
-    pub side: Option<String>,
+    pub side: Option<NoteSide>,
     /// The note, one short idea per line.
     pub lines: Vec<String>,
     /// What it is about on the screenshot (e.g. "button:action_confirm", "row:validity_date",
@@ -150,6 +150,30 @@ pub struct Note {
     pub anchor: Option<String>,
     /// Outline what the anchor names in red (default true).
     pub outline: Option<bool>,
+}
+
+/// The side of the screenshot a note goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NoteSide {
+    Left,
+    Right,
+    /// Any other word: dropped by [`heal`], refused by [`validate`].
+    #[serde(other)]
+    #[schemars(skip)]
+    Other,
+}
+
+/// Where a new field goes next to its `near` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FieldPlace {
+    Below,
+    Right,
+    /// Any other word: dropped by [`heal`], refused by [`validate`].
+    #[serde(other)]
+    #[schemars(skip)]
+    Other,
 }
 
 #[derive(Debug, Clone, serde::Serialize, Deserialize, JsonSchema)]
@@ -162,7 +186,7 @@ pub struct NewField {
     #[serde(default)]
     pub tab: Option<String>,
     /// "below" (default) or "right" of that field.
-    pub place: Option<String>,
+    pub place: Option<FieldPlace>,
     /// Label as the user will see it, e.g. "Delivery Deadline".
     pub label: String,
     /// Example value shown as if filled in, e.g. "12/20/2026".
@@ -209,11 +233,13 @@ pub struct Link {
     pub to_anchor: Option<String>,
 }
 
-/// A screenshot ready to place: its file (inside the session), the PNG and its map.
+/// A screenshot ready to place: its file (inside the session), the PNG, its map and
+/// what its scenario could not show.
 pub struct ShotData {
     pub path: String,
     pub png: Vec<u8>,
     pub map: Vec<Element>,
+    pub problems: Vec<ShotProblem>,
 }
 
 /// What was built, and what could not be done as asked.
@@ -255,12 +281,11 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
             );
         }
         for f in &screen.new_fields {
-            if let Some(p) = f.place.as_deref() {
-                ensure!(
-                    p == "below" || p == "right",
-                    "place must be \"below\" or \"right\", not \"{p}\"."
-                );
-            }
+            ensure!(
+                f.place != Some(FieldPlace::Other),
+                "New field {} has an unknown place: use \"below\" or \"right\".",
+                f.technical
+            );
         }
     }
     for link in &plan.links {
@@ -280,13 +305,11 @@ pub fn validate(plan: &SpecPlan) -> Result<()> {
         );
         for screen in &section.screens {
             for note in &screen.notes {
-                if let Some(side) = note.side.as_deref() {
-                    ensure!(
-                        side == "left" || side == "right",
-                        "A note on screen \"{}\" has side \"{side}\": use left or right.",
-                        screen.name
-                    );
-                }
+                ensure!(
+                    note.side != Some(NoteSide::Other),
+                    "A note on screen \"{}\" has an unknown side: use left or right.",
+                    screen.name
+                );
                 ensure!(
                     note.lines.len() <= MAX_NOTE_LINES,
                     "A note on screen \"{}\" has {} lines: keep each note to {MAX_NOTE_LINES} lines (split it or shorten it).",
@@ -375,11 +398,6 @@ fn plain(lines: &[String]) -> Result<()> {
 /// The fields a screen's notes point at and its new fields: the screenshot opens the
 /// tab that holds them.
 pub fn wanted_fields(screen: &Screen) -> Vec<String> {
-    let technical = |n: &str| {
-        !n.is_empty()
-            && n.chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-    };
     let mut want: Vec<String> = Vec::new();
     let anchored = screen
         .notes
@@ -391,7 +409,7 @@ pub fn wanted_fields(screen: &Screen) -> Vec<String> {
             _ => None,
         });
     for name in anchored.chain(screen.new_fields.iter().map(|f| f.technical.as_str())) {
-        if technical(name) && !want.iter().any(|w| w == name) {
+        if crate::proto::is_field_name(name) && !want.iter().any(|w| w == name) {
             want.push(name.to_string());
         }
     }
@@ -487,11 +505,7 @@ pub fn heal(plan: &mut SpecPlan) {
         .flat_map(|s| &mut s.screens)
         .flat_map(|s| &mut s.notes)
     {
-        if note
-            .side
-            .as_deref()
-            .is_some_and(|s| s != "left" && s != "right")
-        {
+        if note.side == Some(NoteSide::Other) {
             note.side = None;
         }
     }
@@ -501,10 +515,7 @@ pub fn heal(plan: &mut SpecPlan) {
         .flat_map(|s| &mut s.screens)
         .flat_map(|s| &mut s.new_fields)
     {
-        if f.place
-            .as_deref()
-            .is_some_and(|p| p != "below" && p != "right")
-        {
+        if f.place == Some(FieldPlace::Other) {
             f.place = None;
         }
     }
@@ -590,13 +601,12 @@ pub fn auto_prototype(plan: &mut SpecPlan) {
                 let anchor = n.anchor.as_deref()?;
                 let (kind, field) = anchor.split_once(':')?;
                 let field = field.trim();
-                (matches!(kind, "column" | "cell")
-                    && !field.is_empty()
-                    && field.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-                .then(|| crate::proto::ProtoShow {
-                    model: model.clone(),
-                    field: field.to_string(),
-                })
+                (matches!(kind, "column" | "cell") && crate::proto::is_field_name(field)).then(
+                    || crate::proto::ProtoShow {
+                        model: model.clone(),
+                        field: field.to_string(),
+                    },
+                )
             })
         })
         .collect();
@@ -896,15 +906,13 @@ impl Placed {
         area: Option<anchors::Area>,
         outline: bool,
         color: Color,
-        asked: Option<&str>,
+        asked: Option<NoteSide>,
         pw: f64,
         ph: f64,
     ) -> Self {
         let side = match (asked, area) {
-            (Some("left"), _) => Side::Left,
-            (Some("right"), _) => Side::Right,
-            (Some("top"), _) => Side::Top,
-            (Some("bottom"), _) => Side::Bottom,
+            (Some(NoteSide::Left), _) => Side::Left,
+            (Some(NoteSide::Right), _) => Side::Right,
             (_, None) => Side::Right,
             (_, Some(a)) => {
                 let (rx, ry) = ((a.x + a.w / 2.0) / pw, (a.y + a.h / 2.0) / ph);
@@ -952,23 +960,17 @@ type Rect = (f64, f64, f64, f64);
 /// A straight line on the canvas, from one point to another.
 type Segment = ((f64, f64), (f64, f64));
 
-/// Whether the straight line a-b passes through the box (no margin).
-fn through_box(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
+/// Whether the straight line a-b passes through the box grown by `margin`.
+fn crosses(a: (f64, f64), b: (f64, f64), r: Rect, margin: f64) -> bool {
     (1..50).any(|i| {
         let t = f64::from(i) / 50.0;
         let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-        x > r.0 && x < r.0 + r.2 && y > r.1 && y < r.1 + r.3
+        x > r.0 - margin && x < r.0 + r.2 + margin && y > r.1 - margin && y < r.1 + r.3 + margin
     })
 }
 
-/// Whether the straight line a-b passes through the box.
-fn through(a: (f64, f64), b: (f64, f64), r: (f64, f64, f64, f64)) -> bool {
-    (1..50).any(|i| {
-        let t = f64::from(i) / 50.0;
-        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
-        x > r.0 - 4.0 && x < r.0 + r.2 + 4.0 && y > r.1 - 4.0 && y < r.1 + r.3 + 4.0
-    })
-}
+/// Room kept around a text or note an arrow must not touch.
+const CLEARANCE: f64 = 4.0;
 
 /// The open pop-up `a` is on, if any.
 fn dialog_around(map: &[crate::browser::Element], a: anchors::Area) -> Option<anchors::Area> {
@@ -1059,11 +1061,11 @@ fn free_spot(
             && !obstacles.iter().any(|r| hits(r, (x, y)))
             && !taken.iter().any(|r| hits(r, (x, y)))
             // Not on an arrow already drawn, and its own arrow over no other note.
-            && !arrows.iter().any(|&(a, b)| through(a, b, (x, y, w, h)))
+            && !arrows.iter().any(|&(a, b)| crosses(a, b, (x, y, w, h), CLEARANCE))
             && {
                 let own = ((x + w / 2.0, y + h / 2.0), tip);
-                !taken.iter().any(|r| through(own.0, own.1, *r))
-                    && !corridors.iter().any(|r| through_box(own.0, own.1, *r))
+                !taken.iter().any(|r| crosses(own.0, own.1, *r, CLEARANCE))
+                    && !corridors.iter().any(|r| crosses(own.0, own.1, *r, 0.0))
                     && crossing_arrows(
                         &std::iter::once(vec![own.0, own.1])
                             .chain(arrows.iter().map(|a| vec![a.0, a.1]))
@@ -1351,7 +1353,7 @@ impl Builder<'_> {
                 area,
                 n.outline.unwrap_or(true),
                 color,
-                n.side.as_deref(),
+                n.side,
                 pw,
                 ph,
             ));
@@ -1438,7 +1440,10 @@ impl Builder<'_> {
             .unwrap_or_default();
         // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
         // top of the right column.
-        let failed = shot.map.iter().any(|e| e.text.starts_with("popup-failed"));
+        let failed = shot
+            .problems
+            .iter()
+            .any(|p| matches!(p, ShotProblem::PopupFailed { .. }));
         if let Some(popup) = screen
             .scenario
             .as_ref()
@@ -1478,7 +1483,7 @@ impl Builder<'_> {
         let obstacles: Vec<(f64, f64, f64, f64)> = shot
             .map
             .iter()
-            .filter(|e| e.kind != "warning" && e.w > 0.0)
+            .filter(|e| e.w > 0.0)
             .map(|e| {
                 on_canvas(anchors::Area {
                     x: e.x,
@@ -1716,7 +1721,7 @@ impl Builder<'_> {
             .or_else(|_| anchors::locate(&shot.map, &field.near))
         {
             Ok(near) => {
-                let place = if field.place.as_deref() == Some("right") {
+                let place = if field.place == Some(FieldPlace::Right) {
                     "right of"
                 } else {
                     "below"
@@ -1843,12 +1848,12 @@ impl Builder<'_> {
             .filter(|id| **id != from && **id != to)
             .filter_map(|id| self.scene.bounds(std::slice::from_ref(id)))
             .collect();
-        let crosses = |r: &(f64, f64, f64, f64)| {
+        let in_the_way = |r: &(f64, f64, f64, f64)| {
             let (x0, x1) = (p.0.min(q.0), p.0.max(q.0));
             let (y0, y1) = (p.1.min(q.1), p.1.max(q.1));
             r.0 < x1 && r.0 + r.2 > x0 && r.1 < y1.max(y0 + 1.0) && r.1 + r.3 > y0
         };
-        let (arrow, label) = if !others.iter().any(crosses) {
+        let (arrow, label) = if !others.iter().any(in_the_way) {
             // Out of the first screen into the gap between the two, along it, then
             // into the next: the label sits in the gap, never on a screenshot.
             let (start, end, via, spot) = if beside {
@@ -1939,7 +1944,7 @@ impl Builder<'_> {
                     let path = [sp, (mx, sp.1), (mx, ep.1), ep];
                     let through_texts = texts
                         .iter()
-                        .filter(|r| path.windows(2).any(|w| through(w[0], w[1], **r)))
+                        .filter(|r| path.windows(2).any(|w| crosses(w[0], w[1], **r, CLEARANCE)))
                         .count();
                     let crossed = crossing_arrows(
                         &std::iter::once(path.to_vec())
@@ -2127,7 +2132,7 @@ impl Builder<'_> {
         for (points, own) in arrows.iter().zip(&starts) {
             for (id, text, r) in &texts {
                 let inner = (r.0 + 3.0, r.1 + 3.0, r.2 - 6.0, r.3 - 6.0);
-                if id != own && points.windows(2).any(|w| through_box(w[0], w[1], inner)) {
+                if id != own && points.windows(2).any(|w| crosses(w[0], w[1], inner, 0.0)) {
                     found.push(format!("An arrow runs through the text \"{text}\": move that note (`side`) or point at another element."));
                 }
             }

@@ -227,7 +227,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
         .count();
     assert_eq!(logins, 1, "logged in once for the batch: {requests:?}");
 
-    let form = &maps[0];
+    let form = &maps[0].map;
     let find = |kind: &str, name: &str| {
         form.iter()
             .find(|e| e.kind == kind && e.name == name)
@@ -250,7 +250,7 @@ async fn a_batch_uses_one_chrome_logs_in_once_and_maps_what_is_on_screen() {
     );
 
     // A report has no fields: its visible texts are mapped instead.
-    let report = &maps[1];
+    let report = &maps[1].map;
     let heading = report
         .iter()
         .find(|e| e.text == "Quotation # S00003")
@@ -329,7 +329,7 @@ async fn the_chatter_is_hidden_when_asked() {
     .await
     .expect("timed out")
     .unwrap();
-    let has = |i: usize, kind: &str| maps[i].iter().any(|e| e.kind == kind);
+    let has = |i: usize, kind: &str| maps[i].map.iter().any(|e| e.kind == kind);
     assert!(has(0, "activity") && has(0, "field"));
     assert!(!has(1, "activity") && has(1, "field"), "{:?}", maps[1]);
 }
@@ -357,13 +357,14 @@ async fn the_tab_holding_a_wanted_field_is_opened_and_a_missing_click_is_only_re
         .await
         .expect("timed out")
         .expect("taken, not refused");
-    let named = |name: &str| maps[0].iter().any(|e| e.name == name);
+    let named = |name: &str| maps[0].map.iter().any(|e| e.name == name);
     assert!(named("x_approved_by"), "{:?}", maps[0]);
     assert!(
         maps[0]
+            .problems
             .iter()
-            .any(|e| e.kind == "warning" && e.text.contains("Other Info")),
+            .any(|p| p.to_string().contains("Other Info")),
         "{:?}",
-        maps[0]
+        maps[0].problems
     );
 }

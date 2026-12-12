@@ -31,6 +31,20 @@ const LOGIN_JS: &str = "(() => { \
     login.form.querySelector('input[name=password]').value = 'admin'; \
     login.form.submit(); \
     return true; })()";
+/// `rpc(model, method, args, kwargs)`: a model method called through Odoo's JSON-RPC
+/// as the logged-in user, throwing Odoo's message on error. Inlined at the top of the
+/// page scripts that need it.
+pub(crate) const RPC_JS: &str = r#"
+  const rpc = async (model, method, args, kwargs) => {
+    const r = await fetch('/web/dataset/call_kw/' + model + '/' + method, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call',
+        params: { model, method, args, kwargs: kwargs || {} } }) });
+    const j = await r.json();
+    if (j.error) throw new Error((j.error.data && j.error.data.message) || j.error.message);
+    return j.result;
+  };
+"#;
 /// Visible fields, labels, buttons, list columns and tabs with their boxes; on pages
 /// without any (reports), short visible texts instead. Returned as a JSON string.
 const ELEMENTS_JS: &str = r#"(() => {
@@ -159,6 +173,45 @@ pub struct Element {
     pub h: f64,
 }
 
+impl Element {
+    /// How an anchor names it: `kind:name`, or `kind:"text"` when it has no name.
+    pub fn anchor(&self) -> String {
+        if self.name.is_empty() {
+            format!("{}:\"{}\"", self.kind, self.text)
+        } else {
+            format!("{}:{}", self.kind, self.name)
+        }
+    }
+}
+
+/// What a screenshot shows, and what could not be done for it.
+#[derive(Debug, Clone, Default)]
+pub struct Capture {
+    pub map: Vec<Element>,
+    pub problems: Vec<ShotProblem>,
+}
+
+/// Something a screen's scenario asked for that the screenshot does not show.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShotProblem {
+    /// Odoo could not open the scenario's pop-up (`why`): the spec draws it instead.
+    PopupFailed { page: String, why: String },
+    /// Anything else, worded for the assistant.
+    Other(String),
+}
+
+impl std::fmt::Display for ShotProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::PopupFailed { page, why } => write!(
+                f,
+                "{page}: Odoo could not open the pop-up ({why}), so it is drawn beside the screen."
+            ),
+            Self::Other(text) => f.write_str(text),
+        }
+    }
+}
+
 /// Open `page` (a path like `/odoo/sales`) on the Odoo at `base_url`, log in as
 /// admin/admin if asked to, wait for the view to render and save a PNG to `out`.
 pub async fn screenshot(base_url: &str, page: &str, viewport: Viewport, out: &Path) -> Result<()> {
@@ -179,7 +232,7 @@ pub async fn screenshot(base_url: &str, page: &str, viewport: Viewport, out: &Pa
 
 /// Capture several pages with one Chrome, logged in once, and map what is on each:
 /// returns, per shot, the positions of its fields, labels, buttons and so on.
-pub async fn screenshots(base_url: &str, shots: &[Shot]) -> Result<Vec<Vec<Element>>> {
+pub async fn screenshots(base_url: &str, shots: &[Shot]) -> Result<Vec<Capture>> {
     screenshots_prepared(base_url, shots, None).await
 }
 
@@ -197,7 +250,7 @@ pub async fn screenshots_prepared(
     base_url: &str,
     shots: &[Shot],
     prepare: Option<&Prepare>,
-) -> Result<Vec<Vec<Element>>> {
+) -> Result<Vec<Capture>> {
     for shot in shots {
         let placeholder = prepare.is_some() && shot.page.starts_with("model:");
         ensure!(
@@ -238,7 +291,7 @@ async fn capture_all(
     base_url: &str,
     shots: &[Shot],
     prepare: Option<&Prepare>,
-) -> Result<Vec<Vec<Element>>> {
+) -> Result<Vec<Capture>> {
     // Log in through the login page once; the session cookie serves every page after.
     let first = match shots[0].page.as_str() {
         page if page.starts_with('/') => page,
@@ -269,10 +322,10 @@ async fn capture_all(
         return capture_each(&tab, base_url, shots, &Default::default()).await;
     };
     wait_until_drawn(&tab).await;
-    let answer: String = evaluate_settled(&tab, &prepare.setup)
+    let answer = evaluate_settled(&tab, &prepare.setup)
         .await
         .context("Could not prepare the prototype on the database.")?
-        .into_value()
+        .into_value::<String>()
         .unwrap_or_default();
     let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
     let result = match parsed["error"].as_str() {
@@ -290,11 +343,7 @@ async fn capture_all(
         }
     };
     // Whatever happened, take the prototype away again.
-    let undone: String = evaluate_settled(&tab, &(prepare.undo)(&answer))
-        .await
-        .ok()
-        .and_then(|r| r.into_value().ok())
-        .unwrap_or_default();
+    let undone = eval_string(&tab, &(prepare.undo)(&answer)).await;
     match (result, undone.as_str()) {
         (Ok(maps), "[]") => Ok(maps),
         (Ok(_), other) => Err(anyhow!(
@@ -309,7 +358,7 @@ async fn capture_each(
     base_url: &str,
     shots: &[Shot],
     pages: &std::collections::HashMap<String, String>,
-) -> Result<Vec<Vec<Element>>> {
+) -> Result<Vec<Capture>> {
     let mut maps = Vec::with_capacity(shots.len());
     for shot in shots {
         let too_slow = || {
@@ -332,23 +381,18 @@ async fn capture_each(
                 return None;
             };
             let script = crate::scenario::undo_script(&sc.model, answer);
-            let said: String = tokio::time::timeout(UNDO_TIMEOUT, evaluate_settled(tab, &script))
+            let said = tokio::time::timeout(UNDO_TIMEOUT, eval_string(tab, &script))
                 .await
-                .ok()
-                .and_then(|r| r.ok())
-                .and_then(|r| r.into_value().ok())
                 .unwrap_or_default();
             crate::scenario::leftover(&said, &sc.model)
         };
-        let (map, leftover) = undo_after(capture, undo).await;
-        let mut map = map.map_err(|e| match &leftover {
+        let (captured, leftover) = undo_after(capture, undo).await;
+        let mut captured = captured.map_err(|e| match &leftover {
             Some(left) => e.context(left.clone()),
             None => e,
         })?;
-        if let Some(text) = leftover {
-            map.push(warning(text));
-        }
-        maps.push(map);
+        captured.problems.extend(leftover.map(ShotProblem::Other));
+        maps.push(captured);
     }
     Ok(maps)
 }
@@ -361,18 +405,6 @@ async fn undo_after<T, U>(
 ) -> (Result<T>, U) {
     let result = capture.await;
     (result, undo.await)
-}
-
-fn warning(text: String) -> Element {
-    Element {
-        kind: "warning".into(),
-        name: String::new(),
-        text,
-        x: 0.0,
-        y: 0.0,
-        w: 0.0,
-        h: 0.0,
-    }
 }
 
 /// The page to open for a shot, once its scenario (if any) made its record copy.
@@ -398,10 +430,10 @@ async fn stage(
     let mut made = None;
     let mut problem = None;
     if let Some(setup) = shot.scenario.as_ref().and_then(|s| s.setup.as_deref()) {
-        let answer: String = evaluate_settled(tab, setup)
+        let answer = evaluate_settled(tab, setup)
             .await
             .context("Could not prepare the record for this screen.")?
-            .into_value()
+            .into_value::<String>()
             .unwrap_or_default();
         let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
         // A scenario that cannot run does not stop the spec: the screen is taken as
@@ -424,129 +456,129 @@ async fn stage(
     })
 }
 
-/// Open one page, wait for it, save its PNG and map what is on it.
-async fn capture_one(
-    tab: &Page,
-    base_url: &str,
-    shot: &Shot,
-    staged: &Staged,
-) -> Result<Vec<Element>> {
-    {
-        tab.execute(SetDeviceMetricsOverrideParams::new(
-            shot.viewport.width,
-            shot.viewport.height,
-            1.0,
-            false,
-        ))
+/// Open one page, wait for it, play the scenario's clicks, save its PNG and map
+/// what is on it.
+async fn capture_one(tab: &Page, base_url: &str, shot: &Shot, staged: &Staged) -> Result<Capture> {
+    tab.execute(SetDeviceMetricsOverrideParams::new(
+        shot.viewport.width,
+        shot.viewport.height,
+        1.0,
+        false,
+    ))
+    .await
+    .context("Could not size the browser window.")?;
+    let mut problems: Vec<ShotProblem> = staged
+        .problem
+        .iter()
+        .cloned()
+        .map(ShotProblem::Other)
+        .collect();
+    open(tab, base_url, &staged.page)
         .await
-        .context("Could not size the browser window.")?;
-        let page = &staged.page;
-        let mut problem = staged.problem.clone();
-        // A page with a #part (Settings of one app) on the page already open would be
-        // a jump inside it, which never "loads": start from a blank page.
-        if page.contains('#') {
-            let _ = tab.goto("about:blank").await;
+        .with_context(|| format!("Could not open {} in Chrome.", shot.page))?;
+    let scenario = shot.scenario.as_ref();
+    if let Some(text) = scenario.and_then(|s| s.click.as_deref()) {
+        if !click(tab, text).await {
+            problems.push(ShotProblem::Other(format!(
+                "{}: shown without clicking, there is no button or tab \"{text}\" on it.",
+                shot.page
+            )));
         }
-        tab.goto(format!("{base_url}{page}"))
-            .await
-            .with_context(|| format!("Could not open {} in Chrome.", shot.page))?;
-        tab.wait_for_navigation().await?;
-        // The session may have expired: then this page is the login form.
-        log_in_if_asked(tab).await?;
-        wait_until_drawn(tab).await;
-        if let Some(text) = shot.scenario.as_ref().and_then(|s| s.click.as_deref()) {
-            let clicked: String = evaluate_settled(tab, &crate::scenario::click_script(text))
-                .await
-                .ok()
-                .and_then(|r| r.into_value().ok())
-                .unwrap_or_default();
-            if clicked == "ok" {
-                tokio::time::sleep(Duration::from_millis(800)).await;
-                wait_until_drawn(tab).await;
-            } else {
-                // Taken without the click: the answer says so.
-                problem.get_or_insert(format!(
-                    "{}: shown without clicking, there is no button or tab \"{text}\" on it.",
-                    shot.page
-                ));
-            }
-        }
-        if !shot.want.is_empty() {
-            let opened: String = evaluate_settled(tab, &open_tab_js(&shot.want))
-                .await
-                .ok()
-                .and_then(|r| r.into_value().ok())
-                .unwrap_or_default();
-            if opened == "opened" {
-                tokio::time::sleep(Duration::from_millis(500)).await;
-                wait_until_drawn(tab).await;
-            }
-        }
-        if let Some(js) = shot.scenario.as_ref().and_then(|s| s.popup.as_deref()) {
-            let opened: String = evaluate_settled(tab, js)
-                .await
-                .ok()
-                .and_then(|r| r.into_value().ok())
-                .unwrap_or_default();
-            if opened == "ok" {
-                tokio::time::sleep(Duration::from_millis(600)).await;
-            } else {
-                // The spec draws the pop-up itself instead.
-                problem.get_or_insert(format!("popup-failed: {opened}"));
-            }
-        }
-
-        if shot.hide_chatter {
-            let _ = evaluate_settled(tab, HIDE_CHATTER_JS).await;
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        }
-
-        // Positions are read just before and after the screenshot: if the page moved in
-        // between (a pop-up still opening, the chatter loading), wait and take both again,
-        // so outlines land on what the picture shows.
-        let elements = || async {
-            let found: String = evaluate_settled(tab, ELEMENTS_JS)
-                .await
-                .ok()
-                .and_then(|r| r.into_value().ok())
-                .unwrap_or_default();
-            serde_json::from_str::<Vec<Element>>(&found).unwrap_or_default()
-        };
-        let mut found = Vec::new();
-        for attempt in 0..3 {
-            let before = elements().await;
-            // Only down to the lowest thing on the page: a short list or form leaves no
-            // big empty area under it.
-            let height = content_height(&before, shot.viewport.height);
-            let png = tab
-                .screenshot(
-                    ScreenshotParams::builder()
-                        .format(CaptureScreenshotFormat::Png)
-                        .clip(chromiumoxide::cdp::browser_protocol::page::Viewport {
-                            x: 0.0,
-                            y: 0.0,
-                            width: f64::from(shot.viewport.width),
-                            height,
-                            scale: 1.0,
-                        })
-                        .build(),
-                )
-                .await
-                .context("Chrome could not take the screenshot.")?;
-            std::fs::write(&shot.out, png)
-                .with_context(|| format!("Could not save {}.", shot.out.display()))?;
-            found = elements().await;
-            if same_places(&before, &found) || attempt == 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(700)).await;
-            wait_until_drawn(tab).await;
-        }
-        if let Some(text) = problem {
-            found.push(warning(text));
-        }
-        Ok(found)
     }
+    if !shot.want.is_empty() {
+        open_wanted_tab(tab, &shot.want).await;
+    }
+    if let Some(js) = scenario.and_then(|s| s.popup.as_deref()) {
+        let opened = eval_string(tab, js).await;
+        if opened == "ok" {
+            tokio::time::sleep(Duration::from_millis(600)).await;
+        } else {
+            problems.push(ShotProblem::PopupFailed {
+                page: shot.page.clone(),
+                why: opened,
+            });
+        }
+    }
+    if shot.hide_chatter {
+        let _ = evaluate_settled(tab, HIDE_CHATTER_JS).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    let map = take_settled(tab, shot).await?;
+    Ok(Capture { map, problems })
+}
+
+/// Go to `page` and wait until Odoo has drawn it, logging in again if asked.
+async fn open(tab: &Page, base_url: &str, page: &str) -> Result<()> {
+    // A page with a #part (Settings of one app) on the page already open would be
+    // a jump inside it, which never "loads": start from a blank page.
+    if page.contains('#') {
+        let _ = tab.goto("about:blank").await;
+    }
+    tab.goto(format!("{base_url}{page}")).await?;
+    tab.wait_for_navigation().await?;
+    // The session may have expired: then this page is the login form.
+    log_in_if_asked(tab).await?;
+    wait_until_drawn(tab).await;
+    Ok(())
+}
+
+/// Click the button or tab showing `text`; whether there was one.
+async fn click(tab: &Page, text: &str) -> bool {
+    let clicked = eval_string(tab, &crate::scenario::click_script(text)).await == "ok";
+    if clicked {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        wait_until_drawn(tab).await;
+    }
+    clicked
+}
+
+/// Open the notebook tab holding the wanted fields, when they are not on the open one.
+async fn open_wanted_tab(tab: &Page, want: &[String]) {
+    if eval_string(tab, &open_tab_js(want)).await == "opened" {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        wait_until_drawn(tab).await;
+    }
+}
+
+/// Save the PNG and map what is on it. Positions are read just before and after the
+/// screenshot: if the page moved in between (a pop-up still opening, the chatter
+/// loading), wait and take both again, so outlines land on what the picture shows.
+async fn take_settled(tab: &Page, shot: &Shot) -> Result<Vec<Element>> {
+    let elements = || async {
+        serde_json::from_str::<Vec<Element>>(&eval_string(tab, ELEMENTS_JS).await)
+            .unwrap_or_default()
+    };
+    let mut found = Vec::new();
+    for attempt in 0..3 {
+        let before = elements().await;
+        // Only down to the lowest thing on the page: a short list or form leaves no
+        // big empty area under it.
+        let height = content_height(&before, shot.viewport.height);
+        let png = tab
+            .screenshot(
+                ScreenshotParams::builder()
+                    .format(CaptureScreenshotFormat::Png)
+                    .clip(chromiumoxide::cdp::browser_protocol::page::Viewport {
+                        x: 0.0,
+                        y: 0.0,
+                        width: f64::from(shot.viewport.width),
+                        height,
+                        scale: 1.0,
+                    })
+                    .build(),
+            )
+            .await
+            .context("Chrome could not take the screenshot.")?;
+        std::fs::write(&shot.out, png)
+            .with_context(|| format!("Could not save {}.", shot.out.display()))?;
+        found = elements().await;
+        if same_places(&before, &found) || attempt == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        wait_until_drawn(tab).await;
+    }
+    Ok(found)
 }
 
 /// Script opening the first notebook tab that shows a wanted field missing from the
@@ -571,11 +603,7 @@ fn open_tab_js(want: &[String]) -> String {
 /// a third of the window, at most all of it.
 pub fn content_height(elements: &[Element], window: u32) -> f64 {
     let window = f64::from(window);
-    let lowest = elements
-        .iter()
-        .filter(|e| e.kind != "warning")
-        .map(|e| e.y + e.h)
-        .fold(0.0, f64::max);
+    let lowest = elements.iter().map(|e| e.y + e.h).fold(0.0, f64::max);
     if lowest <= 0.0 {
         return window;
     }
@@ -593,6 +621,15 @@ fn same_places(a: &[Element], b: &[Element]) -> bool {
                 && (p.w - q.w).abs() <= 2.0
                 && (p.h - q.h).abs() <= 2.0
         })
+}
+
+/// A script's string answer; empty when it failed or answered something else.
+async fn eval_string(tab: &Page, js: &str) -> String {
+    evaluate_settled(tab, js)
+        .await
+        .ok()
+        .and_then(|r| r.into_value().ok())
+        .unwrap_or_default()
 }
 
 /// Run a script in the page. While a page is being replaced (a redirect right after
