@@ -75,7 +75,6 @@ const ELEMENTS_JS: &str = r#"(() => {
   all('.o_statusbar_status', el => add(K.statusbar, 'statusbar', el.innerText, el));
   all('.o_statusbar_status button, .o_statusbar_status .o_arrow_button', el =>
     add(K.status, el.getAttribute('data-value') || (el.innerText || '').trim().toLowerCase(), el.innerText, el));
-  // The chatter: scheduled activities and messages.
   all('.o-mail-Activity', el => add(K.activity, '', el.innerText, el));
   all('.o-mail-Message', el => add(K.message, '', (el.querySelector('.o-mail-Message-body') || el).innerText, el));
   // List cells of the first rows, by their field: "cell:product_id".

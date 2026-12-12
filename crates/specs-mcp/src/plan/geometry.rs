@@ -17,7 +17,6 @@ pub(super) fn crosses(a: (f64, f64), b: (f64, f64), r: Rect, margin: f64) -> boo
 /// Room kept around a text or note an arrow must not touch.
 pub(super) const CLEARANCE: f64 = 4.0;
 
-/// About how wide a text is drawn at this size.
 /// Pairs of arrows (given as their points) that run along each other on the same
 /// line for a while, so a reader cannot tell them apart. Crossing is fine.
 pub fn overlapping_arrows(arrows: &[Vec<(f64, f64)>]) -> Vec<(usize, usize)> {
@@ -75,6 +74,7 @@ pub fn crossing_arrows(arrows: &[Vec<(f64, f64)>]) -> Vec<(usize, usize)> {
     found
 }
 
+/// About how wide a text is drawn at this size.
 pub(super) fn text_width(text: &str, size: f64) -> f64 {
     text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f64 * size * 0.62
 }

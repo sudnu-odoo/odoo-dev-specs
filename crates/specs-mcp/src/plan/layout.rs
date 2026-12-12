@@ -44,8 +44,6 @@ pub(super) const BLOCK_GAP: f64 = 60.0;
 /// next one, so neighbours differ. Orange is kept for conditions and cases.
 pub(super) const PALETTE: [Color; 4] = [Color::Red, Color::Blue, Color::Green, Color::Purple];
 
-/// Replace what an earlier plan built with the layout of this one. Elements the user
-/// or the assistant added by hand are kept (below the new spec when they were there).
 /// Lay the spec out on the scene: title, context, sections, links. Returns the
 /// builder (to finish and check) and the y under the last section.
 pub(super) fn draw<'a>(

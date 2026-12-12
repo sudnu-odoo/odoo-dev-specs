@@ -14,7 +14,7 @@ use crate::browser::{Element, Kind};
 /// What a note, link or tool points at on a screenshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Anchor {
-    /// A bare name or visible text: the kinds of [`NAME_ORDER`] are tried, then texts.
+    /// A bare name or visible text: the kinds of `NAME_ORDER` are tried, then texts.
     Any(String),
     /// `kind:name`, e.g. `button:action_confirm`, or `kind:text` for an element
     /// without a name.

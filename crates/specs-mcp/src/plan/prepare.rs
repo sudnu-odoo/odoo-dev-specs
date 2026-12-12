@@ -159,7 +159,6 @@ pub(super) fn operators_in_words(text: &str) -> String {
     out
 }
 
-/// Every screen of the plan, in order.
 /// New fields the plan lists on a screen but did not prototype are prototyped all the
 /// same, so they are really on the screenshot (never text written over it). Only for
 /// a screen whose model is known, and types that can be made as data.

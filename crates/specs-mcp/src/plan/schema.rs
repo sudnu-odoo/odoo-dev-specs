@@ -135,7 +135,7 @@ pub struct Note {
 pub enum NoteSide {
     Left,
     Right,
-    /// Any other word: dropped by [`heal`], refused by [`validate`].
+    /// Any other word: dropped by [`heal`](super::heal), refused by [`validate`](super::validate).
     #[serde(other)]
     #[schemars(skip)]
     Other,
@@ -147,7 +147,7 @@ pub enum NoteSide {
 pub enum FieldPlace {
     Below,
     Right,
-    /// Any other word: dropped by [`heal`], refused by [`validate`].
+    /// Any other word: dropped by [`heal`](super::heal), refused by [`validate`](super::validate).
     #[serde(other)]
     #[schemars(skip)]
     Other,

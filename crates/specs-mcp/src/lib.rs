@@ -592,8 +592,6 @@ impl DiagramServer {
         let (modules, demo_data) = (modules.to_vec(), self.demo_data);
         let session_dir = self.session_dir.clone();
         let (running, version, chosen) = tokio::task::spawn_blocking(move || {
-            // The session's database, when it has one that still exists; otherwise
-            // one of the version (made when there is none), which the session keeps.
             let chosen = session_database(&session_dir)
                 .filter(|name| runtime.databases().is_ok_and(|all| all.contains(name)));
             let (database, version) = match &chosen {

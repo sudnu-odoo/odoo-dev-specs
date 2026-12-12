@@ -30,10 +30,13 @@ use validate::plain;
 /// Elements made by the builder carry this tag, so a new plan replaces them.
 pub const TAG: &str = "spec_build";
 
+/// Every screen of the plan, in order.
 pub fn screens(plan: &SpecPlan) -> Vec<&Screen> {
     plan.sections.iter().flat_map(|s| &s.screens).collect()
 }
 
+/// Replace what an earlier plan built with the layout of this one. Elements the user
+/// or the assistant added by hand are kept (below the new spec when they were there).
 pub fn build(
     scene: &mut Scene,
     plan: &SpecPlan,
