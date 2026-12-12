@@ -1,6 +1,4 @@
-//! One-time preparation of an Odoo version: the source code and a Python
-//! virtualenv with its requirements. Everything lives in the runtime folder,
-//! independent of any developer setup on the machine.
+//! Odoo's Python requirements, adjusted for the runtime's virtualenvs.
 
 /// Odoo's `requirements.txt`, adjusted so it installs from pre-built wheels on a
 /// machine without compilers or system development libraries:

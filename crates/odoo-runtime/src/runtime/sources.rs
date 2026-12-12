@@ -314,7 +314,8 @@ impl Runtime {
             .join(edition.stamp_name())
     }
 
-    /// Run git with progress on stderr; returns its output, or `NoAccess`.
+    /// Run git, reporting its progress from stderr; fails with `NoAccess` when GitHub
+    /// refuses the key.
     fn git_with_progress(
         &self,
         args: &[&str],

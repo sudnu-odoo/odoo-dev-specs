@@ -3,14 +3,15 @@
 //! Everything lives in one runtime folder, independent of developer tools:
 //!
 //! ```text
-//! <root>/sources/<version>/odoo   Odoo source (shallow clone of the public repo)
+//! <root>/sources/<version>/odoo   Odoo source (a worktree; also .../enterprise)
 //! <root>/venvs/<version>          Python virtualenv with Odoo's requirements
 //! <root>/data                     Odoo data dir (filestores)
 //! <root>/state                    running servers and their logs
 //! ```
 //!
-//! Databases are named after version + modules (`specs_19_0_sale`) and reused;
-//! they never hold customer data. Only `specs_*` databases are ever listed or deleted.
+//! Databases are numbered per version (`specs_db_19_1`, shown as "db-19-1") and
+//! reused by the sessions of that version; they never hold customer data. Only
+//! `specs_*` databases are ever listed or deleted.
 //! Servers keep running between chat turns and are found again via a state file.
 
 use std::collections::BTreeMap;
@@ -47,9 +48,9 @@ const START_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_NAME: usize = 63;
 /// How much of a tool's output is shown when something fails.
 const OUTPUT_TAIL: usize = 1500;
-/// Written once a virtualenv has all its requirements installed.
-/// Marks a complete Python environment. Versioned: environments built before
-/// Python ran isolated (and might lack packages) carry the old name and are rebuilt.
+/// Written once a virtualenv has all its requirements installed. Versioned:
+/// environments built before Python ran isolated (and might lack packages) carry
+/// the old name and are rebuilt.
 pub const VENV_READY: &str = ".requirements-installed-v2";
 
 /// Modules Odoo needs at startup; checked after installing, so a broken environment
