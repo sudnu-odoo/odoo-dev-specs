@@ -6,17 +6,13 @@ use specs_core::providers::ProviderStatus;
 use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
 
-/// Opens a command for the user to follow (a login), or says why it could not.
-pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
-
 pub struct AppState {
     pub workspace: Arc<Workspace>,
     pub assistant: AssistantConfig,
     pub running: super::running::RunningSessions,
-    pub providers: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
-    pub launch: Arc<Launcher>,
     pub settings: Arc<SettingsStore>,
     pub odoo: Arc<OdooRuntime>,
+    pub machine: Arc<crate::setup::MachineHooks>,
     pub setup: Arc<crate::setup::SetupState>,
     /// The last check of the assistants and when: checking runs their CLIs (over a
     /// second with agy), too slow to repeat for every message.
@@ -31,13 +27,12 @@ impl AppState {
             workspace: Arc::new(workspace),
             assistant,
             running: Default::default(),
-            providers: Arc::new(crate::environment::provider_status),
-            launch: Arc::new(crate::environment::open_in_terminal),
             settings: Arc::new(settings),
             odoo: Arc::new(OdooRuntime::for_app(
                 OdooRuntime::default_root(),
                 Tools::default(),
             )),
+            machine: Arc::default(),
             setup: Arc::default(),
             assistants_seen: Mutex::default(),
         }
@@ -61,24 +56,8 @@ impl AppState {
         self
     }
 
-    pub fn with_setup(mut self, hooks: crate::setup::SetupHooks) -> Self {
-        self.setup = Arc::new(crate::setup::SetupState::new(hooks));
-        self
-    }
-
-    pub fn with_providers(
-        mut self,
-        status: impl Fn() -> Vec<ProviderStatus> + Send + Sync + 'static,
-    ) -> Self {
-        self.providers = Arc::new(status);
-        self
-    }
-
-    pub fn with_launcher(
-        mut self,
-        launch: impl Fn(&[String]) -> Result<(), String> + Send + Sync + 'static,
-    ) -> Self {
-        self.launch = Arc::new(launch);
+    pub fn with_machine(mut self, hooks: crate::setup::MachineHooks) -> Self {
+        self.machine = Arc::new(hooks);
         self
     }
 }

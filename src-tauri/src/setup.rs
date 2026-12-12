@@ -17,6 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 use crate::commands::{blocking, user_error, AppState};
+use specs_core::providers::ProviderStatus;
 
 mod tasks;
 use tasks::TaskRegistry;
@@ -44,9 +45,17 @@ pub struct GithubStatus {
     pub unreachable: bool,
 }
 
-/// How the setup reaches the machine; swappable in tests.
-pub struct SetupHooks {
-    pub probe: Arc<dyn Fn() -> SystemProbe + Send + Sync>,
+/// Opens a command for the user to follow (a login), or says why it could not.
+pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
+
+/// Everything the app learns from or does to the computer outside its own
+/// folders, in one place so tests can stand in for the real machine.
+pub struct MachineHooks {
+    /// The system's programs (PostgreSQL, Python, Git, Chrome…).
+    pub system: Arc<dyn Fn() -> SystemProbe + Send + Sync>,
+    /// Is each AI assistant installed and logged in? Runs their CLIs.
+    pub assistants: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
+    pub launch: Arc<Launcher>,
     pub elevate: Arc<Elevate>,
     pub github: Arc<dyn Fn(&OdooRuntime) -> GithubStatus + Send + Sync>,
     /// The person's Linux user name, for their database user.
@@ -55,10 +64,12 @@ pub struct SetupHooks {
     pub home: PathBuf,
 }
 
-impl Default for SetupHooks {
+impl Default for MachineHooks {
     fn default() -> Self {
         Self {
-            probe: Arc::new(system::probe),
+            system: Arc::new(system::probe),
+            assistants: Arc::new(crate::environment::provider_status),
+            launch: Arc::new(crate::environment::open_in_terminal),
             elevate: Arc::new(system::run_as_root),
             github: Arc::new(github_status),
             user: std::env::var("USER").unwrap_or_default(),
@@ -74,19 +85,10 @@ pub struct TaskUpdate {
     pub task: Task,
 }
 
+/// The setup's long steps of this run of the app.
 #[derive(Default)]
 pub struct SetupState {
-    pub hooks: SetupHooks,
     tasks: TaskRegistry,
-}
-
-impl SetupState {
-    pub fn new(hooks: SetupHooks) -> Self {
-        Self {
-            hooks,
-            tasks: TaskRegistry::default(),
-        }
-    }
 }
 
 /// Everything the setup screen shows.
@@ -178,10 +180,10 @@ fn finished(state: TaskState, message: impl Into<String>) -> Task {
 
 #[tauri::command]
 pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, String> {
-    let (setup, odoo, providers) = (
+    let (setup, odoo, machine) = (
         state.setup.clone(),
         state.odoo.clone(),
-        state.providers.clone(),
+        state.machine.clone(),
     );
     blocking(move || {
         let sources: Vec<VersionInfo> = odoo
@@ -190,14 +192,14 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
             .filter(|v| v.community != SourceState::Missing)
             .collect();
         let versions = sources.iter().map(|v| v.version.clone()).collect();
-        let found = odoo.unused_sources(&setup.hooks.home);
+        let found = odoo.unused_sources(&machine.home);
         SetupStatus {
-            system: system::report(&(setup.hooks.probe)()),
+            system: system::report(&(machine.system)()),
             versions,
             sources,
             broken: odoo.broken_sources(),
             found,
-            ai_ready: providers().iter().any(|p| p.ready()),
+            ai_ready: (machine.assistants)().iter().any(|p| p.ready()),
             tasks: setup.tasks.snapshot(),
         }
     })
@@ -208,7 +210,7 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
 /// the folders are never changed. Returns the versions newly available.
 #[tauri::command]
 pub async fn use_found_sources(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    let (odoo, home) = (state.odoo.clone(), state.setup.hooks.home.clone());
+    let (odoo, home) = (state.odoo.clone(), state.machine.home.clone());
     blocking(move || odoo.use_found_sources(&home))
         .await?
         .map_err(user_error)
@@ -230,8 +232,8 @@ pub async fn use_source_folder(
 /// Whether the app's key reads Odoo's repositories (for downloading, in Settings).
 #[tauri::command]
 pub async fn github_status_cmd(state: State<'_, AppState>) -> Result<GithubStatus, String> {
-    let (setup, odoo) = (state.setup.clone(), state.odoo.clone());
-    blocking(move || (setup.hooks.github)(&odoo)).await
+    let (machine, odoo) = (state.machine.clone(), state.odoo.clone());
+    blocking(move || (machine.github)(&odoo)).await
 }
 
 /// Install and start whatever the computer is missing, with one password prompt.
@@ -281,22 +283,22 @@ async fn run_tools_task<R: Runtime>(
     choose: impl FnOnce(&dyn Fn() -> SystemProbe) -> Option<Vec<system::Fix>> + Send + 'static,
 ) -> Result<(), String> {
     let setup = state.setup.clone();
-    let user = setup.hooks.user.clone();
+    let user = state.machine.user.clone();
     if !system::valid_user(&user) {
         return Err(format!("Cannot set up a database user for \"{user}\"."));
     }
     if !start_task(app, &setup, &TaskKey::Tools, running(None, running_message)) {
         return Err("The tools are already being installed.".into());
     }
-    let hooks = setup.clone();
+    let machine = state.machine.clone();
     let result = blocking(move || {
-        let Some(fixes) = choose(&*hooks.hooks.probe) else {
+        let Some(fixes) = choose(&*machine.system) else {
             return Ok(());
         };
         system::apply_and_verify(
             &system::script(&fixes, &user),
-            |script| (hooks.hooks.elevate)(script),
-            || (hooks.hooks.probe)(),
+            |script| (machine.elevate)(script),
+            || (machine.system)(),
         )
     })
     .await
@@ -366,13 +368,13 @@ pub async fn prepare_odoo<R: Runtime>(
 /// and the user name are hidden.
 #[tauri::command]
 pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> {
-    let (setup, odoo, providers) = (
+    let (setup, odoo, machine) = (
         state.setup.clone(),
         state.odoo.clone(),
-        state.providers.clone(),
+        state.machine.clone(),
     );
     blocking(move || {
-        let assistants: Vec<AssistantLine> = providers()
+        let assistants: Vec<AssistantLine> = (machine.assistants)()
             .into_iter()
             .map(|p| AssistantLine {
                 name: p.name,
@@ -389,13 +391,13 @@ pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> 
             .collect();
         SupportReport {
             app_version: env!("CARGO_PKG_VERSION"),
-            system: &system::report(&(setup.hooks.probe)()),
+            system: &system::report(&(machine.system)()),
             versions: &odoo.downloaded_versions(),
             broken: &odoo.broken_sources(),
             assistants: &assistants,
             failed_steps: &failed_steps,
-            home: &setup.hooks.home,
-            user: &setup.hooks.user,
+            home: &machine.home,
+            user: &machine.user,
         }
         .render()
     })
@@ -443,7 +445,7 @@ pub async fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
     blocking(move || odoo.ensure_ssh_key())
         .await?
         .map_err(user_error)?;
-    (state.launch)(&state.odoo.github_connect_command())
+    (state.machine.launch)(&state.odoo.github_connect_command())
 }
 
 /// The Odoo versions on this computer, and where downloads go. Local only, so it

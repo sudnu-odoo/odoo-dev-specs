@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use odoo_dev_specs_lib::{register, AppState, CHAT_EVENT, DIAGRAM_SESSION_EVENT, DIAGRAM_WINDOW};
-use odoo_dev_specs_lib::{GithubStatus, SetupHooks};
+use odoo_dev_specs_lib::{GithubStatus, MachineHooks};
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use odoo_runtime::system::SystemProbe;
 use serde_json::{json, Value};
@@ -175,8 +175,16 @@ exit 0
     let fail_install = dir.path().join("fail-install");
     // A home where tests put Odoo checkouts, like odev's worktrees.
     let home = dir.path().join("home");
-    let hooks = SetupHooks {
-        probe: Arc::new(move || probe_machine.lock().unwrap().clone()),
+    let hooks = MachineHooks {
+        system: Arc::new(move || probe_machine.lock().unwrap().clone()),
+        assistants: Arc::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            answers.lock().unwrap().clone()
+        }),
+        launch: Arc::new(move |cmd: &[String]| {
+            record.lock().unwrap().push(cmd.to_vec());
+            Ok(())
+        }),
         elevate: Arc::new(move |script: &str| {
             ran.lock().unwrap().push(script.to_string());
             if fail_install.exists() {
@@ -208,15 +216,7 @@ exit 0
     };
     let state = AppState::new(Workspace::new(&root), assistant, settings)
         .with_odoo(odoo)
-        .with_setup(hooks)
-        .with_providers(move || {
-            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            answers.lock().unwrap().clone()
-        })
-        .with_launcher(move |cmd| {
-            record.lock().unwrap().push(cmd.to_vec());
-            Ok(())
-        });
+        .with_machine(hooks);
     let app = register(mock_builder(), state)
         .build(mock_context(noop_assets()))
         .unwrap();

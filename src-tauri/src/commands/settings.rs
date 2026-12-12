@@ -31,16 +31,12 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Cm
 /// setup screen sees them, the Odoo source and the AI assistants.
 #[tauri::command]
 pub async fn check_environment(state: State<'_, AppState>) -> CmdResult<Report> {
-    let (setup, odoo, providers) = (
-        state.setup.clone(),
-        state.odoo.clone(),
-        state.providers.clone(),
-    );
+    let (machine, odoo) = (state.machine.clone(), state.odoo.clone());
     blocking(move || {
-        let system = odoo_runtime::system::report(&(setup.hooks.probe)());
+        let system = odoo_runtime::system::report(&(machine.system)());
         let probe = doctor::Probe {
             odoo_sources: odoo.source_dirs(),
-            assistants: providers()
+            assistants: (machine.assistants)()
                 .into_iter()
                 .filter(|p| p.installed)
                 .map(|p| p.name)
