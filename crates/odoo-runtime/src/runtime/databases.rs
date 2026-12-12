@@ -113,7 +113,8 @@ pub fn set_session_database(session_dir: &Path, database: Option<&str>) -> Resul
 
 impl Runtime {
     /// Every `specs_*` database with its details, the user's own first, then the
-    /// most recently used.
+    /// most recently used. Only reads: databases the catalog does not know are
+    /// shown as their name says until `adopt_unknown_databases` records them.
     pub fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
         let catalog = self.load_catalog();
         let mut list: Vec<DatabaseInfo> = self
@@ -123,11 +124,7 @@ impl Runtime {
                 let mut info = catalog
                     .get(&name)
                     .cloned()
-                    .unwrap_or_else(|| self.discover(&name));
-                // Older app versions wrote the demo-data flag wrong; the name says it.
-                if info.auto && !name.starts_with(&format!("{DB_PREFIX}db_")) {
-                    info.demo_data = DbName::parse(&name).demo_data.unwrap_or(false);
-                }
+                    .unwrap_or_else(|| self.unknown(&name));
                 info.size_bytes = size;
                 info.running = self.already_running(&name).is_some();
                 info
@@ -135,6 +132,30 @@ impl Runtime {
             .collect();
         list.sort_by(|a, b| a.auto.cmp(&b.auto).then(b.last_used.cmp(&a.last_used)));
         Ok(list)
+    }
+
+    /// Record the databases older app versions left behind: those the catalog never
+    /// saw, with the apps found in them, and automatic ones whose demo-data flag
+    /// was written wrong (their name says it). Run once when the app starts.
+    pub fn adopt_unknown_databases(&self) -> Result<()> {
+        let catalog = self.load_catalog();
+        let found: Vec<DatabaseInfo> = self
+            .databases()?
+            .into_iter()
+            .filter(|name| !catalog.contains_key(name))
+            .filter_map(|name| self.discover(&name))
+            .collect();
+        self.edit_catalog(|c| {
+            for info in found {
+                c.entry(info.name.clone()).or_insert(info);
+            }
+            for (name, info) in c.iter_mut() {
+                if info.auto && !name.starts_with(&format!("{DB_PREFIX}db_")) {
+                    info.demo_data = DbName::parse(name).demo_data.unwrap_or(false);
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Details of one database.
@@ -456,9 +477,9 @@ impl Runtime {
         Ok(())
     }
 
-    /// A database the catalog never saw (made by an older app version): its apps are
-    /// read once from the database and remembered, so it can be told apart and reset.
-    fn discover(&self, name: &str) -> DatabaseInfo {
+    /// A database the catalog never saw (made by an older app version), with the
+    /// version and apps read from the database itself; `None` when it holds no Odoo.
+    fn discover(&self, name: &str) -> Option<DatabaseInfo> {
         let mut info = self.unknown(name);
         // The database knows its version best (as odev reads it).
         if let Some(version) = self
@@ -471,18 +492,12 @@ impl Runtime {
         {
             info.version = version.to_string();
         }
-        if let Ok(apps) = self.installed_apps(name) {
-            if !apps.is_empty() {
-                info.label = format!("{}: {}", info.label, apps.join(", "));
-            }
-            info.modules = apps;
-            let known = info.clone();
-            let _ = self.edit_catalog(|c| {
-                c.entry(name.into()).or_insert(known);
-                Ok(())
-            });
+        let apps = self.installed_apps(name).ok()?;
+        if !apps.is_empty() {
+            info.label = format!("{}: {}", info.label, apps.join(", "));
         }
-        info
+        info.modules = apps;
+        Some(info)
     }
 
     fn unknown(&self, name: &str) -> DatabaseInfo {

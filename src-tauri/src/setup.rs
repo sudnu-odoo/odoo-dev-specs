@@ -610,9 +610,13 @@ pub async fn update_odoo_version(
         .map_err(user_error)
 }
 
-/// At start, quietly bring each version older than a week up to date.
-pub fn start_weekly_updates(odoo: Arc<OdooRuntime>) {
+/// At start, record the databases older app versions left, then quietly bring
+/// each version older than a week up to date.
+pub fn start_upkeep(odoo: Arc<OdooRuntime>) {
     std::thread::spawn(move || {
+        if let Err(e) = odoo.adopt_unknown_databases() {
+            eprintln!("could not record the existing databases: {e:#}");
+        }
         for (version, e) in odoo.update_stale_versions(WEEK) {
             eprintln!("could not update Odoo {version}: {e:#}");
         }

@@ -690,6 +690,7 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
     env.rt
         .ensure_database("19.0", &["sale".into()], true)
         .unwrap();
+    env.rt.adopt_unknown_databases().unwrap();
     let list = env.rt.list_databases().unwrap();
     let made = list
         .iter()
@@ -697,8 +698,8 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
         .unwrap();
     assert!(made.auto);
     assert_eq!(made.modules, ["sale"]);
-    // One the catalog never saw (made by an older app version) is still listed,
-    // with the apps found in it, looked up only once.
+    // One the catalog never saw (made by an older app version) is adopted with
+    // the apps found in it, looked up only once.
     let older = list
         .iter()
         .find(|d| d.name == "specs_19_0_stock_demo")
@@ -710,6 +711,25 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
     let asked = env.count("psql");
     env.rt.list_databases().unwrap();
     assert_eq!(env.count("psql"), asked + 1, "apps are looked up only once");
+}
+
+#[test]
+fn listing_never_changes_the_catalog() {
+    let env = Env::new(&["specs_19_0_stock_demo"], false);
+    fs::write(
+        env.dir.path().join("modules-specs_19_0_stock_demo"),
+        "stock\n",
+    )
+    .unwrap();
+    let list = env.rt.list_databases().unwrap();
+    let older = &list[0];
+    assert_eq!((older.label.as_str(), older.auto), ("Auto 19.0", true));
+    assert!(older.demo_data);
+    assert_eq!(env.count("psql"), 1, "only the list of databases is asked");
+    assert!(
+        !env.dir.path().join("runtime/state/databases.json").exists(),
+        "nothing written"
+    );
 }
 
 #[test]
