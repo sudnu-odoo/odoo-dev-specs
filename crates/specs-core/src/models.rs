@@ -11,7 +11,7 @@ use crate::providers::Provider;
 #[derive(ts_rs::TS)]
 #[ts(export)]
 pub struct Model {
-    /// Value passed to the CLI's `--model`/`-m` flag.
+    /// Value passed to the CLI's `--model` flag.
     pub id: String,
     /// Short human label, e.g. "Sonnet (balanced)".
     pub label: String,
@@ -26,7 +26,8 @@ pub struct Model {
     pub locked: bool,
 }
 
-/// Reasoning effort levels both CLIs accept for `--effort`, lowest first.
+/// Reasoning effort levels, lowest first: Claude Code takes them as `--effort`;
+/// an Antigravity model fixes its own in its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 #[ts(export)]

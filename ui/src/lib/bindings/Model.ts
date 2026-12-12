@@ -3,7 +3,7 @@ import type { Effort } from "./Effort";
 
 export type Model = { 
 /**
- * Value passed to the CLI's `--model`/`-m` flag.
+ * Value passed to the CLI's `--model` flag.
  */
 id: string, 
 /**

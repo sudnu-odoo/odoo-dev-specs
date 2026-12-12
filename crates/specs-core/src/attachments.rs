@@ -2,8 +2,10 @@
 //!
 //! A PDF report becomes a Markdown file with each page's text in its original
 //! columns (`pdftotext -layout`), plus a tiny picture of page 1 that shows the
-//! layout but not the words. Personal data the app recognises is removed from the
-//! text. The original PDF is never kept in the session folder, which the AI reads.
+//! layout but not the words; spreadsheets and office documents become text too.
+//! Personal data the app recognises is removed from the text. The original
+//! document is never kept in the session folder, which the AI reads (see
+//! [`attach`] for every kind of file).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
