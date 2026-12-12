@@ -355,7 +355,7 @@ impl Runtime {
     }
 
     pub fn source_dir(&self, version: &str) -> PathBuf {
-        self.root.join("sources").join(version).join("odoo")
+        self.source_path(version, Edition::Community)
     }
 
     pub fn data_dir(&self) -> PathBuf {
@@ -401,7 +401,7 @@ impl Runtime {
     /// The source of one version (Community, and Enterprise when there), as real
     /// folders: what the AI reads for a session of that version.
     pub fn source_dirs_for(&self, version: &str) -> Vec<PathBuf> {
-        [Edition::Community, Edition::Enterprise]
+        Edition::ALL
             .into_iter()
             .filter(|ed| matches!(self.source_state(version, *ed), SourceState::Ready { .. }))
             .map(|ed| {
@@ -453,21 +453,10 @@ impl Runtime {
 
     /// The runtime's own databases (`specs_*`).
     pub fn databases(&self) -> Result<Vec<String>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                "postgres",
-                "-At",
-                "-c",
-                "SELECT datname FROM pg_database",
-            ],
-        )?;
-        Ok(out
-            .lines()
-            .map(str::trim)
+        Ok(self
+            .psql("postgres", "SELECT datname FROM pg_database")?
+            .into_iter()
             .filter(|n| n.starts_with(DB_PREFIX))
-            .map(String::from)
             .collect())
     }
 
@@ -694,6 +683,17 @@ impl Runtime {
         tail(&fs::read_to_string(self.log_file(database)).unwrap_or_default())
     }
 
+    /// Run one SQL statement in `database`; its result rows, trimmed, without empty ones.
+    fn psql(&self, database: &str, sql: &str) -> Result<Vec<String>> {
+        let out = self.run_to_end(&self.tools.psql, &["-d", database, "-At", "-c", sql])?;
+        Ok(out
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect())
+    }
+
     /// Run a program to completion without a terminal, so it can never wait for input.
     fn run_to_end(&self, program: &Path, args: &[&str]) -> Result<String> {
         let out = isolated(program)
@@ -723,6 +723,12 @@ fn read_json<S: Default + serde::de::DeserializeOwned>(path: &Path) -> Result<S>
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(S::default()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 fn tail(text: &str) -> String {

@@ -5,8 +5,6 @@
 //! A database is only ever made fresh or copied from another local one: there is no
 //! way in to restore a client's backup, so customer data never reaches the assistant.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::sources::version_from_latest;
 use super::*;
 
@@ -61,12 +59,6 @@ pub struct NewDatabase {
 }
 
 type Catalog = BTreeMap<String, DatabaseInfo>;
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 
 fn clean_modules(modules: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -195,15 +187,9 @@ impl Runtime {
         // PostgreSQL copies only a database nobody is connected to.
         self.stop_database(name)?;
         let copy = self.numbered_name(&source.version)?;
-        self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                "postgres",
-                "-At",
-                "-c",
-                &format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""),
-            ],
+        self.psql(
+            "postgres",
+            &format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""),
         )
         .context("Could not copy the database.")?;
         let info = DatabaseInfo {
@@ -504,18 +490,12 @@ impl Runtime {
         let mut info = self.unknown(name);
         // The database knows its version best (as odev reads it).
         if let Some(version) = self
-            .run_to_end(
-                &self.tools.psql,
-                &[
-                    "-d",
-                    name,
-                    "-At",
-                    "-c",
-                    "SELECT latest_version FROM ir_module_module WHERE name = 'base'",
-                ],
+            .psql(
+                name,
+                "SELECT latest_version FROM ir_module_module WHERE name = 'base'",
             )
             .ok()
-            .and_then(|out| version_from_latest(&out))
+            .and_then(|rows| version_from_latest(rows.first()?))
         {
             info.version = version;
         }
@@ -552,20 +532,14 @@ impl Runtime {
     }
 
     fn database_sizes(&self) -> Result<Vec<(String, u64)>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                "postgres",
-                "-At",
-                "-c",
-                "SELECT datname, pg_database_size(datname) FROM pg_database",
-            ],
+        let rows = self.psql(
+            "postgres",
+            "SELECT datname, pg_database_size(datname) FROM pg_database",
         )?;
-        Ok(out
-            .lines()
+        Ok(rows
+            .iter()
             .filter_map(|line| {
-                let mut cols = line.trim().split('|');
+                let mut cols = line.split('|');
                 let name = cols.next()?.trim();
                 let size = cols.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
                 name.starts_with(DB_PREFIX)
@@ -576,39 +550,17 @@ impl Runtime {
 
     /// The installed modules that are apps (Sales, Inventory…), not technical ones.
     fn installed_apps(&self, name: &str) -> Result<Vec<String>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                name,
-                "-At",
-                "-c",
-                "SELECT name FROM ir_module_module WHERE state = 'installed' AND application ORDER BY name",
-            ],
-        )?;
-        Ok(out
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect())
+        self.psql(
+            name,
+            "SELECT name FROM ir_module_module WHERE state = 'installed' AND application ORDER BY name",
+        )
     }
 
     fn installed_modules(&self, name: &str) -> Result<Vec<String>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                name,
-                "-At",
-                "-c",
-                "SELECT name FROM ir_module_module WHERE state = 'installed'",
-            ],
-        )?;
-        Ok(out
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect())
+        self.psql(
+            name,
+            "SELECT name FROM ir_module_module WHERE state = 'installed'",
+        )
     }
 
     /// Whether this computer has the enterprise source for the version.

@@ -508,10 +508,7 @@ impl Scene {
 
     /// Remember which screenshot file an image shows (Excalidraw's `customData`).
     pub fn set_source(&mut self, id: &str, source: &str) -> Result<()> {
-        let e = self
-            .find_mut(id)
-            .filter(|e| e["isDeleted"] != true)
-            .with_context(|| format!("There is no element with id {id}."))?;
+        let e = self.find_live_mut(id)?;
         e["customData"]["source"] = json!(source);
         bump(e);
         Ok(())
@@ -658,10 +655,7 @@ impl Scene {
 
     /// Colour an arrow or outline, solid or dashed.
     pub fn style_line(&mut self, id: &str, color: Color, dashed: bool) -> Result<()> {
-        let e = self
-            .find_mut(id)
-            .filter(|e| e["isDeleted"] != true)
-            .with_context(|| format!("There is no element with id {id}."))?;
+        let e = self.find_live_mut(id)?;
         e["strokeColor"] = json!(color.stroke());
         e["strokeStyle"] = json!(if dashed { "dashed" } else { "solid" });
         bump(e);
@@ -670,10 +664,7 @@ impl Scene {
 
     /// Mark an element as made by `tag` (e.g. the spec builder), to find it again.
     pub fn tag(&mut self, id: &str, tag: &str) -> Result<()> {
-        let e = self
-            .find_mut(id)
-            .filter(|e| e["isDeleted"] != true)
-            .with_context(|| format!("There is no element with id {id}."))?;
+        let e = self.find_live_mut(id)?;
         e["customData"]["made_by"] = json!(tag);
         bump(e);
         Ok(())
@@ -730,6 +721,12 @@ impl Scene {
 
     fn find_mut(&mut self, id: &str) -> Option<&mut Value> {
         self.elements_mut().iter_mut().find(|e| e["id"] == id)
+    }
+
+    fn find_live_mut(&mut self, id: &str) -> Result<&mut Value> {
+        self.find_mut(id)
+            .filter(|e| e["isDeleted"] != true)
+            .with_context(|| format!("There is no element with id {id}."))
     }
 
     fn label_of(&self, container: &str) -> Option<&Value> {

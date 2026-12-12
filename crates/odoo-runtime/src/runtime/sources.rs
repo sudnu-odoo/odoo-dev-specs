@@ -112,12 +112,6 @@ fn version_key(branch: &str) -> Option<(u32, u32)> {
     (stable || saas).then_some(key)
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
 fn dir_size(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
@@ -161,6 +155,35 @@ fn refused(log: &str) -> bool {
 pub enum Edition {
     Community,
     Enterprise,
+}
+
+impl Edition {
+    pub const ALL: [Edition; 2] = [Edition::Community, Edition::Enterprise];
+
+    /// The edition's folder in a version folder, the downloads and the repositories.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            Edition::Community => "odoo",
+            Edition::Enterprise => "enterprise",
+        }
+    }
+
+    /// Whether `dir` holds this edition's source.
+    pub fn is_source(self, dir: &Path) -> bool {
+        match self {
+            Edition::Community => dir.join("odoo-bin").is_file(),
+            Edition::Enterprise => dir.join("web_enterprise").is_dir(),
+        }
+    }
+
+    /// The file recording the edition's last update. Fixed on disk: existing
+    /// downloads are found by it, whatever the variant is called.
+    fn stamp_name(self) -> &'static str {
+        match self {
+            Edition::Community => ".updated-community",
+            Edition::Enterprise => ".updated-enterprise",
+        }
+    }
 }
 
 /// Whether a version's source is there.
@@ -220,20 +243,15 @@ fn clone_percent(line: &str) -> Option<u8> {
 impl Runtime {
     /// Where a version's edition lives: `sources/<version>/odoo` or `/enterprise`.
     pub fn source_path(&self, version: &str, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.root.join("sources").join(version).join(name)
+        self.root
+            .join("sources")
+            .join(version)
+            .join(edition.dir_name())
     }
 
     pub fn source_state(&self, version: &str, edition: Edition) -> SourceState {
         let path = self.source_path(version, edition);
-        let complete = match edition {
-            Edition::Community => path.join("odoo-bin").is_file(),
-            Edition::Enterprise => path.join("web_enterprise").is_dir(),
-        };
-        if !complete {
+        if !edition.is_source(&path) {
             return SourceState::Missing;
         }
         SourceState::Ready {
@@ -275,19 +293,14 @@ impl Runtime {
 
     /// Where a download of this edition goes: `<downloads>/<version>/odoo|enterprise`.
     fn download_path(&self, version: &str, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.downloads_dir.join(version).join(name)
+        self.downloads_dir.join(version).join(edition.dir_name())
     }
 
     fn repo_dir(&self, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.root.join("sources").join("repos").join(name)
+        self.root
+            .join("sources")
+            .join("repos")
+            .join(edition.dir_name())
     }
 
     fn git_url(&self, edition: Edition) -> &str {
@@ -301,7 +314,7 @@ impl Runtime {
         self.root
             .join("sources")
             .join(version)
-            .join(format!(".updated-{edition:?}").to_lowercase())
+            .join(edition.stamp_name())
     }
 
     /// Run git with progress on stderr; returns its output, or `NoAccess`.
@@ -558,7 +571,7 @@ impl Runtime {
             return Ok(false);
         }
         let mut updated = false;
-        for edition in [Edition::Community, Edition::Enterprise] {
+        for edition in Edition::ALL {
             if self.source_state(version, edition) != (SourceState::Ready { linked: false }) {
                 continue;
             }
@@ -594,9 +607,9 @@ impl Runtime {
     /// The Odoo source in a folder someone picked: an odev-style folder holding `odoo`
     /// (and `enterprise`), or the `odoo` checkout itself (Enterprise next to it).
     pub fn source_at(&self, dir: &Path) -> Option<FoundSource> {
-        let (community, enterprise) = if dir.join("odoo/odoo-bin").is_file() {
+        let (community, enterprise) = if Edition::Community.is_source(&dir.join("odoo")) {
             (dir.join("odoo"), dir.join("enterprise"))
-        } else if dir.join("odoo-bin").is_file() {
+        } else if Edition::Community.is_source(dir) {
             (dir.to_path_buf(), dir.parent()?.join("enterprise"))
         } else {
             return None;
@@ -606,9 +619,8 @@ impl Runtime {
         Some(FoundSource {
             version,
             community,
-            enterprise: enterprise
-                .join("web_enterprise")
-                .is_dir()
+            enterprise: Edition::Enterprise
+                .is_source(&enterprise)
                 .then_some(enterprise),
         })
     }
@@ -625,9 +637,8 @@ impl Runtime {
             dirs.sort();
             for dir in dirs {
                 // Only odev-style folders (holding an `odoo` checkout) count here.
-                let Some(source) = dir
-                    .join("odoo/odoo-bin")
-                    .is_file()
+                let Some(source) = Edition::Community
+                    .is_source(&dir.join("odoo"))
                     .then(|| self.source_at(&dir))
                     .flatten()
                 else {
@@ -680,7 +691,7 @@ impl Runtime {
                 validate_version(&version).ok().map(|_| version)
             })
             .flat_map(|version| {
-                [Edition::Community, Edition::Enterprise]
+                Edition::ALL
                     .into_iter()
                     .map(move |edition| (version.clone(), edition))
             })
@@ -803,7 +814,7 @@ impl Runtime {
                 let enterprise = self.source_state(&version, Edition::Enterprise);
                 (community != SourceState::Missing || enterprise != SourceState::Missing).then(
                     || {
-                        let updated = [Edition::Community, Edition::Enterprise]
+                        let updated = Edition::ALL
                             .iter()
                             .filter_map(|ed| fs::read_to_string(self.stamp(&version, *ed)).ok())
                             .filter_map(|t| t.trim().parse().ok())
@@ -849,7 +860,7 @@ impl Runtime {
             !self.version_running(version),
             "Odoo {version} is running: stop its databases first."
         );
-        for edition in [Edition::Community, Edition::Enterprise] {
+        for edition in Edition::ALL {
             let path = self.source_path(version, edition);
             let downloaded = self.stamp(version, edition).exists();
             if is_link(&path) && downloaded {
@@ -898,7 +909,7 @@ impl Runtime {
             Edition::Community => {
                 let release = fs::read_to_string(folder.join("odoo/release.py")).ok();
                 ensure!(
-                    folder.join("odoo-bin").is_file() && release.is_some(),
+                    edition.is_source(folder) && release.is_some(),
                     "{} is not an Odoo source folder (it has no odoo-bin).",
                     folder.display()
                 );
@@ -911,7 +922,7 @@ impl Runtime {
                 );
             }
             Edition::Enterprise => ensure!(
-                folder.join("web_enterprise").is_dir(),
+                edition.is_source(folder),
                 "{} is not an Odoo Enterprise folder (it has no web_enterprise).",
                 folder.display()
             ),
@@ -933,6 +944,13 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_stamps_keep_their_file_names() {
+        // Existing downloads are recognised by these names: they must never change.
+        assert_eq!(Edition::Community.stamp_name(), ".updated-community");
+        assert_eq!(Edition::Enterprise.stamp_name(), ".updated-enterprise");
+    }
 
     #[test]
     fn progress_covers_receiving_then_resolving() {
