@@ -383,76 +383,100 @@ pub fn script(fixes: &[Fix], user: &str) -> String {
             _ => vec![],
         })
         .collect();
-    let chrome = fixes.contains(&Fix::Chrome);
-    if chrome {
+    if fixes.contains(&Fix::Chrome) {
         // To fetch Chrome's package.
         packages.extend(["wget", "ca-certificates"]);
     }
     if !packages.is_empty() {
-        s.push_str("say Installing programs\napt-get update\n");
-        s.push_str(&format!("apt-get install -y {}\n", packages.join(" ")));
+        s.push_str(&install_packages(&packages));
     }
-    if chrome {
-        s.push_str(&format!(
-            "say Installing Chrome\ntmp=$(mktemp -d)\n\
-             wget -q -O \"$tmp/chrome.deb\" {CHROME_DEB}\n\
-             apt-get install -y \"$tmp/chrome.deb\"\nrm -rf \"$tmp\"\n"
-        ));
-    }
-    if fixes.contains(&Fix::RepairPostgres) {
-        s.push_str(
-            // `postgresql` is only a pointer package: the server itself is in the
-            // versioned one (postgresql-16), so reinstall those too.
-            "say Reinstalling PostgreSQL\napt-get update\n\
-             apt-get install --reinstall -y postgresql postgresql-common \
-             $(ls /usr/lib/postgresql 2>/dev/null | sed 's/^/postgresql-/')\n",
-        );
-    }
-    if fixes.contains(&Fix::StartPostgres) {
-        // systemd on a laptop; plain `service` where there is none (containers).
-        // Installed but without a database folder (a cluster), nothing can start:
-        // make the usual one first.
-        s.push_str(
-            "if command -v pg_lsclusters >/dev/null && [ -z \"$(pg_lsclusters -h 2>/dev/null)\" ]; then\n\
-             \x20 say Creating the PostgreSQL database folder\n\
-             \x20 pg_createcluster \"$(ls /usr/lib/postgresql | sort -V | tail -n 1)\" main\n\
-             fi\n\
-             say Starting PostgreSQL\n\
-             if [ -d /run/systemd/system ]; then systemctl enable --now postgresql; \
-             else service postgresql start; fi\n",
-        );
-    }
-    if fixes.contains(&Fix::CreateUser) {
-        s.push_str(FIND_HBA);
-        // Some machines' pg_hba.conf (changed by another tool) has no rule for local
-        // connections ("no pg_hba.conf entry for host [local]"): let this user, and
-        // PostgreSQL's own admin, in from this computer as Ubuntu does by default, at
-        // the top so they win. Each rule is added once; the old file is backed up.
-        s.push_str(&format!(
-            "if ! runuser -u '{user}' -- psql -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then\n\
-             \x20 hba=$(find_hba)\n\
-             \x20 if [ -z \"$hba\" ]; then\n\
-             \x20   echo \"Could not find PostgreSQL's access file (pg_hba.conf). Is PostgreSQL running?\" >&2; exit 1\n\
-             \x20 fi\n\
-             \x20 for who in postgres '{user}'; do\n\
-             \x20   if ! grep -Eq \"^local[[:space:]]+all[[:space:]]+(all|$who)[[:space:]]+peer\" \"$hba\"; then\n\
-             \x20     say Letting $who into PostgreSQL\n\
-             \x20     [ -f \"$hba.before-odoo-dev-specs\" ] || cp -p \"$hba\" \"$hba.before-odoo-dev-specs\"\n\
-             \x20     {{ echo \"local   all   $who   peer   # added by Odoo Dev Specs\"; cat \"$hba\"; }} > \"$hba.new\"\n\
-             \x20     cat \"$hba.new\" > \"$hba\"; rm -f \"$hba.new\"\n\
-             \x20   fi\n\
-             \x20 done\n\
-             \x20 if [ -d /run/systemd/system ]; then systemctl reload postgresql; else service postgresql reload; fi\n\
-             fi\n"
-        ));
-        s.push_str(&format!(
-            "say Creating your database user\n\
-             if ! runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='{user}'\" | grep -q 1; then\n\
-             \x20 runuser -u postgres -- createuser --superuser '{user}'\nfi\n"
-        ));
+    // Each step once, in this order whatever the order of `fixes`.
+    for step in [
+        Fix::Chrome,
+        Fix::RepairPostgres,
+        Fix::StartPostgres,
+        Fix::CreateUser,
+    ] {
+        if fixes.contains(&step) {
+            s.push_str(&match step {
+                Fix::Chrome => install_chrome(),
+                Fix::RepairPostgres => reinstall_postgres(),
+                Fix::StartPostgres => start_postgres(),
+                Fix::CreateUser => create_user(user),
+                Fix::Packages(_) => unreachable!("installed above"),
+            });
+        }
     }
     s.push_str("say Done\n");
     s
+}
+
+fn install_packages(packages: &[&str]) -> String {
+    format!(
+        "say Installing programs\napt-get update\napt-get install -y {}\n",
+        packages.join(" ")
+    )
+}
+
+fn install_chrome() -> String {
+    format!(
+        "say Installing Chrome\ntmp=$(mktemp -d)\n\
+         wget -q -O \"$tmp/chrome.deb\" {CHROME_DEB}\n\
+         apt-get install -y \"$tmp/chrome.deb\"\nrm -rf \"$tmp\"\n"
+    )
+}
+
+fn reinstall_postgres() -> String {
+    // `postgresql` is only a pointer package: the server itself is in the
+    // versioned one (postgresql-16), so reinstall those too.
+    "say Reinstalling PostgreSQL\napt-get update\n\
+     apt-get install --reinstall -y postgresql postgresql-common \
+     $(ls /usr/lib/postgresql 2>/dev/null | sed 's/^/postgresql-/')\n"
+        .into()
+}
+
+fn start_postgres() -> String {
+    // systemd on a laptop; plain `service` where there is none (containers).
+    // Installed but without a database folder (a cluster), nothing can start:
+    // make the usual one first.
+    "if command -v pg_lsclusters >/dev/null && [ -z \"$(pg_lsclusters -h 2>/dev/null)\" ]; then\n\
+     \x20 say Creating the PostgreSQL database folder\n\
+     \x20 pg_createcluster \"$(ls /usr/lib/postgresql | sort -V | tail -n 1)\" main\n\
+     fi\n\
+     say Starting PostgreSQL\n\
+     if [ -d /run/systemd/system ]; then systemctl enable --now postgresql; \
+     else service postgresql start; fi\n"
+        .into()
+}
+
+fn create_user(user: &str) -> String {
+    // Some machines' pg_hba.conf (changed by another tool) has no rule for local
+    // connections ("no pg_hba.conf entry for host [local]"): let this user, and
+    // PostgreSQL's own admin, in from this computer as Ubuntu does by default, at
+    // the top so they win. Each rule is added once; the old file is backed up.
+    let access = format!(
+        "if ! runuser -u '{user}' -- psql -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then\n\
+         \x20 hba=$(find_hba)\n\
+         \x20 if [ -z \"$hba\" ]; then\n\
+         \x20   echo \"Could not find PostgreSQL's access file (pg_hba.conf). Is PostgreSQL running?\" >&2; exit 1\n\
+         \x20 fi\n\
+         \x20 for who in postgres '{user}'; do\n\
+         \x20   if ! grep -Eq \"^local[[:space:]]+all[[:space:]]+(all|$who)[[:space:]]+peer\" \"$hba\"; then\n\
+         \x20     say Letting $who into PostgreSQL\n\
+         \x20     [ -f \"$hba.before-odoo-dev-specs\" ] || cp -p \"$hba\" \"$hba.before-odoo-dev-specs\"\n\
+         \x20     {{ echo \"local   all   $who   peer   # added by Odoo Dev Specs\"; cat \"$hba\"; }} > \"$hba.new\"\n\
+         \x20     cat \"$hba.new\" > \"$hba\"; rm -f \"$hba.new\"\n\
+         \x20   fi\n\
+         \x20 done\n\
+         \x20 if [ -d /run/systemd/system ]; then systemctl reload postgresql; else service postgresql reload; fi\n\
+         fi\n"
+    );
+    let role = format!(
+        "say Creating your database user\n\
+         if ! runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='{user}'\" | grep -q 1; then\n\
+         \x20 runuser -u postgres -- createuser --superuser '{user}'\nfi\n"
+    );
+    format!("{FIND_HBA}{access}{role}")
 }
 
 // --- Probing the real machine ---------------------------------------------------
