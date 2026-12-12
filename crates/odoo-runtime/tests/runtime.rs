@@ -122,6 +122,8 @@ if [ -n "$init" ]; then
   prev=""; for a in "$@"; do [ "$prev" = "-i" ] && echo "$a" | tr ',' '\n' >> '{d}/modules-'"$db"; prev="$a"; done
   exit 0
 fi
+# A server that ignores the polite stop (ignored signals stay ignored across exec).
+[ -f '{d}/stubborn' ] && trap '' TERM
 if [ -f '{d}/crash' ]; then
   # A worker left in the server's process group, then the server dies.
   sleep 60 & echo $! > '{d}/worker.pid'; exit 3
@@ -545,6 +547,21 @@ fn a_server_that_dies_while_starting_leaves_no_entry_and_no_process() {
     assert!(
         !Path::new(&format!("/proc/{}", worker.trim())).exists(),
         "the worker of the failed server still runs"
+    );
+}
+
+#[test]
+fn stopping_a_server_that_ignores_sigterm_still_stops_it() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    fs::write(env.dir.path().join("stubborn"), "").unwrap();
+    let running = env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .unwrap();
+    env.rt.stop_database("specs_19_0_base_demo").unwrap();
+    assert!(
+        TcpStream::connect(("127.0.0.1", running.port)).is_err(),
+        "the server still answers after stop_database returned"
     );
 }
 

@@ -523,12 +523,7 @@ impl Runtime {
     pub fn stop_all(&self) -> Result<()> {
         self.edit_state(|state| {
             for entry in std::mem::take(&mut state.servers).values() {
-                if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
-                    // SAFETY: only sends a signal to the process group we created.
-                    unsafe {
-                        libc::killpg(pid, libc::SIGTERM);
-                    }
-                }
+                signal_group(entry.pid, libc::SIGTERM);
             }
             Ok(())
         })
@@ -707,12 +702,7 @@ impl Drop for Starting<'_> {
             return;
         };
         let pid = child.id();
-        if let Ok(group) = libc::pid_t::try_from(pid) {
-            // SAFETY: only sends a signal to the process group we created.
-            unsafe {
-                libc::killpg(group, libc::SIGKILL);
-            }
-        }
+        signal_group(pid, libc::SIGKILL);
         let _ = child.wait();
         let _ = self.runtime.edit_state(|s| {
             if s.servers.get(self.database).is_some_and(|e| e.pid == pid) {
@@ -723,9 +713,27 @@ impl Drop for Starting<'_> {
     }
 }
 
+/// Whether the process exists and is not a zombie (an exited child of this
+/// process that nobody waited for still "exists" for `kill(pid, 0)`).
 fn is_alive(pid: u32) -> bool {
     // SAFETY: signal 0 only checks that the process exists.
-    libc::pid_t::try_from(pid).is_ok_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+    let exists = libc::pid_t::try_from(pid).is_ok_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
+    exists
+        && fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+            // The state follows the command name, which is in parentheses.
+            stat.rsplit_once(')')
+                .is_none_or(|(_, rest)| !rest.trim_start().starts_with('Z'))
+        })
+}
+
+/// Send `signal` to the process group a server leads.
+fn signal_group(pid: u32, signal: libc::c_int) {
+    if let Ok(pid) = libc::pid_t::try_from(pid) {
+        // SAFETY: only sends a signal to a process group we created.
+        unsafe {
+            libc::killpg(pid, signal);
+        }
+    }
 }
 
 fn answers(port: u16) -> bool {

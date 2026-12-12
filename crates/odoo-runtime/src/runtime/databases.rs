@@ -271,22 +271,38 @@ impl Runtime {
         })
     }
 
-    /// Stop the database's server, if it runs, and wait until it has let go.
+    /// Stop the database's server, if it runs, and wait until it has let go: asked
+    /// politely first, killed when it does not stop within `STOP_TIMEOUT`. The
+    /// entry is removed only once the server is gone.
     pub fn stop_database(&self, name: &str) -> Result<()> {
-        let Some(entry) = self.edit_state(|s| Ok(s.servers.remove(name)))? else {
+        let Some(entry) = self.load_state()?.servers.get(name).cloned() else {
             return Ok(());
         };
-        if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
-            // SAFETY: only sends a signal to the process group we created.
-            unsafe {
-                libc::killpg(pid, libc::SIGTERM);
+        let stopped = |timeout: Duration| {
+            let started = Instant::now();
+            while is_alive(entry.pid) || answers(entry.port) {
+                if started.elapsed() > timeout {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
+            true
+        };
+        signal_group(entry.pid, libc::SIGTERM);
+        if !stopped(STOP_TIMEOUT) {
+            signal_group(entry.pid, libc::SIGKILL);
+            ensure!(
+                stopped(STOP_TIMEOUT),
+                "The Odoo server of {name} (process {}) did not stop.",
+                entry.pid
+            );
         }
-        let started = Instant::now();
-        while (is_alive(entry.pid) || answers(entry.port)) && started.elapsed() < STOP_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(())
+        self.edit_state(|s| {
+            if s.servers.get(name).is_some_and(|e| e.pid == entry.pid) {
+                s.servers.remove(name);
+            }
+            Ok(())
+        })
     }
 
     /// The folders of client modules the database runs with, before Odoo's own.
