@@ -648,7 +648,7 @@ describe("App", () => {
   it("attaches a report straight away, and sends it with the message", async () => {
     const quote = {
       name: "quotation.pdf",
-      textFile: "attachments/quotation.md",
+      storedFile: "attachments/quotation.md",
       layoutImage: null,
       pages: 1,
       removed: 2,

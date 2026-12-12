@@ -157,7 +157,7 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
             bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
         })
         // A PDF's layout picture goes with its text.
-        .filter(|f| !f.name.ends_with("-layout.png"))
+        .filter(|f| !f.name.ends_with(crate::attachments::LAYOUT_SUFFIX))
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
     let mut modules: Vec<ContextModule> = entries(&modules_dir(ws, project)?)?
@@ -520,7 +520,7 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
     let a =
         crate::attachments::attach_document(&create_dir(ws, project)?, path, &Default::default())?;
-    let name = Path::new(&a.text_file)
+    let name = Path::new(&a.stored_file)
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -536,7 +536,7 @@ pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
     let folder = files_dir(ws, project)?;
     fs::remove_file(folder.join(name)).context("That file is not in the project.")?;
     if let Some(stem) = name.strip_suffix(".md") {
-        let _ = fs::remove_file(folder.join(format!("{stem}-layout.png")));
+        let _ = fs::remove_file(folder.join(crate::attachments::layout_of(stem)));
     }
     Ok(())
 }

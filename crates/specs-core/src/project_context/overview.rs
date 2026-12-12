@@ -101,7 +101,11 @@ pub fn overview(ws: &Workspace, project: &str) -> Result<ProjectOverview> {
         let mut own: Vec<ProjectFile> = entries
             .flatten()
             .filter(|e| e.path().is_file())
-            .filter(|e| !e.file_name().to_string_lossy().ends_with("-layout.png"))
+            .filter(|e| {
+                !e.file_name()
+                    .to_string_lossy()
+                    .ends_with(crate::attachments::LAYOUT_SUFFIX)
+            })
             .map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
                 ProjectFile {

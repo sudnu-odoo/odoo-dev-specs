@@ -25,8 +25,10 @@ const LAYOUT_WIDTH: u32 = 200;
 pub struct Attachment {
     /// The file the person chose, e.g. "quotation.pdf".
     pub name: String,
-    /// The text for the AI, relative to the session, e.g. "attachments/quotation.md".
-    pub text_file: String,
+    /// What is kept for the AI, relative to the session: the text of a document
+    /// (e.g. "attachments/quotation.md"), or a picture or code file as it is.
+    #[serde(alias = "textFile")]
+    pub stored_file: String,
     /// The layout picture, relative to the session.
     pub layout_image: Option<String>,
     pub pages: u32,
@@ -34,6 +36,42 @@ pub struct Attachment {
     pub removed: u32,
     /// Its pages are pictures without text (a scan): only the layout can be used.
     pub scanned: bool,
+}
+
+/// Which personal data is removed from a file's text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Redaction {
+    /// Everything the app recognises: a message's attachment.
+    All,
+    /// Amounts stay: in a document the person adds to a project (a policy, a price
+    /// list) they are business rules, not someone's data.
+    KeepAmounts,
+}
+
+/// Said in every text kept for the AI, so it knows what the placeholders are.
+const REDACTED: &str = "Personal data the app recognised is replaced by [email], [phone], \
+[amount], [tax id], [bank account] or [number].";
+
+/// Ends the name of a PDF's layout picture, which goes with its text.
+pub(crate) const LAYOUT_SUFFIX: &str = "-layout.png";
+
+/// The layout picture of the PDF kept as `<stem>.md`.
+pub(crate) fn layout_of(stem: &str) -> String {
+    format!("{stem}{LAYOUT_SUFFIX}")
+}
+
+impl Attachment {
+    /// A file kept as one stored file.
+    fn kept(name: &str, stored_file: String, removed: u32) -> Self {
+        Self {
+            name: name.to_string(),
+            stored_file,
+            layout_image: None,
+            pages: 1,
+            removed,
+            scanned: false,
+        }
+    }
 }
 
 /// The poppler tools that read PDFs (Ubuntu's poppler-utils).
@@ -57,14 +95,14 @@ impl Default for PdfTools {
 /// # Errors
 /// The file is not a PDF, the PDF tools are missing, or the files cannot be written.
 pub fn attach_pdf(session_dir: &Path, pdf: &Path, tools: &PdfTools) -> Result<Attachment> {
-    pdf_text(session_dir, pdf, tools, false)
+    pdf_text(session_dir, pdf, tools, Redaction::All)
 }
 
 fn pdf_text(
     session_dir: &Path,
     pdf: &Path,
     tools: &PdfTools,
-    keep_amounts: bool,
+    redaction: Redaction,
 ) -> Result<Attachment> {
     let name = pdf
         .file_name()
@@ -77,7 +115,7 @@ fn pdf_text(
     );
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
-    let stem = free_name(&folder, &safe_stem(&name), &[".md", "-layout.png"]);
+    let stem = free_name(&folder, &safe_stem(&name), &[".md", LAYOUT_SUFFIX]);
 
     let text = run(
         &tools.pdftotext,
@@ -95,8 +133,7 @@ fn pdf_text(
     let mut removed = 0;
     let mut md = format!(
         "# {name}\n\nA report the person attached ({} page{}), as text in its original columns. \
-Personal data the app recognised is replaced by [email], [phone], [amount], [tax id], \
-[bank account] or [number].\n",
+{REDACTED}\n",
         pages.len(),
         if pages.len() == 1 { "" } else { "s" }
     );
@@ -107,7 +144,7 @@ picture can be used; ask the person what its fields are.\n",
         );
     } else {
         for (i, page) in pages.iter().enumerate() {
-            let (clean, n) = redact_with(page, keep_amounts);
+            let (clean, n) = redact_with(page, redaction);
             removed += n;
             md.push_str(&format!(
                 "\n## Page {}\n\n```text\n{}\n```\n",
@@ -116,10 +153,12 @@ picture can be used; ask the person what its fields are.\n",
             ));
         }
     }
-    let text_file = format!("{FOLDER}/{stem}.md");
-    std::fs::write(session_dir.join(&text_file), md)?;
+    let stored_file = format!("{FOLDER}/{stem}.md");
+    std::fs::write(session_dir.join(&stored_file), md)?;
 
-    let layout = format!("{FOLDER}/{stem}-layout");
+    let png = format!("{FOLDER}/{}", layout_of(&stem));
+    // pdftoppm adds the extension itself.
+    let layout = png.trim_end_matches(".png");
     let layout_image = run(
         &tools.pdftoppm,
         &[
@@ -132,16 +171,16 @@ picture can be used; ask the person what its fields are.\n",
             "-scale-to".as_ref(),
             LAYOUT_WIDTH.to_string().as_ref(),
             pdf.as_os_str(),
-            session_dir.join(&layout).as_os_str(),
+            session_dir.join(layout).as_os_str(),
         ],
     )
     .ok()
-    .map(|_| format!("{layout}.png"))
-    .filter(|png| session_dir.join(png).is_file());
+    .filter(|_| session_dir.join(&png).is_file())
+    .map(|_| png.clone());
 
     Ok(Attachment {
         name,
-        text_file,
+        stored_file,
         layout_image,
         pages: pages.len() as u32,
         removed,
@@ -151,13 +190,12 @@ picture can be used; ask the person what its fields are.\n",
 
 /// A spreadsheet as text: each sheet as comma-separated lines, personal data
 /// removed, with how many items were removed.
-fn spreadsheet_text(path: &Path, name: &str, keep_amounts: bool) -> Result<(String, u32)> {
+fn spreadsheet_text(path: &Path, name: &str, redaction: Redaction) -> Result<(String, u32)> {
     use calamine::{open_workbook_auto, Data, Reader};
     let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
     let mut md = format!(
         "# {name}\n\nA spreadsheet the person added, each sheet as comma-separated lines. \
-Personal data the app recognised is replaced by [email], [phone], [amount], [tax id], \
-[bank account] or [number].\n"
+{REDACTED}\n"
     );
     let mut removed = 0;
     for sheet in book.sheet_names() {
@@ -176,7 +214,7 @@ Personal data the app recognised is replaced by [email], [phone], [amount], [tax
                     .join(",")
             })
             .collect();
-        let (clean, n) = redact_with(&lines.join("\n"), keep_amounts);
+        let (clean, n) = redact_with(&lines.join("\n"), redaction);
         removed += n;
         md.push_str(&format!(
             "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
@@ -202,20 +240,41 @@ const MAX_TEXT: usize = 1_000_000;
 /// data the app recognises; code and pictures are kept as they are; any other file
 /// is named for the assistant but its bytes are not kept.
 pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
-    attach_with(session_dir, file, tools, false)
+    attach_with(session_dir, file, tools, Redaction::All)
 }
 
-/// A document added to a project: like `attach`, but amounts stay (see
-/// `redact_personal`).
+/// A document added to a project: like [`attach`], but amounts stay.
 pub fn attach_document(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
-    attach_with(session_dir, file, tools, true)
+    attach_with(session_dir, file, tools, Redaction::KeepAmounts)
+}
+
+/// How a file is kept, from its extension.
+enum Kind {
+    Pdf,
+    Spreadsheet,
+    Office,
+    Picture,
+    /// Read to tell code, other text and unreadable bytes apart.
+    Other,
+}
+
+impl Kind {
+    fn of(ext: &str) -> Self {
+        match ext {
+            "pdf" => Self::Pdf,
+            "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" => Self::Spreadsheet,
+            "docx" | "docm" | "pptx" | "odt" | "odp" => Self::Office,
+            _ if PICTURES.contains(&ext) => Self::Picture,
+            _ => Self::Other,
+        }
+    }
 }
 
 fn attach_with(
     session_dir: &Path,
     file: &Path,
     tools: &PdfTools,
-    keep_amounts: bool,
+    redaction: Redaction,
 ) -> Result<Attachment> {
     let name = file
         .file_name()
@@ -227,72 +286,52 @@ fn attach_with(
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    if ext == "pdf" {
-        return pdf_text(session_dir, file, tools, keep_amounts);
+    let kind = Kind::of(&ext);
+    if let Kind::Pdf = kind {
+        return pdf_text(session_dir, file, tools, redaction);
     }
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
-    let stem = free_name(&folder, &safe_stem(&name), &[".md"]);
-    let plain = |kept: String, removed: u32| -> Result<Attachment> {
-        let text_file = format!("{FOLDER}/{stem}.md");
-        std::fs::write(session_dir.join(&text_file), kept)?;
-        Ok(Attachment {
-            name: name.clone(),
-            text_file,
-            layout_image: None,
-            pages: 1,
-            removed,
-            scanned: false,
-        })
+    // Text made by the app goes to `<stem>.md`; kept files keep the name the
+    // person knows.
+    let write = |stored: String, text: &str, removed: u32| -> Result<Attachment> {
+        let stored_file = format!("{FOLDER}/{stored}");
+        std::fs::write(session_dir.join(&stored_file), text)?;
+        Ok(Attachment::kept(&name, stored_file, removed))
     };
-    let as_is = |target: String| -> Result<Attachment> {
-        let text_file = format!("{FOLDER}/{target}");
-        std::fs::copy(file, session_dir.join(&text_file))
+    let markdown = || format!("{}.md", free_name(&folder, &safe_stem(&name), &[".md"]));
+    let as_is = || -> Result<Attachment> {
+        let stored_file = format!("{FOLDER}/{}", kept_name(&folder, &name));
+        std::fs::copy(file, session_dir.join(&stored_file))
             .with_context(|| format!("copying {name}"))?;
-        Ok(Attachment {
-            name: name.clone(),
-            text_file,
-            layout_image: None,
-            pages: 1,
-            removed: 0,
-            scanned: false,
-        })
-    };
-    // Kept files keep the name the person knows.
-    let safe_name = {
-        let name = name.replace(['/', '\\'], "_");
-        match name.rsplit_once('.') {
-            Some((stem, ext)) if !stem.is_empty() => {
-                format!("{}.{ext}", free_name(&folder, stem, &[&format!(".{ext}")]))
-            }
-            _ => free_name(&folder, &name, &[""]),
-        }
+        Ok(Attachment::kept(&name, stored_file, 0))
     };
 
-    if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods") {
-        let (text, removed) = spreadsheet_text(file, &name, keep_amounts)?;
-        return plain(text, removed);
-    }
-    if let Some(text) = office_text(file, &ext) {
-        let (clean, removed) = redact_with(&text, keep_amounts);
-        return plain(
-            format!(
-                "# {name}\n\nA document the person attached, as text. Personal data the app \
-recognised is replaced by [email], [phone], [amount], [tax id], [bank account] or [number].\n\n{}\n",
-                clean.trim()
-            ),
-            removed,
-        );
-    }
-    if PICTURES.contains(&ext.as_str()) {
-        return as_is(safe_name);
+    match kind {
+        Kind::Pdf => unreachable!("handled above"),
+        Kind::Spreadsheet => {
+            let (text, removed) = spreadsheet_text(file, &name, redaction)?;
+            return write(markdown(), &text, removed);
+        }
+        Kind::Office => {
+            if let Some(text) = office_text(file, &ext) {
+                let (clean, removed) = redact_with(&text, redaction);
+                let md = format!(
+                    "# {name}\n\nA document the person attached, as text. {REDACTED}\n\n{}\n",
+                    clean.trim()
+                );
+                return write(markdown(), &md, removed);
+            }
+        }
+        Kind::Picture => return as_is(),
+        Kind::Other => {}
     }
     let bytes = std::fs::read(file).with_context(|| format!("reading {name}"))?;
     let text = (!bytes[..bytes.len().min(8192)].contains(&0))
         .then(|| String::from_utf8(bytes.clone()).ok())
         .flatten();
     match text {
-        Some(_) if CODE.contains(&ext.as_str()) => as_is(safe_name),
+        Some(_) if CODE.contains(&ext.as_str()) => as_is(),
         Some(mut text) => {
             if text.len() > MAX_TEXT {
                 let mut end = MAX_TEXT;
@@ -302,26 +341,29 @@ recognised is replaced by [email], [phone], [amount], [tax id], [bank account] o
                 text.truncate(end);
                 text.push_str("\n[… the rest of the file is left out]");
             }
-            let (clean, removed) = redact_with(&text, keep_amounts);
-            let text_file = format!("{FOLDER}/{safe_name}");
-            std::fs::write(session_dir.join(&text_file), clean)?;
-            Ok(Attachment {
-                name: name.clone(),
-                text_file,
-                layout_image: None,
-                pages: 1,
-                removed,
-                scanned: false,
-            })
+            let (clean, removed) = redact_with(&text, redaction);
+            write(kept_name(&folder, &name), &clean, removed)
         }
-        None => plain(
-            format!(
+        None => write(
+            markdown(),
+            &format!(
                 "# {name}\n\nA file the person attached ({} KB) that the app cannot read; its \
 content is not kept. Ask the person what it holds if it matters.\n",
                 bytes.len().div_ceil(1024)
             ),
             0,
         ),
+    }
+}
+
+/// `name` made safe and free in `folder`, its extension kept.
+fn kept_name(folder: &Path, name: &str) -> String {
+    let name = name.replace(['/', '\\'], "_");
+    match name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() => {
+            format!("{}.{ext}", free_name(folder, stem, &[&format!(".{ext}")]))
+        }
+        _ => free_name(folder, &name, &[""]),
     }
 }
 
@@ -377,13 +419,13 @@ pub fn mention(attachments: &[Attachment]) -> String {
                 .as_ref()
                 .map(|p| format!("; its layout (page 1, words unreadable on purpose): {p}"))
                 .unwrap_or_default();
-            format!("- {}: the text is in {}{layout}", a.name, a.text_file)
+            format!("- {}: the text is in {}{layout}", a.name, a.stored_file)
         })
         .collect();
     let files: Vec<String> = attachments
         .iter()
         .filter(|a| !is_report(a))
-        .map(|a| format!("- {}: {}", a.name, a.text_file))
+        .map(|a| format!("- {}: {}", a.name, a.stored_file))
         .collect();
     let mut parts = vec![];
     if !reports.is_empty() {
@@ -405,16 +447,10 @@ pub fn mention(attachments: &[Attachment]) -> String {
 /// pieces were removed. Labels, dates and the columns stay, so the report's layout
 /// can still be mapped.
 pub fn redact(text: &str) -> (String, u32) {
-    redact_with(text, false)
+    redact_with(text, Redaction::All)
 }
 
-/// Like `redact`, but amounts stay: in a document the person adds to a project
-/// (a policy, a price list) they are business rules, not someone's data.
-pub fn redact_personal(text: &str) -> (String, u32) {
-    redact_with(text, true)
-}
-
-fn redact_with(text: &str, keep_amounts: bool) -> (String, u32) {
+fn redact_with(text: &str, redaction: Redaction) -> (String, u32) {
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let rules = RULES.get_or_init(|| {
         [
@@ -450,7 +486,7 @@ fn redact_with(text: &str, keep_amounts: bool) -> (String, u32) {
     let mut out = text.to_string();
     let mut count = 0;
     for (re, by) in rules {
-        if keep_amounts && *by == "[amount]" {
+        if redaction == Redaction::KeepAmounts && *by == "[amount]" {
             continue;
         }
         let mut n = 0;
@@ -619,13 +655,13 @@ Reference 1234567890";
         );
         let a = attach_pdf(&session, &pdf, &tools).unwrap();
         assert_eq!(a.name, "Client quotation (v2).pdf");
-        assert_eq!(a.text_file, "attachments/Client-quotation--v2.md");
+        assert_eq!(a.stored_file, "attachments/Client-quotation--v2.md");
         assert_eq!(
             a.layout_image.as_deref(),
             Some("attachments/Client-quotation--v2-layout.png")
         );
         assert_eq!((a.pages, a.removed, a.scanned), (2, 1, false));
-        let md = std::fs::read_to_string(session.join(&a.text_file)).unwrap();
+        let md = std::fs::read_to_string(session.join(&a.stored_file)).unwrap();
         assert!(
             md.contains("## Page 2") && md.contains("[email]") && !md.contains("a@b.co"),
             "{md}"
@@ -646,7 +682,7 @@ Reference 1234567890";
         std::fs::write(&pdf, "%PDF").unwrap();
         let a = attach_pdf(dir.path(), &pdf, &tools(dir.path(), "\\n \\n\\f")).unwrap();
         assert!(a.scanned);
-        let md = std::fs::read_to_string(dir.path().join(&a.text_file)).unwrap();
+        let md = std::fs::read_to_string(dir.path().join(&a.stored_file)).unwrap();
         assert!(md.contains("This PDF is a scan"), "{md}");
     }
 

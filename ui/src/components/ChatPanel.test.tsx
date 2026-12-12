@@ -29,7 +29,7 @@ const input = () => screen.getByRole("textbox", { name: "Message" });
 
 const QUOTE = {
   name: "quotation.pdf",
-  textFile: "attachments/quotation.md",
+  storedFile: "attachments/quotation.md",
   layoutImage: "attachments/quotation-layout.png",
   pages: 2,
   removed: 5,

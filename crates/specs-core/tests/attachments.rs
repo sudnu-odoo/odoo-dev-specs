@@ -24,7 +24,7 @@ fn a_real_client_quotation_becomes_clean_text_and_a_layout_picture() {
     let session = tempfile::tempdir().unwrap();
     let a = attach_pdf(session.path(), Path::new(QUOTE), &PdfTools::default()).unwrap();
     assert_eq!((a.pages, a.scanned), (1, false));
-    let md = std::fs::read_to_string(session.path().join(&a.text_file)).unwrap();
+    let md = std::fs::read_to_string(session.path().join(&a.stored_file)).unwrap();
     // What matters for mapping stays: the labels, the layout, the client's fields.
     for kept in [
         "QUOTATION",

@@ -1010,9 +1010,9 @@ fn an_attached_report_is_mentioned_to_the_assistant_and_any_file_is_taken() {
     let attached = h
         .call("attach_file", json!({"sessionId": id, "path": notes}))
         .unwrap();
-    assert_eq!(attached["textFile"], "attachments/notes.txt");
+    assert_eq!(attached["storedFile"], "attachments/notes.txt");
 
-    let attachment = json!({"name": "quotation.pdf", "textFile": "attachments/quotation.md",
+    let attachment = json!({"name": "quotation.pdf", "storedFile": "attachments/quotation.md",
         "layoutImage": "attachments/quotation-layout.png", "pages": 2, "removed": 3, "scanned": false});
     h.events_until_finished(|| {
         h.call(

@@ -94,7 +94,7 @@ export default function ChatPanel({
     setAttachError(null);
     try {
       const file = await onAttach();
-      if (file) setAttached((list) => [...list.filter((a) => a.textFile !== file.textFile), file]);
+      if (file) setAttached((list) => [...list.filter((a) => a.storedFile !== file.storedFile), file]);
     } catch (e) {
       setAttachError(String(e));
     } finally {
@@ -153,7 +153,7 @@ export default function ChatPanel({
         {attached.length > 0 && (
           <div className="attachments" role="group" aria-label="Attached">
             {attached.map((a) => (
-              <span key={a.textFile} className="attachment-chip">
+              <span key={a.storedFile} className="attachment-chip">
                 <span className="attachment-name">{a.name}</span>
                 <small>{attachmentText(a)}</small>
                 <button

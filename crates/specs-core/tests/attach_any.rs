@@ -9,7 +9,7 @@ use specs_core::attachments::{attach, PdfTools};
 
 fn attach_here(dir: &Path, file: &Path) -> (specs_core::attachments::Attachment, String) {
     let a = attach(dir, file, &PdfTools::default()).unwrap();
-    let text = fs::read_to_string(dir.join(&a.text_file)).unwrap_or_default();
+    let text = fs::read_to_string(dir.join(&a.stored_file)).unwrap_or_default();
     (a, text)
 }
 
@@ -24,7 +24,11 @@ fn a_text_file_of_any_kind_is_kept_without_personal_data() {
     .unwrap();
     let (a, text) = attach_here(d.path(), &mail);
     assert_eq!(a.name, "from the client.eml");
-    assert!(a.text_file.starts_with("attachments/"), "{}", a.text_file);
+    assert!(
+        a.stored_file.starts_with("attachments/"),
+        "{}",
+        a.stored_file
+    );
     assert!(text.contains("We need approvals."), "{text}");
     assert!(
         !text.contains("boss@client.com") && !text.contains("475 12"),
@@ -38,7 +42,7 @@ fn code_is_kept_as_it_is() {
     let py = d.path().join("sale.py");
     fs::write(&py, "amount = 1250.00\n").unwrap();
     let (a, text) = attach_here(d.path(), &py);
-    assert_eq!(a.text_file, "attachments/sale.py");
+    assert_eq!(a.stored_file, "attachments/sale.py");
     assert_eq!(text, "amount = 1250.00\n");
 }
 
@@ -47,7 +51,7 @@ fn a_spreadsheet_becomes_text_per_sheet() {
     let d = tempfile::tempdir().unwrap();
     let xlsx = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prices.xlsx");
     let (a, text) = attach_here(d.path(), &xlsx);
-    assert_eq!(a.text_file, "attachments/prices.md");
+    assert_eq!(a.stored_file, "attachments/prices.md");
     assert!(
         text.starts_with("# prices.xlsx") && text.contains("## Sheet Prices"),
         "{text}"
@@ -100,7 +104,7 @@ fn a_word_document_becomes_text_without_personal_data() {
     }
     let session = d.path().join("s");
     let (a, text) = attach_here(&session, &docx);
-    assert_eq!(a.text_file, "attachments/rules.md");
+    assert_eq!(a.stored_file, "attachments/rules.md");
     assert!(text.starts_with("# rules.docx"), "{text}");
     assert!(
         text.contains("Approval rules\n") && text.contains("Ask [email]"),
@@ -114,7 +118,7 @@ fn a_picture_is_kept_as_it_is() {
     let png = d.path().join("screen.png");
     fs::write(&png, b"\x89PNG\r\n\x1a\nxxxx").unwrap();
     let (a, _) = attach_here(&d.path().join("s"), &png);
-    assert_eq!(a.text_file, "attachments/screen.png");
+    assert_eq!(a.stored_file, "attachments/screen.png");
     assert!(d.path().join("s/attachments/screen.png").is_file());
 }
 
@@ -151,7 +155,7 @@ fn a_project_document_keeps_its_amounts_but_not_personal_data() {
         &PdfTools::default(),
     )
     .unwrap();
-    let text = fs::read_to_string(d.path().join("p").join(&kept.text_file)).unwrap();
+    let text = fs::read_to_string(d.path().join("p").join(&kept.stored_file)).unwrap();
     assert!(
         text.contains("50,000") && !text.contains("director@"),
         "{text}"
@@ -173,10 +177,10 @@ fn attaching_files_with_the_same_name_keeps_each_one() {
     fs::write(&second, "Second version").unwrap();
     let (a, _) = attach_here(&session, &first);
     let (b, text) = attach_here(&session, &second);
-    assert_ne!(a.text_file, b.text_file);
+    assert_ne!(a.stored_file, b.stored_file);
     assert_eq!(text, "Second version");
     assert_eq!(
-        fs::read_to_string(session.join(&a.text_file)).unwrap(),
+        fs::read_to_string(session.join(&a.stored_file)).unwrap(),
         "First version",
         "an older message still points at its own file"
     );
@@ -192,8 +196,8 @@ fn attaching_files_with_the_same_name_keeps_each_one() {
     .unwrap();
     let (c, _) = attach_here(&session, &dump);
     let (e, _) = attach_here(&session, &xlsx);
-    assert_ne!(c.text_file, e.text_file);
-    assert!(fs::read_to_string(session.join(&c.text_file))
+    assert_ne!(c.stored_file, e.stored_file);
+    assert!(fs::read_to_string(session.join(&c.stored_file))
         .unwrap()
         .contains("report.dump"));
 }
