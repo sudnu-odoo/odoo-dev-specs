@@ -759,6 +759,31 @@ fn duplicate_copies_the_database_its_files_and_details() {
 }
 
 #[test]
+fn a_failed_copy_of_the_files_leaves_no_half_made_duplicate() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new(&[], false);
+    let db = env
+        .rt
+        .create_database(&new_db("Sales demo", &["sale"]))
+        .unwrap();
+    let files = env.rt.data_dir().join("filestore").join(&db.name);
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("unreadable"), "x").unwrap();
+    fs::set_permissions(files.join("unreadable"), fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = env.rt.duplicate_database(&db.name, "Sales demo (copy)");
+    fs::set_permissions(files.join("unreadable"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(result.is_err());
+    let names: Vec<String> = env.rt.databases().unwrap();
+    assert_eq!(names, vec![db.name.clone()], "the copy is dropped again");
+    let filestores: Vec<_> = fs::read_dir(env.rt.data_dir().join("filestore"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(filestores, vec![std::ffi::OsString::from(&db.name)]);
+}
+
+#[test]
 fn reset_rebuilds_a_fresh_database_with_the_same_apps() {
     let env = Env::new(&[], false);
     let db = env

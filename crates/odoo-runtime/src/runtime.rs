@@ -433,6 +433,9 @@ impl Runtime {
 
     /// Drop one of the runtime's databases and its files, and forget it.
     pub fn delete_database(&self, name: &str) -> Result<()> {
+        // Never while the version's setup (create, reset, install) works on it.
+        let version = self.database_version(name);
+        let _setup = self.setup_lock(&version)?;
         self.drop_database(name)?;
         self.forget(name)
     }

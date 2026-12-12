@@ -226,11 +226,6 @@ impl Runtime {
             ],
         )
         .context("Could not copy the database.")?;
-        let files = self.data_dir().join("filestore");
-        if files.join(name).is_dir() {
-            copy_dir(&files.join(name), &files.join(&copy))
-                .context("Could not copy the database's files.")?;
-        }
         let info = DatabaseInfo {
             name: copy.clone(),
             label: label.into(),
@@ -239,10 +234,22 @@ impl Runtime {
             last_used: now_ms(),
             ..source
         };
-        self.edit_catalog(|c| {
-            c.insert(copy, info.clone());
-            Ok(())
-        })?;
+        let finish = || -> Result<()> {
+            let files = self.data_dir().join("filestore");
+            if files.join(name).is_dir() {
+                copy_dir(&files.join(name), &files.join(&copy))
+                    .context("Could not copy the database's files.")?;
+            }
+            self.edit_catalog(|c| {
+                c.insert(copy.clone(), info.clone());
+                Ok(())
+            })
+        };
+        if let Err(e) = finish() {
+            // A half-made copy would later be listed as a database of its own.
+            let _ = self.drop_database(&copy);
+            return Err(e);
+        }
         Ok(info)
     }
 
@@ -667,6 +674,14 @@ impl Runtime {
 
     fn catalog_path(&self) -> PathBuf {
         self.state_dir().join(CATALOG)
+    }
+
+    /// The database's Odoo version: as recorded, else as its name says ("" when
+    /// neither knows).
+    pub(super) fn database_version(&self, name: &str) -> String {
+        self.load_catalog()
+            .get(name)
+            .map_or_else(|| version_from_name(name), |info| info.version.clone())
     }
 
     /// Database name -> its Odoo version, for every database the app knows.
