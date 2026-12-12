@@ -214,7 +214,12 @@ impl Workspace {
             .filter_map(Result::ok)
             .any(|e| e.path().join(META).is_file());
         if others {
-            let _ = fs::remove_file(dir.join(PINNED));
+            match fs::remove_file(dir.join(PINNED)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(e).context("unpinning the project");
+                }
+                _ => {}
+            }
             write_atomic(&dir.join(REMOVED), b"")
         } else {
             fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))

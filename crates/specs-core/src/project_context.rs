@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +114,9 @@ struct FolderSetting {
 pub struct Addons {
     pub folders: Vec<PathBuf>,
     pub modules: Vec<String>,
+    /// Linked modules whose copy could not be brought up to date; their last copy
+    /// is used.
+    pub problems: Vec<String>,
 }
 
 /// The project's context folder (created on first use).
@@ -288,6 +291,7 @@ pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
     let root = dir(ws, project)?;
     let linked = root.join(ADDONS);
     let mut modules = Vec::new();
+    let mut problems = Vec::new();
     for f in settings(&root).module_folders {
         for module in find_modules(Path::new(&f.path), 3) {
             let Some(name) = module.file_name().map(|n| n.to_string_lossy().into_owned()) else {
@@ -296,14 +300,22 @@ pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
             if f.left_out.contains(&name) || modules.contains(&name) {
                 continue;
             }
-            sync_module(&module, &linked.join(&name))?;
+            let copy = linked.join(&name);
+            if let Err(e) = sync_module(&module, &copy) {
+                problems.push(format!("{name} could not be copied again: {e:#}"));
+                if !copy.is_dir() {
+                    continue;
+                }
+            }
             modules.push(name);
         }
     }
     if let Ok(entries) = fs::read_dir(&linked) {
         for e in entries.flatten() {
             if !modules.contains(&e.file_name().to_string_lossy().into_owned()) {
-                let _ = fs::remove_dir_all(e.path());
+                if let Err(e) = remove_dir(&e.path()) {
+                    problems.push(format!("{e:#}"));
+                }
             }
         }
     }
@@ -316,41 +328,82 @@ pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
         folders.push(modules_dir(ws, project)?);
         modules.extend(uploaded.into_iter().map(|m| m.name));
     }
-    Ok(Addons { folders, modules })
+    Ok(Addons {
+        folders,
+        modules,
+        problems,
+    })
 }
 
-/// Copy a module again only when one of its files changed since the last copy.
+/// Copy a module again only when one of its files was added, removed or changed
+/// since the last copy. The old copy stays until the new one is complete.
 fn sync_module(from: &Path, to: &Path) -> Result<()> {
-    fn newest(dir: &Path) -> u128 {
-        fs::read_dir(dir)
-            .map(|r| {
-                r.flatten()
-                    .map(|e| {
-                        let p = e.path();
-                        if p.is_dir() {
-                            newest(&p)
-                        } else {
-                            e.metadata()
-                                .and_then(|m| m.modified())
-                                .ok()
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map_or(0, |d| d.as_nanos())
-                        }
-                    })
-                    .max()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0)
-    }
     const STAMP: &str = ".synced";
-    let stamp = newest(from).to_string();
+    let stamp = fingerprint(from)?;
     if fs::read_to_string(to.join(STAMP)).is_ok_and(|s| s == stamp) {
         return Ok(());
     }
-    let _ = fs::remove_dir_all(to);
-    copy_module(from, to)?;
-    fs::write(to.join(STAMP), stamp)?;
-    Ok(())
+    let staged = stage_dir(to)?;
+    copy_module(from, staged.path())?;
+    fs::write(staged.path().join(STAMP), stamp)?;
+    replace_dir(staged, to)
+}
+
+/// A hash of every file's path, size and modification time under `dir`.
+fn fingerprint(dir: &Path) -> Result<String> {
+    use std::hash::{Hash, Hasher};
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(PathBuf, u64, u128)>) -> Result<()> {
+        for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+            let entry = entry?;
+            let path = entry.path();
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                walk(&path, base, out)?;
+            } else {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                let relative = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                out.push((relative, meta.len(), modified));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files)?;
+    files.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut hasher);
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// An empty hidden folder next to `target`, deleted unless [`replace_dir`] moves it
+/// in place: on the same disk, so the move is a rename.
+fn stage_dir(target: &Path) -> Result<tempfile::TempDir> {
+    let parent = target.parent().context("no parent folder")?;
+    fs::create_dir_all(parent)?;
+    tempfile::Builder::new()
+        .prefix(".tmp-")
+        .tempdir_in(parent)
+        .with_context(|| format!("creating a folder in {}", parent.display()))
+}
+
+fn replace_dir(staged: tempfile::TempDir, target: &Path) -> Result<()> {
+    remove_dir(target)?;
+    let staged = staged.keep();
+    fs::rename(&staged, target).with_context(|| format!("replacing {}", target.display()))
+}
+
+/// Remove a folder; one already gone is fine.
+fn remove_dir(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("deleting {}", dir.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The database a session of the project should take its screenshots on: the
@@ -415,7 +468,8 @@ pub fn install(
     runtime: &odoo_runtime::runtime::Runtime,
 ) -> Result<()> {
     let addons = addons(ws, project)?;
-    let mut errors = vec![];
+    // Installed from the last good copy, but the person should know it is old.
+    let mut errors = addons.problems.clone();
     for db in read(ws, project)?.databases {
         let done = runtime
             .set_extra_addons(&db, &addons.folders)
@@ -495,6 +549,8 @@ fn import(
     path: &Path,
     kind: ModuleSource,
 ) -> Result<Vec<ContextModule>> {
+    // The unzipped files are the client's: kept inside the project and removed
+    // whatever happens.
     let unpacked;
     let source = if path.is_file() {
         ensure!(
@@ -502,29 +558,27 @@ fn import(
                 .is_some_and(|e| e.eq_ignore_ascii_case("zip")),
             "Choose a Studio export (.zip) or a folder of modules."
         );
-        unpacked = tempdir()?;
+        unpacked = stage_dir(&dir(ws, project)?.join("unzip"))?;
         let ok = Command::new("unzip")
             .args([
                 "-qo".as_ref(),
                 path.as_os_str(),
                 "-d".as_ref(),
-                unpacked.as_os_str(),
+                unpacked.path().as_os_str(),
             ])
             .status()
             .context("Could not open the zip (is unzip installed?).")?
             .success();
         ensure!(ok, "Could not open the zip.");
-        unpacked
+        unpacked.path().to_path_buf()
     } else {
         path.to_path_buf()
     };
     let found = find_modules(&source, 3);
-    if found.is_empty() {
-        if path.is_file() {
-            let _ = fs::remove_dir_all(&source);
-        }
-        bail!("No Odoo module there: a module is a folder with a __manifest__.py.");
-    }
+    ensure!(
+        !found.is_empty(),
+        "No Odoo module there: a module is a folder with a __manifest__.py."
+    );
     let target_root = modules_dir(ws, project)?;
     let mut imported = Vec::new();
     for module in found {
@@ -534,19 +588,21 @@ fn import(
             .to_string_lossy()
             .into_owned();
         let target = target_root.join(&name);
-        let _ = fs::remove_dir_all(&target);
-        let removed = copy_module(&module, &target)?;
+        let staged = stage_dir(&target)?;
+        let removed =
+            copy_module(&module, staged.path()).with_context(|| format!("copying {name}"))?;
         let info = ContextModule {
             name,
             source: kind,
             removed_records: removed,
             path: (kind == ModuleSource::Module).then(|| module.display().to_string()),
         };
-        write_atomic(&target.join(INFO), serde_json::to_string(&info)?.as_bytes())?;
+        write_atomic(
+            &staged.path().join(INFO),
+            serde_json::to_string(&info)?.as_bytes(),
+        )?;
+        replace_dir(staged, &target)?;
         imported.push(info);
-    }
-    if path.is_file() {
-        let _ = fs::remove_dir_all(&source);
     }
     imported.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(imported)
@@ -641,12 +697,6 @@ fn plain_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-fn tempdir() -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("odoo-specs-import-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
 /// Module folders under `dir` (a folder with a __manifest__.py), not looking
 /// inside a module or into hidden folders.
 fn find_modules(dir: &Path, depth: u32) -> Vec<PathBuf> {
@@ -725,7 +775,8 @@ fn copy_module(from: &Path, to: &Path) -> Result<u32> {
             }
             removed += copy_module(&path, &target)?;
         } else if lower.ends_with(".xml") {
-            let text = fs::read_to_string(&path).unwrap_or_default();
+            let text = fs::read_to_string(&path)
+                .with_context(|| format!("reading {} as text", path.display()))?;
             let (clean, n) = without_business_records(&text);
             removed += n;
             fs::write(&target, clean)?;

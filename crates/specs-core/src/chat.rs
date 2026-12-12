@@ -93,19 +93,31 @@ pub async fn send_message(
     // The AI is told where the client's Odoo runs with every message, so a change
     // of hosting during a session reaches it; the chat keeps only what was typed.
     // The assistant reads the client's linked modules from up-to-date copies.
+    let mut warnings = Vec::new();
     if !project.trim().is_empty() {
-        let _ = crate::project_context::addons(workspace, project);
+        match crate::project_context::addons(workspace, project) {
+            Ok(addons) => warnings.extend(
+                addons
+                    .problems
+                    .into_iter()
+                    .map(|p| format!("The client's modules may be out of date: {p}")),
+            ),
+            Err(e) => warnings.push(format!("The client's modules could not be updated: {e:#}")),
+        }
         if let Some(dir) = &claude.runtime_dir {
             let runtime = odoo_runtime::runtime::Runtime::for_app(
                 dir.clone(),
                 odoo_runtime::runtime::Tools::default(),
             );
-            let _ = crate::project_context::use_project_database(
+            if let Err(e) = crate::project_context::use_project_database(
                 workspace, project, session_id, &runtime,
-            );
+            ) {
+                warnings.push(format!(
+                    "The project's database could not be chosen for this session: {e:#}"
+                ));
+            }
         }
     }
-    let mut warnings = Vec::new();
     let context = match crate::project_context::prompt(workspace, project) {
         Ok(context) => context,
         Err(e) => {
