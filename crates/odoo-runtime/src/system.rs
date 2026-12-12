@@ -101,8 +101,8 @@ pub struct SystemReport {
     pub ready: bool,
 }
 
-/// One step of the fix script.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One step of the fix script, in the order the script runs them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fix {
     /// `apt-get install` these Ubuntu packages.
     Packages(Vec<&'static str>),
@@ -283,36 +283,51 @@ pub fn report(p: &SystemProbe) -> SystemReport {
     }
 }
 
-/// The steps that fix what is missing, in order; empty when nothing is.
+impl Cause {
+    /// What the app does about it; nothing when only the person can fix it.
+    pub fn fixes(self) -> Vec<Fix> {
+        match self {
+            Cause::PostgresMissing => vec![
+                Fix::Packages(vec!["postgresql"]),
+                Fix::StartPostgres,
+                Fix::CreateUser,
+            ],
+            Cause::PostgresNoCluster | Cause::PostgresStopped => {
+                vec![Fix::StartPostgres, Fix::CreateUser]
+            }
+            Cause::PostgresPortTaken => vec![],
+            Cause::PostgresNoRole | Cause::PostgresNoAccess => vec![Fix::CreateUser],
+            Cause::PythonMissing | Cause::PythonTooOld => {
+                vec![Fix::Packages(vec!["python3", "python3-venv"])]
+            }
+            Cause::PythonNoVenv => vec![Fix::Packages(vec!["python3-venv"])],
+            Cause::GitMissing => vec![Fix::Packages(vec!["git"])],
+            Cause::PdfToolsMissing => vec![Fix::Packages(vec!["poppler-utils"])],
+            Cause::ChromeMissing => vec![Fix::Chrome],
+        }
+    }
+}
+
+/// The steps that fix what the report says is wrong, in the order the script runs
+/// them (packages first, in one install); empty when nothing is to do.
 pub fn plan(p: &SystemProbe) -> Vec<Fix> {
     let mut packages = Vec::new();
-    if !p.postgres_installed {
-        packages.push("postgresql");
-    }
-    if p.python.is_none_or(|v| v < MIN_PYTHON) {
-        packages.push("python3");
-    }
-    if !p.python_venv || p.python.is_none() {
-        packages.push("python3-venv");
-    }
-    if !p.git {
-        packages.push("git");
-    }
-    if !p.pdf_tools {
-        packages.push("poppler-utils");
-    }
     let mut fixes = Vec::new();
+    for fix in report(p)
+        .requirements
+        .iter()
+        .filter_map(|r| r.cause)
+        .flat_map(Cause::fixes)
+    {
+        match fix {
+            Fix::Packages(names) => packages.extend(names),
+            other if !fixes.contains(&other) => fixes.push(other),
+            _ => {}
+        }
+    }
+    fixes.sort();
     if !packages.is_empty() {
-        fixes.push(Fix::Packages(packages));
-    }
-    if !p.chrome {
-        fixes.push(Fix::Chrome);
-    }
-    if !p.postgres_installed || !p.postgres_cluster || !p.postgres_running {
-        fixes.push(Fix::StartPostgres);
-    }
-    if !p.postgres_user {
-        fixes.push(Fix::CreateUser);
+        fixes.insert(0, Fix::Packages(packages));
     }
     fixes
 }
@@ -683,6 +698,25 @@ mod tests {
         });
         assert_eq!(no_access.cause, Some(Cause::PostgresNoAccess));
         assert!(!no_access.help.is_empty());
+    }
+
+    #[test]
+    fn the_plan_fixes_only_what_the_report_says_the_app_fixes() {
+        // A taken port is for the person to free: starting PostgreSQL cannot help.
+        let taken = SystemProbe {
+            postgres_running: false,
+            postgres_user: false,
+            postgres_port_taken: true,
+            ..all_good()
+        };
+        assert_eq!(plan(&taken), []);
+        for p in [SystemProbe::default(), taken, all_good()] {
+            let automatic = report(&p)
+                .requirements
+                .iter()
+                .any(|r| r.fix == Some(FixKind::Automatic));
+            assert_eq!(automatic, !plan(&p).is_empty(), "{p:?}");
+        }
     }
 
     #[test]
