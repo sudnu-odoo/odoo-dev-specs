@@ -53,6 +53,29 @@ fn a_spreadsheet_becomes_text_per_sheet() {
         "{text}"
     );
     assert!(!text.contains("buyer@client.com"), "{text}");
+    assert!(a.removed > 0, "the removed count reaches the person");
+}
+
+#[test]
+fn data_exports_in_code_formats_are_redacted() {
+    let d = tempfile::tempdir().unwrap();
+    for (name, body) in [
+        (
+            "dump.sql",
+            "INSERT INTO res_partner VALUES ('boss@client.com', '+32 475 12 34 56');\n",
+        ),
+        (
+            "partners.xml",
+            "<record><field name=\"email\">boss@client.com</field></record>\n",
+        ),
+        ("data.yml", "email: boss@client.com\n"),
+    ] {
+        let file = d.path().join(name);
+        fs::write(&file, body).unwrap();
+        let (a, text) = attach_here(d.path(), &file);
+        assert!(!text.contains("boss@client.com"), "{name}: {text}");
+        assert!(a.removed > 0, "{name}");
+    }
 }
 
 #[test]

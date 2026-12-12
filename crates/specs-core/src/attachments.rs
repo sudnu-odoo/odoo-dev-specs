@@ -149,8 +149,9 @@ picture can be used; ask the person what its fields are.\n",
     })
 }
 
-/// A spreadsheet as text: each sheet as comma-separated lines, personal data removed.
-pub(crate) fn spreadsheet_text(path: &Path, name: &str, keep_amounts: bool) -> Result<String> {
+/// A spreadsheet as text: each sheet as comma-separated lines, personal data
+/// removed, with how many items were removed.
+fn spreadsheet_text(path: &Path, name: &str, keep_amounts: bool) -> Result<(String, u32)> {
     use calamine::{open_workbook_auto, Data, Reader};
     let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
     let mut md = format!(
@@ -158,6 +159,7 @@ pub(crate) fn spreadsheet_text(path: &Path, name: &str, keep_amounts: bool) -> R
 Personal data the app recognised is replaced by [email], [phone], [amount], [tax id], \
 [bank account] or [number].\n"
     );
+    let mut removed = 0;
     for sheet in book.sheet_names() {
         let Ok(range) = book.worksheet_range(&sheet) else {
             continue;
@@ -174,20 +176,21 @@ Personal data the app recognised is replaced by [email], [phone], [amount], [tax
                     .join(",")
             })
             .collect();
-        let (clean, _) = redact_with(&lines.join("\n"), keep_amounts);
+        let (clean, n) = redact_with(&lines.join("\n"), keep_amounts);
+        removed += n;
         md.push_str(&format!(
             "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
             clean.trim_end()
         ));
     }
-    Ok(md)
+    Ok((md, removed))
 }
 
-/// Files kept as they are: code and markup (no personal data to look for, and
-/// redacting numbers would change the code).
-const CODE: [&str; 20] = [
-    "py", "js", "ts", "tsx", "jsx", "xml", "html", "htm", "css", "scss", "sql", "rs", "java", "sh",
-    "yml", "yaml", "po", "pot", "svg", "toml",
+/// Files kept as they are: source code (no personal data to look for, and
+/// redacting numbers would change the code). Formats that often carry exported
+/// records (xml, html, sql, yml, po) are not here: they are redacted like text.
+const CODE: [&str; 12] = [
+    "py", "js", "ts", "tsx", "jsx", "css", "scss", "rs", "java", "sh", "svg", "toml",
 ];
 /// Pictures the assistant can look at.
 const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -259,7 +262,8 @@ fn attach_with(
     let safe_name = name.replace(['/', '\\'], "_");
 
     if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "xlsb" | "ods") {
-        return plain(spreadsheet_text(file, &name, keep_amounts)?, 0);
+        let (text, removed) = spreadsheet_text(file, &name, keep_amounts)?;
+        return plain(text, removed);
     }
     if let Some(text) = office_text(file, &ext) {
         let (clean, removed) = redact_with(&text, keep_amounts);
