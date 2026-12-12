@@ -122,6 +122,10 @@ if [ -n "$init" ]; then
   prev=""; for a in "$@"; do [ "$prev" = "-i" ] && echo "$a" | tr ',' '\n' >> '{d}/modules-'"$db"; prev="$a"; done
   exit 0
 fi
+if [ -f '{d}/crash' ]; then
+  # A worker left in the server's process group, then the server dies.
+  sleep 60 & echo $! > '{d}/worker.pid'; exit 3
+fi
 exec /usr/bin/python3 -m http.server "$port" --bind 127.0.0.1"#,
                 d = d.display()
             ),
@@ -522,6 +526,26 @@ fn an_unreadable_server_list_is_reported_not_overwritten() {
         "{ not json"
     );
     fs::remove_file(state.join("servers.json")).unwrap();
+}
+
+#[test]
+fn a_server_that_dies_while_starting_leaves_no_entry_and_no_process() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    fs::write(env.dir.path().join("crash"), "").unwrap();
+    let err = env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .unwrap_err();
+    assert!(err.to_string().contains("stopped while starting"), "{err}");
+    let state = env.dir.path().join("runtime/state/servers.json");
+    let servers = fs::read_to_string(state).unwrap_or_default();
+    assert!(!servers.contains("specs_19_0_base_demo"), "{servers}");
+    let worker = fs::read_to_string(env.dir.path().join("worker.pid")).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !Path::new(&format!("/proc/{}", worker.trim())).exists(),
+        "the worker of the failed server still runs"
+    );
 }
 
 #[test]

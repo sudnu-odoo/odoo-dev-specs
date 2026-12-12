@@ -444,12 +444,17 @@ impl Runtime {
             return Ok(running);
         }
         // Another process may be starting the same server: wait, then look again.
-        let _setup = self.setup_lock(version)?;
+        let setup = self.setup_lock(version)?;
         if let Some(running) = self.already_running(database) {
             return Ok(running);
         }
-        // Fail before starting anything when the server list cannot be read.
-        self.load_state()?;
+        if let Some(entry) = self.load_state()?.servers.get(database).cloned() {
+            if is_alive(entry.pid) {
+                // Recorded by a start still in progress: wait for it, not the lock.
+                drop(setup);
+                return self.wait_until_answering(database, &entry, || Ok(is_alive(entry.pid)));
+            }
+        }
         let python = self.ensure_venv(version)?;
         let port = free_port()?;
         let mut args = self.odoo_args(version, database, self.runs_enterprise(database));
@@ -457,7 +462,7 @@ impl Runtime {
 
         fs::create_dir_all(self.state_dir())?;
         let log = fs::File::create(self.log_file(database)).context("creating the server log")?;
-        let mut child = isolated(&python)
+        let child = isolated(&python)
             .args(&args)
             .stdin(Stdio::null())
             .stdout(log.try_clone()?)
@@ -466,19 +471,38 @@ impl Runtime {
             .process_group(0)
             .spawn()
             .with_context(|| format!("Could not start Odoo {version}."))?;
-        let pid = child.id();
+        let mut starting = Starting {
+            runtime: self,
+            database,
+            child: Some(child),
+        };
+        let entry = ServerEntry {
+            port,
+            pid: starting.pid(),
+        };
         self.edit_state(|s| {
-            s.servers.insert(database.into(), ServerEntry { port, pid });
+            s.servers.insert(database.into(), entry.clone());
             Ok(())
         })?;
+        // Recorded: others now wait for this server instead of the version's lock.
+        drop(setup);
+        let running = self.wait_until_answering(database, &entry, || starting.alive())?;
+        starting.succeeded();
+        Ok(running)
+    }
 
+    /// Wait until the recorded server answers; fails when `alive` says it died or
+    /// after `START_TIMEOUT`.
+    fn wait_until_answering(
+        &self,
+        database: &str,
+        entry: &ServerEntry,
+        mut alive: impl FnMut() -> Result<bool>,
+    ) -> Result<Running> {
         let started = Instant::now();
-        while !answers(port) {
-            if let Some(status) = child.try_wait()? {
-                bail!(
-                    "Odoo stopped while starting ({status}):\n{}",
-                    self.log_tail(database)
-                );
+        while !answers(entry.port) {
+            if !alive()? {
+                bail!("Odoo stopped while starting:\n{}", self.log_tail(database));
             }
             if started.elapsed() > START_TIMEOUT {
                 bail!(
@@ -491,7 +515,7 @@ impl Runtime {
         }
         Ok(Running {
             database: database.into(),
-            port,
+            port: entry.port,
         })
     }
 
@@ -649,6 +673,54 @@ fn tail(text: &str) -> String {
         .nth(OUTPUT_TAIL - 1)
         .map_or(0, |(i, _)| i);
     text[start..].to_string()
+}
+
+/// A server spawned but not answering yet. Unless it `succeeded`, dropping it
+/// kills its process group and removes its entry, so a failed or abandoned
+/// start leaves neither a process nor a record behind.
+struct Starting<'a> {
+    runtime: &'a Runtime,
+    database: &'a str,
+    child: Option<std::process::Child>,
+}
+
+impl Starting<'_> {
+    fn pid(&self) -> u32 {
+        self.child.as_ref().map_or(0, std::process::Child::id)
+    }
+
+    fn alive(&mut self) -> Result<bool> {
+        Ok(match self.child.as_mut() {
+            Some(child) => child.try_wait()?.is_none(),
+            None => false,
+        })
+    }
+
+    fn succeeded(mut self) {
+        self.child = None;
+    }
+}
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let pid = child.id();
+        if let Ok(group) = libc::pid_t::try_from(pid) {
+            // SAFETY: only sends a signal to the process group we created.
+            unsafe {
+                libc::killpg(group, libc::SIGKILL);
+            }
+        }
+        let _ = child.wait();
+        let _ = self.runtime.edit_state(|s| {
+            if s.servers.get(self.database).is_some_and(|e| e.pid == pid) {
+                s.servers.remove(self.database);
+            }
+            Ok(())
+        });
+    }
 }
 
 fn is_alive(pid: u32) -> bool {
