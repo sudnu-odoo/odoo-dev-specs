@@ -2,6 +2,7 @@
 //! servers run with `odoo-bin` directly, plus the first-run environment check.
 
 pub mod doctor;
+pub mod process;
 pub mod runtime;
 pub mod setup;
 pub mod system;

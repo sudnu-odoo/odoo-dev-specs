@@ -6,8 +6,10 @@
 //! installed but stopped, or running without a database user for this person.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::process::run_with_timeout;
 
 use serde::Serialize;
 
@@ -440,36 +442,11 @@ pub fn script(fixes: &[Fix], user: &str) -> String {
 
 // --- Probing the real machine ---------------------------------------------------
 
+/// A stuck program (e.g. a server that never answers) must not hang the check.
+const PROBE_LIMIT: Duration = Duration::from_secs(10);
+
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    // A stuck program (e.g. a server that never answers) must not hang the check.
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_secs(10) => {
-                std::thread::sleep(Duration::from_millis(30))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let out = child.wait_with_output().ok()?;
-    out.status.success().then(|| {
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    })
+    run_err(program, args).ok()
 }
 
 fn on_path(program: &str) -> bool {
@@ -541,11 +518,9 @@ fn has_cluster_config() -> bool {
 
 /// Like `run`, but says what the program printed when it failed.
 fn run_err(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = run_with_timeout(Command::new(program).args(args), PROBE_LIMIT)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{program} did not answer within {}s", PROBE_LIMIT.as_secs()))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
