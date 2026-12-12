@@ -22,6 +22,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use odoo_runtime::version::OdooVersion;
+
 use crate::fsutil::write_atomic;
 use crate::transcript::TranscriptEntry;
 
@@ -348,10 +350,7 @@ impl Workspace {
 
     pub fn set_version(&self, id: &str, version: Option<&str>) -> Result<SessionMeta> {
         if let Some(v) = version {
-            ensure!(
-                valid_version(v),
-                "\"{v}\" is not an Odoo version (like 19.0 or saas-19.2)."
-            );
+            v.parse::<OdooVersion>()?;
         }
         self.update_meta(id, |m| m.version = version.map(String::from))
     }
@@ -459,17 +458,6 @@ fn validate_title(title: &str) -> Result<String> {
     let title = title.trim();
     ensure!(!title.is_empty(), "The title cannot be empty.");
     Ok(title.to_string())
-}
-
-/// "19.0" or "saas-19.2".
-fn valid_version(v: &str) -> bool {
-    let number = v.strip_prefix("saas-").unwrap_or(v);
-    number.split_once('.').is_some_and(|(major, minor)| {
-        !major.is_empty()
-            && !minor.is_empty()
-            && major.chars().all(|c| c.is_ascii_digit())
-            && minor.chars().all(|c| c.is_ascii_digit())
-    })
 }
 
 fn read_meta(dir: &Path) -> Result<SessionMeta> {

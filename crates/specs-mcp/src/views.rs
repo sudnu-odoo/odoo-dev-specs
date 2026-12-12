@@ -235,11 +235,9 @@ impl Rpc {
 /// The form and list of `model` as Odoo shows them to admin, plus what its views
 /// keep for some users or behind a setting, as one catalog.
 pub fn read(rpc: &Rpc, model: &str, version: &str) -> anyhow::Result<String> {
-    let list = if version.starts_with("17") {
-        "tree"
-    } else {
-        "list"
-    };
+    let list = version
+        .parse::<odoo_runtime::version::OdooVersion>()
+        .map_or("list", |v| v.list_view_type());
     let mut views = rpc.execute(
         model,
         "get_views",

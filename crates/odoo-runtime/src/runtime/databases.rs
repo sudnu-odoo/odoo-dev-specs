@@ -5,7 +5,6 @@
 //! A database is only ever made fresh or copied from another local one: there is no
 //! way in to restore a client's backup, so customer data never reaches the assistant.
 
-use super::sources::version_from_latest;
 use super::*;
 
 const CATALOG: &str = "databases.json";
@@ -495,9 +494,9 @@ impl Runtime {
                 "SELECT latest_version FROM ir_module_module WHERE name = 'base'",
             )
             .ok()
-            .and_then(|rows| version_from_latest(rows.first()?))
+            .and_then(|rows| OdooVersion::from_module_version(rows.first()?))
         {
-            info.version = version;
+            info.version = version.to_string();
         }
         if let Ok(apps) = self.installed_apps(name) {
             if !apps.is_empty() {

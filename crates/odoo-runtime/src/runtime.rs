@@ -25,14 +25,15 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::setup::adjust_requirements;
+pub use crate::version::OdooVersion;
 
 mod databases;
 mod sources;
 mod ssh;
 pub use databases::{session_database, set_session_database, DatabaseInfo, NewDatabase};
 pub use sources::{
-    release_version, version_from_latest, BrokenSource, Edition, FoundSource, GithubAccess,
-    NoAccess, SourceState, VersionInfo, ENTERPRISE_GIT_URL,
+    release_version, BrokenSource, Edition, FoundSource, GithubAccess, NoAccess, SourceState,
+    VersionInfo, ENTERPRISE_GIT_URL,
 };
 
 /// Odoo's community repository, over SSH with the app's own key (Odoo's repositories
@@ -117,12 +118,7 @@ pub fn demo_flags(version: &str, demo_data: bool) -> Vec<String> {
     if !demo_data {
         return vec!["--without-demo=all".into()];
     }
-    let major: u32 = version
-        .trim_start_matches("saas-")
-        .split('.')
-        .next()
-        .and_then(|m| m.parse().ok())
-        .unwrap_or(0);
+    let major = version.parse::<OdooVersion>().map_or(0, OdooVersion::major);
     if major >= 19 {
         vec!["--with-demo".into()]
     } else {
@@ -241,15 +237,7 @@ fn fnv1a(text: &str) -> u64 {
 
 /// An Odoo version as a branch name: `17.0`, `18.0`, `19.0`, `saas-18.2`…
 fn validate_version(version: &str) -> Result<()> {
-    let number = version.strip_prefix("saas-").unwrap_or(version);
-    let ok = number.split_once('.').is_some_and(|(major, minor)| {
-        !major.is_empty()
-            && !minor.is_empty()
-            && major.chars().all(|c| c.is_ascii_digit())
-            && minor.chars().all(|c| c.is_ascii_digit())
-    });
-    ensure!(ok, "\"{version}\" is not an Odoo version (use e.g. 19.0).");
-    Ok(())
+    version.parse::<OdooVersion>().map(|_| ())
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -899,24 +887,6 @@ mod tests {
         assert!(demo_flags("17.0", true).is_empty());
         for v in ["17.0", "18.0", "19.0"] {
             assert_eq!(demo_flags(v, false), ["--without-demo=all"]);
-        }
-    }
-
-    #[test]
-    fn versions_must_look_like_odoo_branches() {
-        for ok in ["17.0", "19.0", "saas-18.2"] {
-            assert!(validate_version(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "",
-            "19",
-            "19.",
-            "v19.0",
-            "--upload-pack=x",
-            "19.0;x",
-            "../19.0",
-        ] {
-            assert!(validate_version(bad).is_err(), "{bad}");
         }
     }
 }

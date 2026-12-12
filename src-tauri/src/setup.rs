@@ -12,6 +12,7 @@ use odoo_runtime::runtime::{
     BrokenSource, Edition, FoundSource, NoAccess, Runtime as OdooRuntime, SourceState, VersionInfo,
 };
 use odoo_runtime::system::{self, SystemProbe, SystemReport};
+use odoo_runtime::version::OdooVersion;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
@@ -575,7 +576,10 @@ pub async fn odoo_published_versions(
     blocking(move || {
         let available = odoo.available_versions().map_err(user_error)?;
         Ok(PublishedVersions {
-            latest_saas: available.iter().find(|v| v.starts_with("saas-")).cloned(),
+            latest_saas: available
+                .iter()
+                .find(|v| v.parse::<OdooVersion>().is_ok_and(OdooVersion::is_saas))
+                .cloned(),
             available,
         })
     })

@@ -89,27 +89,12 @@ pub struct VersionInfo {
     pub python_ready: bool,
 }
 
-/// A database's version from its `base` module ("19.0.1.3" -> "19.0",
-/// "saas~19.2.1.3" -> "saas-19.2"), as odev reads it.
-pub fn version_from_latest(latest: &str) -> Option<String> {
-    let latest = latest.trim().replace("saas~", "saas-");
-    let mut parts = latest.split('.');
-    let (major, minor) = (parts.next()?, parts.next()?);
-    let numeric = major.trim_start_matches("saas-");
-    (!numeric.is_empty()
-        && numeric.chars().all(|c| c.is_ascii_digit())
-        && !minor.is_empty()
-        && minor.chars().all(|c| c.is_ascii_digit()))
-    .then(|| format!("{major}.{minor}"))
-}
-
-/// Sort key of a branch: "saas-19.2" -> (19, 2), "19.0" -> (19, 0).
-fn version_key(branch: &str) -> Option<(u32, u32)> {
-    let (major, minor) = branch.trim_start_matches("saas-").split_once('.')?;
-    let key = (major.parse().ok()?, minor.parse().ok()?);
-    let stable = !branch.starts_with("saas-") && key.1 == 0;
-    let saas = branch.starts_with("saas-") && key.1 > 0;
-    (stable || saas).then_some(key)
+/// A branch Odoo publishes ("19.0", "saas-19.2"), for sorting newest first.
+fn release_branch(branch: &str) -> Option<OdooVersion> {
+    branch
+        .parse::<OdooVersion>()
+        .ok()
+        .filter(|v| v.is_release_branch())
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -512,22 +497,22 @@ impl Runtime {
         let out = self
             .git_timed(&["ls-remote", "--heads", self.git_url(Edition::Community)])
             .context("Could not get the list of Odoo versions from GitHub.")?;
-        let mut versions: Vec<(String, (u32, u32))> = out
+        let mut versions: Vec<OdooVersion> = out
             .lines()
             .filter_map(|l| l.split_whitespace().nth(1)?.strip_prefix("refs/heads/"))
-            .filter_map(|b| Some((b.to_string(), version_key(b)?)))
-            .filter(|(_, k)| k.0 >= OLDEST_MAJOR)
+            .filter_map(release_branch)
+            .filter(|v| v.major() >= OLDEST_MAJOR)
             .collect();
-        versions.sort_by_key(|v| std::cmp::Reverse(v.1));
+        versions.sort_by_key(|v| std::cmp::Reverse(*v));
         versions.dedup();
-        Ok(versions.into_iter().map(|(v, _)| v).collect())
+        Ok(versions.iter().map(ToString::to_string).collect())
     }
 
     /// The version Odoo Online runs: the newest SaaS release.
     pub fn latest_saas(&self) -> Result<String> {
         self.available_versions()?
             .into_iter()
-            .find(|v| v.starts_with("saas-"))
+            .find(|v| v.parse::<OdooVersion>().is_ok_and(OdooVersion::is_saas))
             .context("Odoo publishes no SaaS version right now.")
     }
 
@@ -644,7 +629,7 @@ impl Runtime {
                 else {
                     continue;
                 };
-                if version_key(&source.version).is_none_or(|k| k.0 < OLDEST_MAJOR)
+                if release_branch(&source.version).is_none_or(|v| v.major() < OLDEST_MAJOR)
                     || found.iter().any(|f| f.version == source.version)
                 {
                     continue;
@@ -652,7 +637,7 @@ impl Runtime {
                 found.push(source);
             }
         }
-        found.sort_by_key(|f| std::cmp::Reverse(version_key(&f.version)));
+        found.sort_by_key(|f| std::cmp::Reverse(release_branch(&f.version)));
         found
     }
 
@@ -848,7 +833,7 @@ impl Runtime {
                 )
             })
             .collect();
-        list.sort_by_key(|v| std::cmp::Reverse(version_key(&v.version)));
+        list.sort_by_key(|v| std::cmp::Reverse(release_branch(&v.version)));
         list
     }
 

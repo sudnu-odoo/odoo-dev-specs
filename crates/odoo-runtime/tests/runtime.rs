@@ -1341,13 +1341,11 @@ fn removing_a_version_frees_its_files_but_keeps_linked_folders() {
 
 #[test]
 fn a_database_says_its_own_version() {
-    use odoo_runtime::runtime::version_from_latest;
-    assert_eq!(version_from_latest("19.0.1.3").as_deref(), Some("19.0"));
-    assert_eq!(
-        version_from_latest("saas~19.2.1.3").as_deref(),
-        Some("saas-19.2")
-    );
-    assert_eq!(version_from_latest("nonsense"), None);
+    use odoo_runtime::version::OdooVersion;
+    let read = |text| OdooVersion::from_module_version(text).map(|v| v.to_string());
+    assert_eq!(read("19.0.1.3").as_deref(), Some("19.0"));
+    assert_eq!(read("saas~19.2.1.3").as_deref(), Some("saas-19.2"));
+    assert_eq!(read("nonsense"), None);
 }
 
 #[test]
