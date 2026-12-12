@@ -245,15 +245,18 @@ impl Runtime {
     /// A version's size, measured again at most every 10 minutes or after it changed.
     fn remembered_size(&self, version: &str, measure: impl FnOnce() -> u64) -> u64 {
         const FRESH: Duration = Duration::from_secs(600);
-        let mut sizes = self.sizes.lock().unwrap();
-        match sizes.get(version) {
-            Some((size, at)) if at.elapsed() < FRESH => *size,
-            _ => {
-                let size = measure();
-                sizes.insert(version.to_string(), (size, Instant::now()));
-                size
+        if let Some((size, at)) = self.sizes.lock().unwrap().get(version) {
+            if at.elapsed() < FRESH {
+                return *size;
             }
         }
+        // Measuring walks gigabytes: other threads must not wait for it.
+        let size = measure();
+        self.sizes
+            .lock()
+            .unwrap()
+            .insert(version.to_string(), (size, Instant::now()));
+        size
     }
 
     /// Forget a version's size: its files changed.

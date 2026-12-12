@@ -145,7 +145,7 @@ pub async fn install_update<R: Runtime>(app: AppHandle<R>, version: String) -> R
     download(&release.deb_url, &path)
         .await
         .map_err(|e| format!("The download failed: {e}"))?;
-    let installed = tauri::async_runtime::spawn_blocking({
+    let installed = crate::commands::blocking({
         let path = path.clone();
         move || {
             std::process::Command::new("pkexec")
@@ -154,10 +154,9 @@ pub async fn install_update<R: Runtime>(app: AppHandle<R>, version: String) -> R
                 .status()
         }
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
     .map_err(|_| "The password window (pkexec) is not available.".to_string())?;
-    let _ = std::fs::remove_file(&path);
+    let _ = tokio::fs::remove_file(&path).await;
     if !installed.success() {
         return Err(
             "The update was not installed (the password was not given, or it failed).".into(),

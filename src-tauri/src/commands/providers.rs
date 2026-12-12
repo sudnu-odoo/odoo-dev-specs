@@ -1,4 +1,4 @@
-use super::{AppState, CmdResult};
+use super::{blocking, AppState, CmdResult};
 use specs_core::models;
 use specs_core::providers::{self, ProviderStatus};
 use specs_core::settings::Provider;
@@ -22,9 +22,7 @@ pub async fn provider_status(state: State<'_, AppState>) -> CmdResult<Vec<Provid
 /// Checking runs the CLIs (up to a second or two), so keep it off the UI thread.
 pub(super) async fn provider_statuses(state: &AppState) -> CmdResult<Vec<ProviderStatus>> {
     let check = state.providers.clone();
-    let statuses = tauri::async_runtime::spawn_blocking(move || check())
-        .await
-        .map_err(|e| e.to_string())?;
+    let statuses = blocking(move || check()).await?;
     state.remember_assistants(statuses.clone());
     Ok(statuses)
 }

@@ -3,8 +3,11 @@
 //! used. Built once from the local source (Python and XML, see `graph_build.py`), then
 //! read in one step instead of many searches through the source.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -48,6 +51,31 @@ pub fn ensure(source_dir: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
         );
     }
     Ok(out)
+}
+
+/// Parsed graphs by file, read again when the file changed (it was rebuilt).
+#[derive(Debug, Default)]
+pub struct Cache(Mutex<HashMap<PathBuf, (SystemTime, Arc<Value>)>>);
+
+impl Cache {
+    /// The graph in `path`, parsed only when it changed since the last call.
+    pub fn get(&self, path: &Path) -> Result<Arc<Value>> {
+        let modified = std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .context("reading the Odoo graph")?;
+        if let Some((at, graph)) = self.0.lock().unwrap().get(path) {
+            if *at == modified {
+                return Ok(graph.clone());
+            }
+        }
+        // Parsed outside the lock: it takes seconds, other versions need not wait.
+        let graph = Arc::new(load(path)?);
+        self.0
+            .lock()
+            .unwrap()
+            .insert(path.to_path_buf(), (modified, graph.clone()));
+        Ok(graph)
+    }
 }
 
 pub fn load(path: &Path) -> Result<Value> {

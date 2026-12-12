@@ -82,58 +82,25 @@ pub async fn send_message(
     mut on_event: impl FnMut(ChatEvent) + Send,
     cancel: oneshot::Receiver<()>,
 ) -> Result<ChatEvent> {
-    let meta = workspace.session(session_id)?;
-    let cwd = workspace.session_dir(session_id)?;
-    // Where the session is now, not where the caller last saw it: the project
-    // decides which context and memory the AI may read and write.
-    let project = &workspace.project_of(session_id)?;
-    claude::guides::install(&cwd)?;
-    workspace.append_transcript(session_id, &[TranscriptEntry::User { text: text.into() }])?;
-
-    // The AI is told where the client's Odoo runs with every message, so a change
-    // of hosting during a session reaches it; the chat keeps only what was typed.
-    // The assistant reads the client's linked modules from up-to-date copies.
-    let mut warnings = Vec::new();
-    if !project.trim().is_empty() {
-        match crate::project_context::addons(workspace, project) {
-            Ok(addons) => warnings.extend(
-                addons
-                    .problems
-                    .into_iter()
-                    .map(|p| format!("The client's modules may be out of date: {p}")),
-            ),
-            Err(e) => warnings.push(format!("The client's modules could not be updated: {e:#}")),
-        }
-        if let Some(dir) = &claude.runtime_dir {
-            let runtime = odoo_runtime::runtime::Runtime::for_app(
-                dir.clone(),
-                odoo_runtime::runtime::Tools::default(),
-            );
-            if let Err(e) = crate::project_context::use_project_database(
-                workspace, project, session_id, &runtime,
-            ) {
-                warnings.push(format!(
-                    "The project's database could not be chosen for this session: {e:#}"
-                ));
-            }
-        }
-    }
-    let context = match crate::project_context::prompt(workspace, project) {
-        Ok(context) => context,
-        Err(e) => {
-            warnings.push(format!(
-                "The project context could not be read, so this message goes without it: {e:#}"
-            ));
-            None
-        }
+    // Copying the client's modules and querying databases is slow: keep it off the
+    // async workers.
+    let prepared = {
+        let workspace = workspace.clone();
+        let (session_id, text) = (session_id.to_string(), text.to_string());
+        let runtime_dir = claude.runtime_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            prepare(&workspace, &session_id, &text, runtime_dir.as_deref())
+        })
+        .await??
     };
+    let Prepared {
+        meta,
+        cwd,
+        project,
+        context,
+        warnings,
+    } = prepared;
     for message in warnings {
-        workspace.append_transcript(
-            session_id,
-            &[TranscriptEntry::Error {
-                message: message.clone(),
-            }],
-        )?;
         on_event(ChatEvent::Warning { message });
     }
     let text = &Prompt {
@@ -148,8 +115,8 @@ pub async fn send_message(
     // Access to the project's folder and memory goes with its context, never
     // with what the message happens to say.
     if context.is_some() {
-        read_dirs.push(crate::project_context::dir(workspace, project)?);
-        write_files.push(crate::project_context::memory_file(workspace, project)?);
+        read_dirs.push(crate::project_context::dir(workspace, &project)?);
+        write_files.push(crate::project_context::memory_file(workspace, &project)?);
     }
     let spec = TurnSpec {
         session_id: meta.id.clone(),
@@ -249,6 +216,85 @@ pub async fn send_message(
         is_error: true,
         message: Some("No answer.".into()),
     }))
+}
+
+/// What a turn needs from disk before the assistant runs, with the warnings
+/// already saved in the transcript.
+struct Prepared {
+    meta: crate::workspace::SessionMeta,
+    cwd: PathBuf,
+    project: String,
+    context: Option<String>,
+    warnings: Vec<String>,
+}
+
+/// Record the user message and bring the project context up to date.
+fn prepare(
+    workspace: &Workspace,
+    session_id: &str,
+    text: &str,
+    runtime_dir: Option<&std::path::Path>,
+) -> Result<Prepared> {
+    let meta = workspace.session(session_id)?;
+    let cwd = workspace.session_dir(session_id)?;
+    // Where the session is now, not where the caller last saw it: the project
+    // decides which context and memory the AI may read and write.
+    let project = workspace.project_of(session_id)?;
+    claude::guides::install(&cwd)?;
+    workspace.append_transcript(session_id, &[TranscriptEntry::User { text: text.into() }])?;
+
+    // The AI is told where the client's Odoo runs with every message, so a change
+    // of hosting during a session reaches it; the chat keeps only what was typed.
+    // The assistant reads the client's linked modules from up-to-date copies.
+    let mut warnings = Vec::new();
+    if !project.trim().is_empty() {
+        match crate::project_context::addons(workspace, &project) {
+            Ok(addons) => warnings.extend(
+                addons
+                    .problems
+                    .into_iter()
+                    .map(|p| format!("The client's modules may be out of date: {p}")),
+            ),
+            Err(e) => warnings.push(format!("The client's modules could not be updated: {e:#}")),
+        }
+        if let Some(dir) = runtime_dir {
+            let runtime = odoo_runtime::runtime::Runtime::for_app(
+                dir.to_path_buf(),
+                odoo_runtime::runtime::Tools::default(),
+            );
+            if let Err(e) = crate::project_context::use_project_database(
+                workspace, &project, session_id, &runtime,
+            ) {
+                warnings.push(format!(
+                    "The project's database could not be chosen for this session: {e:#}"
+                ));
+            }
+        }
+    }
+    let context = match crate::project_context::prompt(workspace, &project) {
+        Ok(context) => context,
+        Err(e) => {
+            warnings.push(format!(
+                "The project context could not be read, so this message goes without it: {e:#}"
+            ));
+            None
+        }
+    };
+    for message in &warnings {
+        workspace.append_transcript(
+            session_id,
+            &[TranscriptEntry::Error {
+                message: message.clone(),
+            }],
+        )?;
+    }
+    Ok(Prepared {
+        meta,
+        cwd,
+        project,
+        context,
+        warnings,
+    })
 }
 
 /// How to run the chosen CLI for one turn.

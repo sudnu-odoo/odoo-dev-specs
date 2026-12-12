@@ -1,5 +1,5 @@
 use super::providers::provider_statuses;
-use super::{user_error, AppState, CmdResult};
+use super::{blocking, user_error, AppState, CmdResult};
 use serde::Serialize;
 use specs_core::chat;
 use specs_core::events::ChatEvent;
@@ -45,8 +45,16 @@ pub async fn send_message<R: Runtime>(
     let Some((reservation, cancel_rx)) = state.running.reserve_turn(&session_id) else {
         return Err("The assistant is still answering in this session.".into());
     };
-    let meta = state.workspace.session(&session_id).map_err(user_error)?;
-    let settings = state.settings.load();
+    let (meta, settings) = {
+        let (workspace, settings, id) = (
+            state.workspace.clone(),
+            state.settings.clone(),
+            session_id.clone(),
+        );
+        blocking(move || anyhow::Ok((workspace.session(&id)?, settings.load())))
+            .await?
+            .map_err(user_error)?
+    };
     let prepare = |assistants: &[ProviderStatus]| {
         specs_core::turn::prepare_turn(
             base,
@@ -71,9 +79,9 @@ pub async fn send_message<R: Runtime>(
         Err(_) => prepare(&provider_statuses(&state).await?).map_err(user_error)?,
     };
     if let Some(provider) = turn.new_provider {
-        state
-            .workspace
-            .set_provider(&session_id, provider.id())
+        let (workspace, id) = (state.workspace.clone(), session_id.clone());
+        blocking(move || workspace.set_provider(&id, provider.id()))
+            .await?
             .map_err(user_error)?;
     }
     let claude = turn.config;
@@ -101,9 +109,12 @@ pub async fn send_message<R: Runtime>(
                 cancel_rx,
             )
             .await
-            .map_err(|e| e.to_string())
+            .map_err(user_error)
         });
-        let result = turn.await.map_err(|e| e.to_string()).and_then(|r| r);
+        let result = turn
+            .await
+            .map_err(|e| format!("The turn stopped unexpectedly: {e}"))
+            .and_then(|r| r);
         // Free the session before announcing the end, so the UI can send right away.
         drop(reservation);
         let last = result.unwrap_or_else(|message| ChatEvent::Finished {
@@ -123,15 +134,12 @@ pub async fn attach_file(
     session_id: String,
     path: std::path::PathBuf,
 ) -> CmdResult<specs_core::attachments::Attachment> {
-    let dir = state
-        .workspace
-        .session_dir(&session_id)
-        .map_err(user_error)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let workspace = state.workspace.clone();
+    blocking(move || {
+        let dir = workspace.session_dir(&session_id)?;
         specs_core::attachments::attach(&dir, &path, &Default::default())
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
     .map_err(user_error)
 }
 

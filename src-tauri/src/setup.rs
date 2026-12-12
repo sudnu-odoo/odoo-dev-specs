@@ -15,7 +15,7 @@ use odoo_runtime::system::{self, SystemProbe, SystemReport};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::commands::AppState;
+use crate::commands::{blocking, user_error, AppState};
 
 mod tasks;
 use tasks::TaskRegistry;
@@ -163,7 +163,7 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
         state.odoo.clone(),
         state.providers.clone(),
     );
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let sources: Vec<VersionInfo> = odoo
             .downloaded_versions()
             .into_iter()
@@ -182,7 +182,6 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
         }
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Use the Odoo source found on the computer where it is: nothing is downloaded and
@@ -190,29 +189,29 @@ pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, Str
 #[tauri::command]
 pub async fn use_found_sources(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let (odoo, home) = (state.odoo.clone(), state.setup.hooks.home.clone());
-    tauri::async_runtime::spawn_blocking(move || odoo.use_found_sources(&home))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    blocking(move || odoo.use_found_sources(&home))
+        .await?
+        .map_err(user_error)
 }
 
 /// Use a folder the person picked (an odev worktree folder, or an `odoo` checkout):
 /// its version is read from the code. Returns that version.
 #[tauri::command]
-pub fn use_source_folder(state: State<'_, AppState>, path: PathBuf) -> Result<String, String> {
-    state
-        .odoo
-        .use_source_at(&path)
-        .map_err(|e| format!("{e:#}"))
+pub async fn use_source_folder(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> Result<String, String> {
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.use_source_at(&path))
+        .await?
+        .map_err(user_error)
 }
 
 /// Whether the app's key reads Odoo's repositories (for downloading, in Settings).
 #[tauri::command]
 pub async fn github_status_cmd(state: State<'_, AppState>) -> Result<GithubStatus, String> {
     let (setup, odoo) = (state.setup.clone(), state.odoo.clone());
-    tauri::async_runtime::spawn_blocking(move || (setup.hooks.github)(&odoo))
-        .await
-        .map_err(|e| e.to_string())
+    blocking(move || (setup.hooks.github)(&odoo)).await
 }
 
 /// Install and start whatever the computer is missing, with one password prompt.
@@ -235,7 +234,8 @@ pub async fn install_tools<R: Runtime>(
     ) {
         return Err("The tools are already being installed.".into());
     }
-    let fixes = system::plan(&(setup.hooks.probe)());
+    let probe = setup.clone();
+    let fixes = blocking(move || system::plan(&(probe.hooks.probe)())).await?;
     if fixes.is_empty() {
         update(
             &app,
@@ -246,7 +246,7 @@ pub async fn install_tools<R: Runtime>(
         return Ok(());
     }
     let script = system::script(&fixes, &user);
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = blocking(move || {
         (setup.hooks.elevate)(&script).and_then(|_| {
             // Check again: the script ran, but only a working machine counts.
             let report = system::report(&(setup.hooks.probe)());
@@ -257,7 +257,7 @@ pub async fn install_tools<R: Runtime>(
         })
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()));
+    .and_then(|r| r);
     let setup = &state.setup;
     match result {
         Ok(()) => {
@@ -301,7 +301,7 @@ pub async fn repair_postgres<R: Runtime>(
     }
     let script = system::repair_script(&user);
     let check = setup.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let result = blocking(move || {
         (check.hooks.elevate)(&script).and_then(|_| {
             let report = system::report(&(check.hooks.probe)());
             match report.requirements.iter().find(|r| !r.ok) {
@@ -311,7 +311,7 @@ pub async fn repair_postgres<R: Runtime>(
         })
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()));
+    .and_then(|r| r);
     match result {
         Ok(()) => {
             update(
@@ -336,25 +336,26 @@ pub async fn repair_postgres<R: Runtime>(
 
 /// Stop using a folder for a version (e.g. one that was moved); its files stay.
 #[tauri::command]
-pub fn forget_source(
+pub async fn forget_source(
     state: State<'_, AppState>,
     version: String,
     edition: Edition,
 ) -> Result<(), String> {
-    state
-        .odoo
-        .forget_source(&version, edition)
-        .map_err(|e| format!("{e:#}"))
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.forget_source(&version, edition))
+        .await?
+        .map_err(user_error)
 }
 
 /// Install a version's Python packages now, in the background (task "python:<version>").
 #[tauri::command]
-pub fn prepare_odoo<R: Runtime>(
+pub async fn prepare_odoo<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     version: String,
 ) -> Result<(), String> {
-    if state.odoo.source_state(&version, Edition::Community) == SourceState::Missing {
+    let (odoo, v) = (state.odoo.clone(), version.clone());
+    if blocking(move || odoo.source_state(&v, Edition::Community)).await? == SourceState::Missing {
         return Err(format!("Odoo {version} is not on this computer."));
     }
     let key = format!("python:{version}");
@@ -395,7 +396,7 @@ pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> 
         state.odoo.clone(),
         state.providers.clone(),
     );
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let mut lines = vec![
             format!("Odoo Dev Specs {}", env!("CARGO_PKG_VERSION")),
             String::new(),
@@ -452,7 +453,6 @@ pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> 
         redact(&lines.join("\n"), &setup.hooks.home, &setup.hooks.user)
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Hide the home folder (shown as ~) and the user name.
@@ -498,7 +498,7 @@ pub fn download_odoo<R: Runtime>(
         let task = match outcome {
             Ok(()) => finished(TaskState::Done, "Ready."),
             Err(e) if e.is::<NoAccess>() => finished(TaskState::NoAccess, e.to_string()),
-            Err(e) => finished(TaskState::Failed, format!("{e:#}")),
+            Err(e) => finished(TaskState::Failed, user_error(e)),
         };
         update(&app, &setup, &key, task);
     });
@@ -508,8 +508,11 @@ pub fn download_odoo<R: Runtime>(
 /// Connect GitHub: make the app's own SSH key, then one browser sign-in (in a
 /// terminal window) that allows adding keys and adds it to the person's account.
 #[tauri::command]
-pub fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
-    state.odoo.ensure_ssh_key().map_err(|e| format!("{e:#}"))?;
+pub async fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.ensure_ssh_key())
+        .await?
+        .map_err(user_error)?;
     let public = state.odoo.ssh_key_path().with_extension("pub");
     // Already signed in: only ask for the extra permission; then add the key
     // ("already in use" just means it was added before).
@@ -547,12 +550,11 @@ pub struct OdooVersions {
 #[tauri::command]
 pub async fn odoo_versions(state: State<'_, AppState>) -> Result<OdooVersions, String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || OdooVersions {
+    blocking(move || OdooVersions {
         downloaded: odoo.downloaded_versions(),
         downloads_folder: odoo.downloads_dir().display().to_string(),
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// The versions Odoo publishes on GitHub (may take a few seconds, or fail offline).
@@ -570,15 +572,14 @@ pub async fn odoo_published_versions(
     state: State<'_, AppState>,
 ) -> Result<PublishedVersions, String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let available = odoo.available_versions().map_err(|e| format!("{e:#}"))?;
+    blocking(move || {
+        let available = odoo.available_versions().map_err(user_error)?;
         Ok(PublishedVersions {
             latest_saas: available.iter().find(|v| v.starts_with("saas-")).cloned(),
             available,
         })
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -587,10 +588,9 @@ pub async fn remove_odoo_version(
     version: String,
 ) -> Result<(), String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || odoo.remove_version(&version))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    blocking(move || odoo.remove_version(&version))
+        .await?
+        .map_err(user_error)
 }
 
 /// Update a version's source now (the weekly update, on demand).
@@ -600,11 +600,10 @@ pub async fn update_odoo_version(
     version: String,
 ) -> Result<(), String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || odoo.update_if_stale(&version, Duration::ZERO))
-        .await
-        .map_err(|e| e.to_string())?
+    blocking(move || odoo.update_if_stale(&version, Duration::ZERO))
+        .await?
         .map(|_| ())
-        .map_err(|e| format!("{e:#}"))
+        .map_err(user_error)
 }
 
 /// At start, quietly bring each version older than a week up to date.
@@ -618,16 +617,16 @@ pub fn start_weekly_updates(odoo: Arc<OdooRuntime>) {
 
 /// Use a folder the person already has for a version's Community or Enterprise.
 #[tauri::command]
-pub fn use_odoo_folder(
+pub async fn use_odoo_folder(
     state: State<'_, AppState>,
     version: String,
     edition: Edition,
     path: PathBuf,
 ) -> Result<(), String> {
-    state
-        .odoo
-        .use_folder(&version, edition, &path)
-        .map_err(|e| format!("{e:#}"))
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.use_folder(&version, edition, &path))
+        .await?
+        .map_err(user_error)
 }
 
 // --- The real machine --------------------------------------------------------------

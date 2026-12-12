@@ -1,4 +1,4 @@
-use super::{AppState, CmdResult};
+use super::{blocking, user_error, AppState, CmdResult};
 use odoo_runtime::runtime::{DatabaseInfo, NewDatabase, Runtime as OdooRuntime};
 use serde::Serialize;
 use tauri::State;
@@ -20,10 +20,7 @@ pub(super) async fn with_odoo<T: Send + 'static>(
     action: impl FnOnce(&OdooRuntime) -> anyhow::Result<T> + Send + 'static,
 ) -> CmdResult<T> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || action(&odoo))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    blocking(move || action(&odoo)).await?.map_err(user_error)
 }
 
 #[tauri::command]

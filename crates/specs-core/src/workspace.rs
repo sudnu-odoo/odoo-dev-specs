@@ -81,6 +81,7 @@ pub struct ProjectInfo {
     pub sessions: Vec<SessionMeta>,
 }
 
+#[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
 }
