@@ -260,6 +260,11 @@ async fn antigravity_turn_remembers_its_conversation_and_resumes_it() {
 
     let meta = e.ws.session(&e.session.id).unwrap();
     assert_eq!(
+        meta.provider,
+        specs_core::providers::Provider::Antigravity,
+        "a new session belongs to the assistant of its first message"
+    );
+    assert_eq!(
         meta.conversation_id.as_deref(),
         Some("2b27c3b2-dade-4994-93db-adb0dfdb7252")
     );

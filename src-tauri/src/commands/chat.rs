@@ -32,12 +32,8 @@ pub async fn send_message<R: Runtime>(
     effort: Option<String>,
     attachments: Option<Vec<specs_core::attachments::Attachment>>,
 ) -> CmdResult<()> {
-    let text = match attachments.as_deref() {
-        Some(list) if !list.is_empty() => {
-            format!("{text}\n\n{}", specs_core::attachments::mention(list))
-        }
-        _ => text,
-    };
+    let text =
+        specs_core::attachments::with_mention(&text, attachments.as_deref().unwrap_or_default());
     let base = &state.assistant;
     // Reserve before anything is persisted, so a rejected send changes nothing.
     let Some((reservation, cancel_rx)) = state.running.reserve_turn(&session_id) else {
@@ -76,12 +72,6 @@ pub async fn send_message<R: Runtime>(
         Ok(turn) => turn,
         Err(_) => prepare(&provider_statuses(&state).await?).map_err(user_error)?,
     };
-    if let Some(provider) = turn.new_provider {
-        let (workspace, id) = (state.workspace.clone(), session_id.clone());
-        blocking(move || workspace.set_provider(&id, provider))
-            .await?
-            .map_err(user_error)?;
-    }
     let assistant = turn.config;
 
     let workspace = state.workspace.clone();

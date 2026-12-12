@@ -355,6 +355,15 @@ fn office_text(file: &Path, ext: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// The message as typed, followed by what the AI is told about its attachments.
+pub fn with_mention(text: &str, attachments: &[Attachment]) -> String {
+    if attachments.is_empty() {
+        text.to_string()
+    } else {
+        format!("{text}\n\n{}", mention(attachments))
+    }
+}
+
 /// What the AI is told about the attachments of a message: PDF reports (to map
 /// onto Odoo's reports, see the guide) apart from other files.
 pub fn mention(attachments: &[Attachment]) -> String {

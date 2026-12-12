@@ -7,7 +7,6 @@ use odoo_runtime::runtime::{Runtime, Tools};
 
 use crate::assistant::AssistantConfig;
 use crate::models;
-use crate::providers::Provider;
 use crate::providers::ProviderStatus;
 use crate::settings::Settings;
 use crate::workspace::SessionMeta;
@@ -21,12 +20,11 @@ pub struct TurnRequest<'a> {
     pub effort: Option<String>,
 }
 
-/// A turn ready to run.
+/// A turn ready to run. A new session is given `config.provider` when the turn
+/// starts (see [`crate::chat::send_message`]).
 #[derive(Debug)]
 pub struct PreparedTurn {
     pub config: AssistantConfig,
-    /// Set when the session gets its assistant with this first message.
-    pub new_provider: Option<Provider>,
 }
 
 /// Decide how a turn runs, from the app's base config, the latest settings and the
@@ -78,12 +76,7 @@ pub fn prepare_turn(
     if let Some(root) = &config.runtime_dir {
         config.read_dirs = source_dirs(root, session.version.as_deref());
     }
-    let new_provider =
-        (!session.started && session.provider != config.provider).then_some(config.provider);
-    Ok(PreparedTurn {
-        config,
-        new_provider,
-    })
+    Ok(PreparedTurn { config })
 }
 
 /// The Odoo source the assistant reads: only the session's version when it is here,
@@ -101,6 +94,7 @@ fn source_dirs(runtime_root: &std::path::Path, version: Option<&str>) -> Vec<std
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::Provider;
     use std::path::PathBuf;
 
     fn base() -> AssistantConfig {
@@ -178,7 +172,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(turn.config.provider, Provider::Antigravity);
-        assert_eq!(turn.new_provider, Some(Provider::Antigravity));
         assert_eq!(turn.config.program, PathBuf::from("/bin/antigravity"));
         assert_eq!(
             turn.config.model.as_deref(),
@@ -206,7 +199,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(turn.config.provider, Provider::Claude);
-        assert_eq!(turn.new_provider, None);
     }
 
     #[test]
