@@ -119,19 +119,31 @@ fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// No access to the repository: GitHub refused the key, or the account cannot read it.
+/// No access to the repository: GitHub refused the key, or the account cannot read
+/// it. Matches what ssh and git print, never a local failure (a missing `ssh`, a
+/// folder that cannot be written) that happens to say "not found" or "denied".
 fn refused(log: &str) -> bool {
-    let lower = log.to_lowercase();
     [
-        "permission denied",
-        "could not read from remote",
-        "repository not found",
-        "not found",
-        "authentication failed",
+        "Permission denied (publickey",
+        "Could not read from remote repository",
+        "Repository not found",
+        "Authentication failed for",
     ]
     .iter()
-    .any(|m| lower.contains(m))
+    .any(|m| log.contains(m))
 }
+
+/// GitHub did not answer within the network time limit.
+#[derive(Debug)]
+struct GithubTimeout(Duration);
+
+impl std::fmt::Display for GithubTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GitHub did not answer within {} s.", self.0.as_secs())
+    }
+}
+
+impl std::error::Error for GithubTimeout {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -398,10 +410,7 @@ impl Runtime {
             if started.elapsed() > self.network_timeout {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!(
-                    "GitHub did not answer within {} s.",
-                    self.network_timeout.as_secs()
-                );
+                return Err(GithubTimeout(self.network_timeout).into());
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -521,9 +530,7 @@ impl Runtime {
         let check =
             |edition| self.git_timed(&["ls-remote", "--heads", self.git_url(edition), "HEAD"]);
         let community = check(Edition::Community);
-        let unreachable = community
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("did not answer"));
+        let unreachable = community.as_ref().is_err_and(|e| e.is::<GithubTimeout>());
         GithubAccess {
             community: community.is_ok(),
             // No need to wait twice for a GitHub that does not answer.
@@ -935,6 +942,25 @@ mod tests {
         // Existing downloads are recognised by these names: they must never change.
         assert_eq!(Edition::Community.stamp_name(), ".updated-community");
         assert_eq!(Edition::Enterprise.stamp_name(), ".updated-enterprise");
+    }
+
+    #[test]
+    fn only_git_refusals_count_as_no_access() {
+        for log in [
+            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            "ERROR: Repository not found.\nfatal: Could not read from remote repository.",
+            "remote: Repository not found.\nfatal: Authentication failed for 'https://github.com/odoo/enterprise.git/'",
+        ] {
+            assert!(refused(log), "{log}");
+        }
+        for log in [
+            "fatal: couldn't find remote ref refs/heads/16.5",
+            "ssh: Could not resolve hostname github.com: Name or service not known",
+            "sh: 1: ssh: not found\nfatal: unable to fork",
+            "fatal: could not create leading directories of '/x/odoo': Permission denied",
+        ] {
+            assert!(!refused(log), "{log}");
+        }
     }
 
     #[test]
