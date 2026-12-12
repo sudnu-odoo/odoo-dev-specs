@@ -2,7 +2,8 @@
 
 use std::fs;
 
-use specs_core::settings::{Provider, Settings, SettingsStore};
+use specs_core::providers::Provider;
+use specs_core::settings::{Settings, SettingsStore};
 use tempfile::TempDir;
 
 fn store() -> (SettingsStore, TempDir) {

@@ -7,17 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::write_atomic;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[derive(ts_rs::TS)]
-#[ts(export)]
-pub enum Provider {
-    #[default]
-    Claude,
-    /// Google's Antigravity CLI (`agy`).
-    Antigravity,
-}
+use crate::providers::Provider;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

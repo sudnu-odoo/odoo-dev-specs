@@ -7,9 +7,6 @@ export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 
 const effortLabel = (e: string) => (e ? e[0].toUpperCase() + e.slice(1) : "Default");
 
-/** Models like "gemini-3.8-flash-low" carry their level in the id: no separate effort. */
-export const hasBuiltInLevel = (id: string) => /-(low|medium|high)$/.test(id);
-
 /**
  * The name on the chip: "Sonnet (balanced)" -> "Sonnet"; a built-in level stays,
  * quietly: "Gemini 3.8 Flash (Low)" -> ["Gemini 3.8 Flash", "Low"].
@@ -17,7 +14,7 @@ export const hasBuiltInLevel = (id: string) => /-(low|medium|high)$/.test(id);
 export function chipName(model: Model): [string, string] {
   const match = /^(.*?)\s*\(([^)]*)\)$/.exec(model.label);
   if (!match) return [model.label, ""];
-  return [match[1], hasBuiltInLevel(model.id) ? match[2] : ""];
+  return [match[1], model.effort ? match[2] : ""];
 }
 
 interface ModelMenuProps {
@@ -102,7 +99,7 @@ export default function ModelMenu({
   const [viewed, setViewed] = useState(current?.provider ?? groups[0]?.[0] ?? "");
 
   const [name, level] = current ? chipName(current) : ["Default model", ""];
-  const takesEffort = !!onEffortChange && !!current && !hasBuiltInLevel(current.id);
+  const takesEffort = !!onEffortChange && !!current && !current.effort;
   const chipLevel = level || (takesEffort && effort ? effortLabel(effort) : "");
   const listed = groups.find(([p]) => p === viewed)?.[1] ?? groups[0]?.[1] ?? [];
   const showServices = groups.length > 1;

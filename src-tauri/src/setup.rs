@@ -110,20 +110,39 @@ pub struct SetupStatus {
     pub tasks: HashMap<String, Task>,
 }
 
-fn task_key(edition: Edition, version: &str) -> String {
-    match edition {
-        Edition::Community => format!("community:{version}"),
-        Edition::Enterprise => format!("enterprise:{version}"),
+/// A long step, as the UI knows it: "tools", "community:19.0", "python:19.0"…
+enum TaskKey {
+    /// Installing or repairing the system's tools (PostgreSQL…).
+    Tools,
+    Download(Edition, String),
+    Python(String),
+}
+
+impl std::fmt::Display for TaskKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TaskKey::Tools => f.write_str("tools"),
+            TaskKey::Download(Edition::Community, version) => write!(f, "community:{version}"),
+            TaskKey::Download(Edition::Enterprise, version) => write!(f, "enterprise:{version}"),
+            TaskKey::Python(version) => write!(f, "python:{version}"),
+        }
     }
 }
 
 /// Record a task's state and tell the UI.
-fn update<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) {
+fn update<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &TaskKey, task: Task) {
+    let key = &key.to_string();
     setup.tasks.update(key, task.clone());
     emit_task(app, key, task);
 }
 
-fn start_task<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) -> bool {
+fn start_task<R: Runtime>(
+    app: &AppHandle<R>,
+    setup: &SetupState,
+    key: &TaskKey,
+    task: Task,
+) -> bool {
+    let key = &key.to_string();
     if !setup.tasks.start(key, task.clone()) {
         return false;
     }
@@ -230,7 +249,7 @@ pub async fn install_tools<R: Runtime>(
     if !start_task(
         &app,
         &setup,
-        "tools",
+        &TaskKey::Tools,
         running(None, "Installing… (type your password in the window)"),
     ) {
         return Err("The tools are already being installed.".into());
@@ -241,7 +260,7 @@ pub async fn install_tools<R: Runtime>(
         update(
             &app,
             &setup,
-            "tools",
+            &TaskKey::Tools,
             finished(TaskState::Done, "Everything is installed."),
         );
         return Ok(());
@@ -265,13 +284,18 @@ pub async fn install_tools<R: Runtime>(
             update(
                 &app,
                 setup,
-                "tools",
+                &TaskKey::Tools,
                 finished(TaskState::Done, "Everything is installed."),
             );
             Ok(())
         }
         Err(e) => {
-            update(&app, setup, "tools", finished(TaskState::Failed, e.clone()));
+            update(
+                &app,
+                setup,
+                &TaskKey::Tools,
+                finished(TaskState::Failed, e.clone()),
+            );
             Err(e)
         }
     }
@@ -292,7 +316,7 @@ pub async fn repair_postgres<R: Runtime>(
     if !start_task(
         &app,
         &setup,
-        "tools",
+        &TaskKey::Tools,
         running(
             None,
             "Repairing PostgreSQL… (type your password in the window)",
@@ -318,7 +342,7 @@ pub async fn repair_postgres<R: Runtime>(
             update(
                 &app,
                 &setup,
-                "tools",
+                &TaskKey::Tools,
                 finished(TaskState::Done, "PostgreSQL is repaired."),
             );
             Ok(())
@@ -327,7 +351,7 @@ pub async fn repair_postgres<R: Runtime>(
             update(
                 &app,
                 &setup,
-                "tools",
+                &TaskKey::Tools,
                 finished(TaskState::Failed, e.clone()),
             );
             Err(e)
@@ -359,7 +383,7 @@ pub async fn prepare_odoo<R: Runtime>(
     if blocking(move || odoo.source_state(&v, Edition::Community)).await? == SourceState::Missing {
         return Err(format!("Odoo {version} is not on this computer."));
     }
-    let key = format!("python:{version}");
+    let key = TaskKey::Python(version.clone());
     let setup = state.setup.clone();
     if !start_task(
         &app,
@@ -482,7 +506,7 @@ pub fn download_odoo<R: Runtime>(
     version: String,
     edition: Edition,
 ) -> Result<(), String> {
-    let key = task_key(edition, &version);
+    let key = TaskKey::Download(edition, version.clone());
     let setup = state.setup.clone();
     if !start_task(&app, &setup, &key, running(Some(0), "Downloading…")) {
         return Ok(());

@@ -15,7 +15,7 @@ pub struct TurnSpec {
     /// Model id as listed by `agy models`; `None` uses the CLI default.
     pub model: Option<String>,
     /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
-    pub effort: Option<String>,
+    pub effort: Option<crate::models::Effort>,
     /// Whether our diagram tools are offered (their config is written by [`write_mcp_config`]).
     pub diagram_tools: bool,
 }
@@ -55,15 +55,13 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     let model = spec
         .model
         .clone()
-        .unwrap_or_else(|| crate::models::default_model(crate::settings::Provider::Antigravity));
+        .unwrap_or_else(|| crate::models::default_model(crate::providers::Provider::Antigravity));
     a.extend(["--model".to_string(), model.clone()]);
     // Some models carry their effort in their id (e.g. gemini-3.8-flash-low): agy
     // refuses a second one, so the chosen effort only applies to the others.
-    let model_sets_effort = ["-low", "-medium", "-high"]
-        .iter()
-        .any(|s| model.ends_with(s));
-    if let Some(effort) = spec.effort.as_ref().filter(|_| !model_sets_effort) {
-        a.extend(["--effort".to_string(), effort.clone()]);
+    let model_sets_effort = crate::models::built_in_effort(&model).is_some();
+    if let Some(effort) = spec.effort.filter(|_| !model_sets_effort) {
+        a.extend(["--effort".to_string(), effort.as_str().into()]);
     }
     a
 }
@@ -228,7 +226,7 @@ mod tests {
     fn effort_is_passed_when_chosen() {
         let mut s = spec(None);
         s.model = Some("claude-sonnet-4-6".into());
-        s.effort = Some("low".into());
+        s.effort = Some(crate::models::Effort::Low);
         assert_eq!(value_after(&args(&s), "--effort"), Some("low"));
     }
 
@@ -242,12 +240,12 @@ mod tests {
         ] {
             let mut s = spec(None);
             s.model = Some(model.into());
-            s.effort = Some("medium".into());
+            s.effort = Some(crate::models::Effort::Medium);
             assert!(!args(&s).contains(&"--effort".to_string()), "{model}");
         }
         let mut s = spec(None);
         s.model = Some("claude-sonnet-4-6".into());
-        s.effort = Some("high".into());
+        s.effort = Some(crate::models::Effort::High);
         assert_eq!(value_after(&args(&s), "--effort"), Some("high"));
     }
 

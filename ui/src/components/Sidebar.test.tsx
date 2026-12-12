@@ -7,7 +7,7 @@ import type { ProjectInfo } from "../lib/types";
 const session = (id: string, title: string) => ({
   id,
   title,
-  provider: "claude",
+  provider: "claude" as const,
   created_at: 0,
   conversation_id: null,
   database: null,

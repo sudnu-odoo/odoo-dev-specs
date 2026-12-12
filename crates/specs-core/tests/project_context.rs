@@ -179,7 +179,7 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
 #[test]
 fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
     let mut prompt = specs_core::chat::Prompt {
-        hosting: Some("sh"),
+        hosting: Some(specs_core::workspace::Hosting::Sh),
         version: Some("19.0"),
         project: Some("[Project context: X]"),
         text: "Draw it",
@@ -194,8 +194,12 @@ fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
 #[test]
 fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
     let (d, ws) = workspace();
-    let a = ws.create_session("Acme", "Approvals", "claude").unwrap();
-    let b = ws.create_session("Acme", "Empty one", "claude").unwrap();
+    let a = ws
+        .create_session("Acme", "Approvals", specs_core::providers::Provider::Claude)
+        .unwrap();
+    let b = ws
+        .create_session("Acme", "Empty one", specs_core::providers::Provider::Claude)
+        .unwrap();
     let _ = b;
     ws.write_scene(
         &a.id,

@@ -23,7 +23,7 @@ pub struct TurnSpec {
     /// Model alias or id; `None` uses the CLI default.
     pub model: Option<String>,
     /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
-    pub effort: Option<String>,
+    pub effort: Option<crate::models::Effort>,
     /// The diagram tools server for this session, when available.
     pub diagram_tools: Option<DiagramTools>,
 }
@@ -122,8 +122,8 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     if let Some(model) = &spec.model {
         a.extend(["--model".to_string(), model.clone()]);
     }
-    if let Some(effort) = &spec.effort {
-        a.extend(["--effort".to_string(), effort.clone()]);
+    if let Some(effort) = spec.effort {
+        a.extend(["--effort".to_string(), effort.as_str().into()]);
     }
     a
 }
@@ -148,7 +148,7 @@ mod tests {
     fn effort_is_passed_only_when_chosen() {
         assert!(!args(&spec(false)).contains(&"--effort".to_string()));
         let mut s = spec(false);
-        s.effort = Some("high".into());
+        s.effort = Some(crate::models::Effort::High);
         assert_eq!(value_after(&args(&s), "--effort"), Some("high"));
     }
 

@@ -69,10 +69,12 @@ fn env() -> Env {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let session = ws.create_session("P", "t", "claude").unwrap();
+    let session = ws
+        .create_session("P", "t", specs_core::providers::Provider::Claude)
+        .unwrap();
     let config = ClaudeConfig {
         program,
-        provider: specs_core::settings::Provider::Claude,
+        provider: specs_core::providers::Provider::Claude,
         read_dirs: vec!["/src/odoo".into()],
         model: None,
         effort: None,
@@ -241,7 +243,7 @@ async fn diagram_tools_work_on_this_session_folder() {
 async fn antigravity_turn_remembers_its_conversation_and_resumes_it() {
     let mut e = env();
     e.config.program = fake_agy();
-    e.config.provider = specs_core::settings::Provider::Antigravity;
+    e.config.provider = specs_core::providers::Provider::Antigravity;
 
     let events = e.send("Add a field").await;
     assert!(events.contains(&ChatEvent::Conversation {
@@ -273,7 +275,7 @@ async fn antigravity_turn_remembers_its_conversation_and_resumes_it() {
 #[tokio::test]
 async fn chosen_effort_reaches_the_cli() {
     let mut e = env();
-    e.config.effort = Some("xhigh".into());
+    e.config.effort = Some(specs_core::models::Effort::Xhigh);
     e.send("Spec it").await;
     let args = e.args();
     let at = args.iter().position(|a| a == "--effort").unwrap();
@@ -283,13 +285,20 @@ async fn chosen_effort_reaches_the_cli() {
 #[tokio::test]
 async fn each_message_tells_the_ai_the_sessions_hosting() {
     let env = env();
-    env.ws.set_hosting(&env.session.id, Some("online")).unwrap();
+    env.ws
+        .set_hosting(
+            &env.session.id,
+            Some(specs_core::workspace::Hosting::Online),
+        )
+        .unwrap();
     env.send("Hide the cost").await;
     assert!(env
         .session_file("stdin.txt")
         .starts_with("[Hosting: Odoo Online"));
     // The client moved: the next message says so.
-    env.ws.set_hosting(&env.session.id, Some("sh")).unwrap();
+    env.ws
+        .set_hosting(&env.session.id, Some(specs_core::workspace::Hosting::Sh))
+        .unwrap();
     env.send("And now?").await;
     let prompt = env.session_file("stdin.txt");
     assert!(prompt.starts_with("[Hosting: Odoo.sh"), "{prompt}");
@@ -303,7 +312,12 @@ async fn each_message_tells_the_ai_the_sessions_hosting() {
 #[tokio::test]
 async fn the_ai_is_told_the_odoo_version_too() {
     let env = env();
-    env.ws.set_hosting(&env.session.id, Some("online")).unwrap();
+    env.ws
+        .set_hosting(
+            &env.session.id,
+            Some(specs_core::workspace::Hosting::Online),
+        )
+        .unwrap();
     env.ws
         .set_version(&env.session.id, Some("saas-19.2"))
         .unwrap();

@@ -134,15 +134,23 @@ mod tests {
         ws.create_project("Acme").unwrap();
         ws.create_project("Globex").unwrap();
         let a = ws
-            .create_session("Acme", "Revise quotation", "claude")
+            .create_session(
+                "Acme",
+                "Revise quotation",
+                crate::providers::Provider::Claude,
+            )
             .unwrap()
             .id;
         let b = ws
-            .create_session("Acme", "Stock report", "claude")
+            .create_session("Acme", "Stock report", crate::providers::Provider::Claude)
             .unwrap()
             .id;
         let c = ws
-            .create_session("Globex", "Delivery window", "claude")
+            .create_session(
+                "Globex",
+                "Delivery window",
+                crate::providers::Provider::Claude,
+            )
             .unwrap()
             .id;
         said(

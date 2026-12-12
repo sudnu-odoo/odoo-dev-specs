@@ -4,7 +4,7 @@
 use specs_core::chat::{send_message, ClaudeConfig};
 use specs_core::events::ChatEvent;
 use specs_core::locate::{find_executable, user_bin_dirs};
-use specs_core::settings::Provider;
+use specs_core::providers::Provider;
 use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::Workspace;
 use tokio::sync::oneshot;
@@ -32,7 +32,10 @@ async fn real_agy_answers_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
     let agy = real_agy();
     let ok = ChatEvent::Finished {
         is_error: false,
@@ -73,7 +76,10 @@ async fn real_agy_draws_with_the_diagram_tools() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
     let agy = ClaudeConfig {
         diagram_tools: Some(mcp),
         model: Some("gemini-3.8-flash-medium".into()),
@@ -133,8 +139,12 @@ async fn real_agy_starts_a_screen_change_from_a_screenshot() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
-    ws.set_hosting(&id, Some("online")).unwrap();
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default.
     let agy = ClaudeConfig {

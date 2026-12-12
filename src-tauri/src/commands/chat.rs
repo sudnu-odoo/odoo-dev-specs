@@ -80,7 +80,7 @@ pub async fn send_message<R: Runtime>(
     };
     if let Some(provider) = turn.new_provider {
         let (workspace, id) = (state.workspace.clone(), session_id.clone());
-        blocking(move || workspace.set_provider(&id, provider.id()))
+        blocking(move || workspace.set_provider(&id, provider))
             .await?
             .map_err(user_error)?;
     }

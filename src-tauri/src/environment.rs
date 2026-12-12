@@ -9,8 +9,8 @@ use odoo_runtime::doctor::Probe;
 use odoo_runtime::process::run_with_timeout;
 use odoo_runtime::runtime::{Runtime, Tools};
 use specs_core::locate::{find_executable, user_bin_dirs};
+use specs_core::providers::Provider;
 use specs_core::providers::{self, ProviderStatus};
-use specs_core::settings::Provider;
 
 /// Chrome/Chromium executable names, in the order we prefer them.
 const CHROME_NAMES: [&str; 4] = [

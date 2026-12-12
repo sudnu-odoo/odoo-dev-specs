@@ -14,8 +14,9 @@ use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use odoo_runtime::system::SystemProbe;
 use serde_json::{json, Value};
 use specs_core::chat::ClaudeConfig;
+use specs_core::providers::Provider;
 use specs_core::providers::ProviderStatus;
-use specs_core::settings::{Provider, SettingsStore};
+use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
 
 /// A fully healthy machine, so `check_environment` reports ready unless a test says otherwise.
@@ -128,7 +129,7 @@ fn harness_with(with_claude: bool, antigravity: Option<PathBuf>) -> Harness {
     // The shared assistant setup always exists; which CLI is installed is in `statuses`.
     let claude = Some(ClaudeConfig {
         program: fake_claude(),
-        provider: specs_core::settings::Provider::Claude,
+        provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
         model: None,
         effort: None,
@@ -880,7 +881,7 @@ fn a_session_keeps_its_hosting_and_new_ones_follow_the_client() {
             json!({"sessionId": id, "hosting": "cloud"}),
         )
         .unwrap_err();
-    assert!(err.contains("Unknown hosting"), "{err}");
+    assert!(err.contains("cloud"), "{err}");
 }
 
 #[test]

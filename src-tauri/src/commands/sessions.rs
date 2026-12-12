@@ -1,7 +1,8 @@
 use super::{with_workspace, AppState, CmdResult};
 use serde::Serialize;
+use specs_core::providers::Provider;
 use specs_core::transcript::TranscriptEntry;
-use specs_core::workspace::SessionMeta;
+use specs_core::workspace::{Hosting, SessionMeta};
 use tauri::State;
 
 use super::running::Reservation;
@@ -30,7 +31,7 @@ pub async fn create_session(
     title: String,
 ) -> CmdResult<SessionMeta> {
     with_workspace(&state, move |workspace| {
-        workspace.create_session(&project, &title, "claude")
+        workspace.create_session(&project, &title, Provider::Claude)
     })
     .await
 }
@@ -147,12 +148,10 @@ pub async fn search_sessions(
 pub async fn set_session_hosting(
     state: State<'_, AppState>,
     session_id: String,
-    hosting: Option<String>,
+    hosting: Option<Hosting>,
 ) -> CmdResult<()> {
     with_workspace(&state, move |workspace| {
-        workspace
-            .set_hosting(&session_id, hosting.as_deref())
-            .map(|_| ())
+        workspace.set_hosting(&session_id, hosting).map(|_| ())
     })
     .await
 }

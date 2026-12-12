@@ -15,7 +15,7 @@ fn real_claude() -> ClaudeConfig {
         .expect("Claude Code is not installed");
     ClaudeConfig {
         program,
-        provider: specs_core::settings::Provider::Claude,
+        provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
         model: Some("haiku".into()),
         effort: None,
@@ -38,7 +38,10 @@ async fn real_claude_answers_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let claude = real_claude();
 
     let first = turn(
@@ -92,7 +95,10 @@ async fn real_claude_draws_with_the_diagram_tools() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let claude = ClaudeConfig {
         diagram_tools: Some(mcp),
         ..real_claude()
@@ -154,7 +160,10 @@ async fn real_claude_screenshots_a_fresh_odoo_and_places_it() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let claude = ClaudeConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
@@ -211,9 +220,13 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     // Hosting and version chosen, as the app asks before the first message.
-    ws.set_hosting(&id, Some("online")).unwrap();
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default, not the cheap one.
     let claude = ClaudeConfig {
@@ -305,7 +318,10 @@ async fn real_claude_reports_plan_usage_to_the_ui() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let mut events = Vec::new();
     let (_tx, rx) = oneshot::channel();
     send_message(
@@ -344,8 +360,12 @@ async fn real_claude_specs_a_report_change_over_two_flows() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting(&id, Some("online")).unwrap();
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     let claude = ClaudeConfig {
         diagram_tools: Some(mcp),
@@ -432,8 +452,12 @@ async fn real_claude_maps_an_attached_client_report() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting(&id, Some("online")).unwrap();
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     let claude = ClaudeConfig {
         diagram_tools: Some(mcp),
@@ -526,8 +550,12 @@ async fn real_claude_specs_a_request_given_by_hand() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting(&id, Some(&hosting)).unwrap();
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    let hosting = serde_json::from_value(serde_json::json!(hosting)).unwrap();
+    ws.set_hosting(&id, Some(hosting)).unwrap();
     ws.set_version(&id, Some("19.0")).unwrap();
     let claude = ClaudeConfig {
         diagram_tools: Some(mcp),

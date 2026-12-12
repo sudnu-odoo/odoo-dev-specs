@@ -9,7 +9,7 @@ const session = (id: string, updated_at: number): SessionMeta => ({
   updated_at,
   created_at: updated_at,
   started: false,
-  provider: "",
+  provider: "claude",
   conversation_id: null,
   database: null,
   hosting: null,

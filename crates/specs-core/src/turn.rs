@@ -7,8 +7,9 @@ use odoo_runtime::runtime::{Runtime, Tools};
 
 use crate::chat::ClaudeConfig;
 use crate::models;
+use crate::providers::Provider;
 use crate::providers::ProviderStatus;
-use crate::settings::{Provider, Settings};
+use crate::settings::Settings;
 use crate::workspace::SessionMeta;
 
 /// What the person sent, and the session it goes to.
@@ -49,7 +50,7 @@ pub fn prepare_turn(
     // A session belongs to the assistant of its first message; the chosen model
     // decides only for a new session.
     config.provider = models::session_provider(
-        &session.provider,
+        session.provider,
         session.started,
         request.model.as_deref().and_then(models::provider_of),
         settings.provider,
@@ -67,7 +68,10 @@ pub fn prepare_turn(
         ),
         None => bail!("{} is not installed on this computer.", status.name),
     };
-    config.effort = models::valid_effort(request.effort);
+    config.effort = request
+        .effort
+        .as_deref()
+        .and_then(models::Effort::parse_lenient);
     config.model = request
         .model
         .filter(|m| models::is_valid(config.provider, m));
@@ -75,7 +79,7 @@ pub fn prepare_turn(
         config.read_dirs = source_dirs(root, session.version.as_deref());
     }
     let new_provider =
-        (!session.started && session.provider != config.provider.id()).then_some(config.provider);
+        (!session.started && session.provider != config.provider).then_some(config.provider);
     Ok(PreparedTurn {
         config,
         new_provider,

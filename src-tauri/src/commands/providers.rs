@@ -1,7 +1,7 @@
 use super::{blocking, AppState, CmdResult};
 use specs_core::models;
+use specs_core::providers::Provider;
 use specs_core::providers::{self, ProviderStatus};
-use specs_core::settings::Provider;
 use tauri::State;
 
 /// The models of every provider, for the chat's model picker. A provider that is not

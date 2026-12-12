@@ -25,6 +25,7 @@ use uuid::Uuid;
 use odoo_runtime::version::OdooVersion;
 
 use crate::fsutil::write_atomic;
+use crate::providers::Provider;
 use crate::transcript::TranscriptEntry;
 
 const META: &str = "session.json";
@@ -44,7 +45,7 @@ const PINNED: &str = ".pinned";
 pub struct SessionMeta {
     pub id: String,
     pub title: String,
-    pub provider: String,
+    pub provider: Provider,
     /// Unix time in milliseconds.
     pub created_at: u64,
     pub updated_at: u64,
@@ -57,11 +58,10 @@ pub struct SessionMeta {
     /// chosen yet). Kept in its own file, which the screenshot tool also writes.
     #[serde(default, skip_deserializing)]
     pub database: Option<String>,
-    /// Where the client's Odoo runs: "online" (Odoo Online) or "sh" (Odoo.sh);
-    /// `None` until chosen. The AI is told it with every message.
+    /// Where the client's Odoo runs; `None` until chosen. The AI is told it with
+    /// every message.
     #[serde(default)]
-    #[ts(type = "\"online\" | \"sh\" | null")]
-    pub hosting: Option<String>,
+    pub hosting: Option<Hosting>,
     /// The client's Odoo version: an Odoo branch, e.g. "19.0" or "saas-19.2".
     #[serde(default)]
     pub version: Option<String>,
@@ -70,7 +70,16 @@ pub struct SessionMeta {
     pub pinned: Option<bool>,
 }
 
-pub const HOSTINGS: [&str; 2] = ["online", "sh"];
+/// Where a client's Odoo runs. Stored in `session.json` as "online" or "sh".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Hosting {
+    /// Odoo Online (SaaS).
+    Online,
+    /// Odoo.sh.
+    Sh,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -253,7 +262,7 @@ impl Workspace {
         &self,
         project: &str,
         title: &str,
-        provider: &str,
+        provider: Provider,
     ) -> Result<SessionMeta> {
         let project_dir = if project.trim().is_empty() {
             self.root.join(LOOSE)
@@ -265,7 +274,7 @@ impl Workspace {
         let meta = SessionMeta {
             id: Uuid::new_v4().to_string(),
             title: validate_title(title)?,
-            provider: provider.to_string(),
+            provider,
             created_at: now,
             updated_at: now,
             started: false,
@@ -273,7 +282,7 @@ impl Workspace {
             database: None,
             // Like the client's latest session: a client that moved hosting moves
             // every new session with it, while older specs keep theirs.
-            hosting: latest.as_ref().and_then(|m| m.hosting.clone()),
+            hosting: latest.as_ref().and_then(|m| m.hosting),
             version: latest.and_then(|m| m.version),
             pinned: None,
         };
@@ -330,8 +339,8 @@ impl Workspace {
     }
 
     /// Tie the session to the provider answering its first message.
-    pub fn set_provider(&self, id: &str, provider: &str) -> Result<SessionMeta> {
-        self.update_meta(id, |m| m.provider = provider.to_string())
+    pub fn set_provider(&self, id: &str, provider: Provider) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.provider = provider)
     }
 
     /// Remember the provider's conversation id, so later turns can resume it.
@@ -341,11 +350,8 @@ impl Workspace {
         })
     }
 
-    pub fn set_hosting(&self, id: &str, hosting: Option<&str>) -> Result<SessionMeta> {
-        if let Some(h) = hosting {
-            ensure!(HOSTINGS.contains(&h), "Unknown hosting: {h}");
-        }
-        self.update_meta(id, |m| m.hosting = hosting.map(String::from))
+    pub fn set_hosting(&self, id: &str, hosting: Option<Hosting>) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.hosting = hosting)
     }
 
     pub fn set_version(&self, id: &str, version: Option<&str>) -> Result<SessionMeta> {

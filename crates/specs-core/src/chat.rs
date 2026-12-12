@@ -9,9 +9,10 @@ use tokio::sync::oneshot;
 use crate::antigravity;
 use crate::claude::{self, DiagramTools, TurnSpec};
 use crate::events::ChatEvent;
+use crate::providers::Provider;
 use crate::runner::{run_turn, CliTurn};
-use crate::settings::Provider;
 use crate::transcript::{TranscriptEntry, TurnRecorder};
+use crate::workspace::Hosting;
 use crate::workspace::Workspace;
 
 /// How to run the AI assistant on this machine. The same shared context (source
@@ -24,7 +25,7 @@ pub struct ClaudeConfig {
     pub read_dirs: Vec<PathBuf>,
     pub model: Option<String>,
     /// Reasoning effort for the CLI (`low`..`max`); `None` uses its default.
-    pub effort: Option<String>,
+    pub effort: Option<crate::models::Effort>,
     /// The `specs-mcp` program giving the assistant diagram tools, when found.
     pub diagram_tools: Option<PathBuf>,
     /// Local Odoo runtime folder, for screenshots of a fresh local Odoo.
@@ -39,7 +40,7 @@ pub struct ClaudeConfig {
 /// every message, so a change reaches the AI at once.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Prompt<'a> {
-    pub hosting: Option<&'a str>,
+    pub hosting: Option<Hosting>,
     pub version: Option<&'a str>,
     pub project: Option<&'a str>,
     pub text: &'a str,
@@ -52,11 +53,11 @@ impl Prompt<'_> {
             .map(|v| format!(", Odoo {v}"))
             .unwrap_or_default();
         let hosting = match self.hosting {
-            Some("online") => format!(
+            Some(Hosting::Online) => format!(
                 "[Hosting: Odoo Online (SaaS){odoo}. No custom Python code; check what is possible first.]"
             ),
-            Some("sh") => format!("[Hosting: Odoo.sh{odoo}. Custom modules with Python are possible.]"),
-            _ => format!(
+            Some(Hosting::Sh) => format!("[Hosting: Odoo.sh{odoo}. Custom modules with Python are possible.]"),
+            None => format!(
                 "[Hosting: not chosen yet{odoo}. Ask whether the client is on Odoo Online or Odoo.sh before the feasibility check.]"
             ),
         };
@@ -104,7 +105,7 @@ pub async fn send_message(
         on_event(ChatEvent::Warning { message });
     }
     let text = &Prompt {
-        hosting: meta.hosting.as_deref(),
+        hosting: meta.hosting,
         version: meta.version.as_deref(),
         project: context.as_deref(),
         text,
@@ -124,7 +125,7 @@ pub async fn send_message(
         read_dirs,
         write_files,
         model: claude.model.clone(),
-        effort: claude.effort.clone(),
+        effort: claude.effort,
         diagram_tools: claude.diagram_tools.clone().map(|program| DiagramTools {
             program,
             session_dir: cwd.clone(),
@@ -155,7 +156,7 @@ pub async fn send_message(
                     conversation: meta.conversation_id.clone(),
                     read_dirs: spec.read_dirs.clone(),
                     model: spec.model.clone(),
-                    effort: spec.effort.clone(),
+                    effort: spec.effort,
                     diagram_tools: spec.diagram_tools.is_some(),
                 }),
                 parse: antigravity::parse_line,

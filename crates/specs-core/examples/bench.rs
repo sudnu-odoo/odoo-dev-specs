@@ -22,13 +22,13 @@ use serde::Deserialize;
 use serde_json::json;
 use specs_core::chat::{send_message, ClaudeConfig};
 use specs_core::events::ChatEvent;
-use specs_core::settings::Provider;
+use specs_core::providers::Provider;
 use specs_core::workspace::Workspace;
 
 #[derive(Deserialize)]
 struct Case {
     prompt: String,
-    hosting: String,
+    hosting: specs_core::workspace::Hosting,
     version: String,
     #[serde(default)]
     context: Option<Context>,
@@ -145,8 +145,12 @@ async fn main() -> Result<()> {
             .chain(case.next.clone().map(|p| (format!("{name}-next"), p)))
             .collect();
         for (name, prompt) in runs {
-            let session = workspace.create_session(project, &name, "claude")?;
-            workspace.set_hosting(&session.id, Some(&case.hosting))?;
+            let session = workspace.create_session(
+                project,
+                &name,
+                specs_core::providers::Provider::Claude,
+            )?;
+            workspace.set_hosting(&session.id, Some(case.hosting))?;
             workspace.set_version(&session.id, Some(&case.version))?;
             let config = ClaudeConfig {
                 program: which("claude")?,
