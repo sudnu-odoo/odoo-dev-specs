@@ -428,103 +428,134 @@ fn compares(line: &str) -> bool {
     })
 }
 
-/// Comparisons with a number said in words ("Total > 5,000" becomes "Total above
-/// 5,000"), and what the layout cannot do dropped (a note side other than left or
-/// right): fixed here rather than sent back for a rebuild.
+/// Fixes made here rather than sent back for a rebuild: the prototype completed,
+/// what the layout cannot do dropped (a note side other than left or right, a new
+/// field's unknown place), and comparisons with a number said in words in the prose
+/// ("Total > 5,000" becomes "Total above 5,000").
 pub fn heal(plan: &mut SpecPlan) {
-    // A new model always gets its name field (x_name): asking for it again fails.
     if let Some(proto) = plan.prototype.as_mut() {
-        let new: Vec<String> = proto.models.iter().map(|m| m.model.clone()).collect();
-        proto
-            .fields
-            .retain(|f| !(f.name == "x_name" && new.contains(&f.model)));
-        // An amount needs its currency (Studio adds one with the first amount).
-        for model in &new {
-            let has = |n: &str| {
-                proto
-                    .fields
-                    .iter()
-                    .any(|f| &f.model == model && f.name == n)
-            };
-            let amounts = proto
+        complete_prototype(proto);
+    }
+    for screen in plan.sections.iter_mut().flat_map(|s| &mut s.screens) {
+        for note in &mut screen.notes {
+            if note.side == Some(NoteSide::Other) {
+                note.side = None;
+            }
+        }
+        for f in &mut screen.new_fields {
+            if f.place == Some(FieldPlace::Other) {
+                f.place = None;
+            }
+        }
+    }
+    for text in prose_mut(plan) {
+        *text = operators_in_words(text);
+    }
+}
+
+/// What Odoo adds by itself, so asking for it fails: a new model's name field
+/// (x_name); and what Studio adds with the first amount: its currency.
+fn complete_prototype(proto: &mut crate::proto::Prototype) {
+    let new: Vec<String> = proto.models.iter().map(|m| m.model.clone()).collect();
+    proto
+        .fields
+        .retain(|f| !(f.name == "x_name" && new.contains(&f.model)));
+    for model in &new {
+        let has = |n: &str| {
+            proto
                 .fields
                 .iter()
-                .any(|f| &f.model == model && f.field_type == "monetary");
-            if amounts && !has("x_currency_id") && !has("x_currency") {
-                proto.fields.push(crate::proto::ProtoField {
-                    model: model.clone(),
-                    name: "x_currency_id".into(),
-                    label: "Currency".into(),
-                    field_type: "many2one".into(),
-                    relation: Some("res.currency".into()),
-                    selection: vec![],
-                    after: None,
-                    list_after: None,
-                    tab: None,
-                });
+                .any(|f| &f.model == model && f.name == n)
+        };
+        let amounts = proto
+            .fields
+            .iter()
+            .any(|f| &f.model == model && f.field_type == "monetary");
+        if amounts && !has("x_currency_id") && !has("x_currency") {
+            proto.fields.push(crate::proto::ProtoField {
+                model: model.clone(),
+                name: "x_currency_id".into(),
+                label: "Currency".into(),
+                field_type: "many2one".into(),
+                relation: Some("res.currency".into()),
+                selection: vec![],
+                after: None,
+                list_after: None,
+                tab: None,
+            });
+        }
+    }
+}
+
+/// The plan's sentences for the reader. Names, anchors, pages, labels, example values
+/// and scenario contents are matched against Odoo and stay as written.
+fn prose_mut(plan: &mut SpecPlan) -> Vec<&mut String> {
+    let mut out: Vec<&mut String> = vec![&mut plan.title, &mut plan.need];
+    out.extend(&mut plan.context);
+    out.extend(&mut plan.tests);
+    out.extend(plan.links.iter_mut().filter_map(|l| l.label.as_mut()));
+    for section in &mut plan.sections {
+        out.push(&mut section.title);
+        out.extend(&mut section.text);
+        out.extend(section.note.as_mut());
+        for screen in &mut section.screens {
+            out.extend(screen.condition.as_mut());
+            out.extend(screen.caption.as_mut());
+            for note in &mut screen.notes {
+                out.extend(&mut note.lines);
+            }
+            for f in &mut screen.new_fields {
+                out.extend(
+                    [
+                        &mut f.required,
+                        &mut f.default,
+                        &mut f.invisible,
+                        &mut f.readonly,
+                        &mut f.domain,
+                        &mut f.compute,
+                        &mut f.extra,
+                    ]
+                    .into_iter()
+                    .filter_map(Option::as_mut),
+                );
+            }
+            for b in &mut screen.new_buttons {
+                out.extend(b.invisible.as_mut());
+                out.extend(b.action.as_mut());
+                out.extend(&mut b.lines);
             }
         }
     }
-    fn words(text: &str) -> String {
-        let mut out = text.to_string();
-        for (op, word) in [
-            (">=", "at least"),
-            ("<=", "at most"),
-            (">", "above"),
-            ("<", "below"),
-        ] {
-            let pattern = format!(" {op} ");
-            let mut from = 0;
-            while let Some(at) = out[from..].find(&pattern).map(|i| i + from) {
-                let rest = &out[at + pattern.len()..];
-                let number = rest
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_digit() || "$€£¥".contains(c));
-                if number {
-                    out.replace_range(at..at + pattern.len(), &format!(" {word} "));
-                    from = at + word.len() + 2;
-                } else {
-                    from = at + pattern.len();
-                }
+    out
+}
+
+/// " > 5,000" becomes " above 5,000" (and >=, <=, < alike); a comparison of two
+/// names stays, for the wording check to flag.
+fn operators_in_words(text: &str) -> String {
+    let mut out = text.to_string();
+    for (op, word) in [
+        (">=", "at least"),
+        ("<=", "at most"),
+        (">", "above"),
+        ("<", "below"),
+    ] {
+        let pattern = format!(" {op} ");
+        let mut from = 0;
+        while let Some(at) = out[from..].find(&pattern).map(|i| i + from) {
+            let rest = &out[at + pattern.len()..];
+            let number = rest
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_digit() || "$€£¥".contains(c));
+            if number {
+                out.replace_range(at..at + pattern.len(), &format!(" {word} "));
+                from = at + word.len() + 2;
+            } else {
+                from = at + pattern.len();
             }
         }
-        out
     }
-    fn walk(v: &mut serde_json::Value) {
-        match v {
-            serde_json::Value::String(s) => *s = words(s),
-            serde_json::Value::Array(items) => items.iter_mut().for_each(walk),
-            serde_json::Value::Object(map) => map.values_mut().for_each(walk),
-            _ => {}
-        }
-    }
-    for note in plan
-        .sections
-        .iter_mut()
-        .flat_map(|s| &mut s.screens)
-        .flat_map(|s| &mut s.notes)
-    {
-        if note.side == Some(NoteSide::Other) {
-            note.side = None;
-        }
-    }
-    for f in plan
-        .sections
-        .iter_mut()
-        .flat_map(|s| &mut s.screens)
-        .flat_map(|s| &mut s.new_fields)
-    {
-        if f.place == Some(FieldPlace::Other) {
-            f.place = None;
-        }
-    }
-    if let Ok(mut v) = serde_json::to_value(&*plan) {
-        walk(&mut v);
-        if let Ok(healed) = serde_json::from_value(v) {
-            *plan = healed;
-        }
-    }
+    out
 }
 
 /// Every screen of the plan, in order.
