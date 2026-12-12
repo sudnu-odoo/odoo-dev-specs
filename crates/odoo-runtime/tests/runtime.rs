@@ -405,7 +405,7 @@ fn an_enterprise_folder_next_to_the_source_is_used_automatically() {
         .parent()
         .unwrap()
         .join("enterprise");
-    fs::create_dir_all(&enterprise).unwrap();
+    fs::create_dir_all(enterprise.join("web_enterprise")).unwrap();
     let db = env
         .rt
         .ensure_database("19.0", &["sale".into()], true)
@@ -426,6 +426,20 @@ fn an_enterprise_folder_next_to_the_source_is_used_automatically() {
         "{:?}",
         env.rt.source_dirs()
     );
+}
+
+#[test]
+fn an_incomplete_enterprise_folder_is_neither_used_nor_read() {
+    let env = Env::new(&[], false);
+    env.rt.ensure_source("19.0").unwrap();
+    let enterprise = env.rt.source_path("19.0", Edition::Enterprise);
+    fs::create_dir_all(&enterprise).unwrap();
+    assert!(!env.rt.enterprise_available("19.0"));
+    assert!(!env
+        .rt
+        .source_dirs()
+        .iter()
+        .any(|d| d.ends_with("enterprise")));
 }
 
 #[test]
@@ -906,7 +920,7 @@ fn with_enterprise(env: &Env) -> std::path::PathBuf {
         .parent()
         .unwrap()
         .join("enterprise");
-    fs::create_dir_all(&enterprise).unwrap();
+    fs::create_dir_all(enterprise.join("web_enterprise")).unwrap();
     enterprise
 }
 

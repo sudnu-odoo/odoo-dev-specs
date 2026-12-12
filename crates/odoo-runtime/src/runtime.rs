@@ -344,14 +344,17 @@ impl Runtime {
         &self.tools
     }
 
-    /// Enterprise source of `version`: the one configured, or an `enterprise` folder
-    /// (or link) next to the community source, `sources/<version>/enterprise`.
+    /// Enterprise source of `version`: the one configured, or the complete one at
+    /// its usual place, `sources/<version>/enterprise`.
     pub fn enterprise_dir(&self, version: &str) -> Option<PathBuf> {
         if let Some(dir) = self.enterprise.get(version) {
             return Some(dir.clone());
         }
-        let beside = self.root.join("sources").join(version).join("enterprise");
-        beside.is_dir().then_some(beside)
+        matches!(
+            self.source_state(version, Edition::Enterprise),
+            SourceState::Ready { .. }
+        )
+        .then(|| self.source_path(version, Edition::Enterprise))
     }
 
     pub fn source_dir(&self, version: &str) -> PathBuf {
@@ -385,10 +388,12 @@ impl Runtime {
             .into_iter()
             .flatten()
             .filter_map(|e| e.ok())
-            .filter(|e| e.path().join("odoo").join("odoo-bin").is_file())
-            .flat_map(|e| {
-                let version = e.file_name().to_string_lossy().into_owned();
-                std::iter::once(e.path().join("odoo")).chain(self.enterprise_dir(&version))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|version| {
+                self.source_state(version, Edition::Community) != SourceState::Missing
+            })
+            .flat_map(|version| {
+                std::iter::once(self.source_dir(&version)).chain(self.enterprise_dir(&version))
             })
             // A folder the user already had is a link: give the AI the real place,
             // so its search tools look inside rather than stop at the link.
