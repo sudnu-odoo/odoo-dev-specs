@@ -98,7 +98,7 @@ pub async fn send_message(
     // Access to the project's folder and memory goes with its context, never
     // with what the message happens to say.
     if context.is_some() {
-        read_dirs.push(crate::project_context::dir(workspace, &project)?);
+        read_dirs.push(crate::project_context::create_dir(workspace, &project)?);
         write_files.push(crate::project_context::memory_file(workspace, &project)?);
     }
     let spec = TurnSpec {
@@ -226,10 +226,9 @@ fn prepare(
     // The assistant reads the client's linked modules from up-to-date copies.
     let mut warnings = Vec::new();
     if !project.trim().is_empty() {
-        match crate::project_context::addons(workspace, &project) {
-            Ok(addons) => warnings.extend(
-                addons
-                    .problems
+        match crate::project_context::sync_addons(workspace, &project) {
+            Ok(problems) => warnings.extend(
+                problems
                     .into_iter()
                     .map(|p| format!("The client's modules may be out of date: {p}")),
             ),

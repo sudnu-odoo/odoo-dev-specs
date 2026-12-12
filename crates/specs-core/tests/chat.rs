@@ -347,7 +347,7 @@ async fn a_moved_session_gets_its_new_projects_context() {
 #[tokio::test]
 async fn an_unreadable_project_context_warns_and_user_text_grants_nothing() {
     let env = env();
-    let context = specs_core::project_context::dir(&env.ws, "P").unwrap();
+    let context = specs_core::project_context::create_dir(&env.ws, "P").unwrap();
     // The attachments folder is a file: the context cannot be listed.
     fs::write(context.join(specs_core::attachments::FOLDER), "x").unwrap();
     // Text naming the context must not stand in for it.

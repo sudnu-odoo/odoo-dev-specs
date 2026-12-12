@@ -114,35 +114,43 @@ struct FolderSetting {
 pub struct Addons {
     pub folders: Vec<PathBuf>,
     pub modules: Vec<String>,
-    /// Linked modules whose copy could not be brought up to date; their last copy
-    /// is used.
-    pub problems: Vec<String>,
 }
 
-/// The project's context folder (created on first use).
+/// The project's context folder; it may not exist yet (see [`create_dir`]).
 pub fn dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = ws.project_dir(project)?.join(DIR);
-    fs::create_dir_all(&dir)?;
+    Ok(ws.project_dir(project)?.join(DIR))
+}
+
+/// Create the project's context folder, so the assistant can be given it and
+/// write its memory there.
+pub fn create_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    let dir = dir(ws, project)?;
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
 }
 
 pub fn modules_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = dir(ws, project)?.join(MODULES);
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    Ok(dir(ws, project)?.join(MODULES))
 }
 
 fn files_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = dir(ws, project)?.join(crate::attachments::FOLDER);
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    Ok(dir(ws, project)?.join(crate::attachments::FOLDER))
+}
+
+/// The entries of a folder; none when it does not exist yet.
+fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => Ok(entries.flatten().collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e).with_context(|| format!("reading {}", dir.display())),
+    }
 }
 
 pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
     let root = dir(ws, project)?;
     let instructions = fs::read_to_string(root.join(INSTRUCTIONS)).unwrap_or_default();
-    let mut files: Vec<ContextFile> = fs::read_dir(files_dir(ws, project)?)?
-        .flatten()
+    let mut files: Vec<ContextFile> = entries(&files_dir(ws, project)?)?
+        .into_iter()
         .filter(|e| e.path().is_file())
         .map(|e| ContextFile {
             name: e.file_name().to_string_lossy().into_owned(),
@@ -152,8 +160,8 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
         .filter(|f| !f.name.ends_with("-layout.png"))
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut modules: Vec<ContextModule> = fs::read_dir(modules_dir(ws, project)?)?
-        .flatten()
+    let mut modules: Vec<ContextModule> = entries(&modules_dir(ws, project)?)?
+        .into_iter()
         .filter(|e| e.path().join("__manifest__.py").is_file())
         .map(|e| {
             let info = fs::read_to_string(e.path().join(INFO))
@@ -203,11 +211,14 @@ pub fn memory_file(ws: &Workspace, project: &str) -> Result<PathBuf> {
 }
 
 pub fn set_memory(ws: &Workspace, project: &str, text: &str) -> Result<()> {
-    write_atomic(&memory_file(ws, project)?, text.trim().as_bytes())
+    write_atomic(
+        &create_dir(ws, project)?.join(MEMORY),
+        text.trim().as_bytes(),
+    )
 }
 
 fn edit_settings(ws: &Workspace, project: &str, change: impl FnOnce(&mut Settings)) -> Result<()> {
-    let root = dir(ws, project)?;
+    let root = create_dir(ws, project)?;
     let mut s = settings(&root);
     change(&mut s);
     write_atomic(
@@ -217,7 +228,7 @@ fn edit_settings(ws: &Workspace, project: &str, change: impl FnOnce(&mut Setting
 }
 
 pub fn forget_memory(ws: &Workspace, project: &str, line: &str) -> Result<()> {
-    let file = memory_file(ws, project)?;
+    let file = create_dir(ws, project)?.join(MEMORY);
     let text = fs::read_to_string(&file).unwrap_or_default();
     let kept: Vec<&str> = text.lines().filter(|l| l.trim() != line.trim()).collect();
     write_atomic(&file, kept.join("\n").trim().as_bytes())
@@ -285,40 +296,59 @@ pub fn leave_out_module(ws: &Workspace, project: &str, path: &str, module: &str)
     })
 }
 
-/// Bring the copies of the linked folders' modules up to date (customer records
-/// left out), and say what the project's databases run with.
-pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
-    let root = dir(ws, project)?;
-    let linked = root.join(ADDONS);
-    let mut modules = Vec::new();
-    let mut problems = Vec::new();
-    for f in settings(&root).module_folders {
+/// The linked folders' modules, in their order, less those left out and repeated.
+fn linked_modules(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for f in settings(root).module_folders {
         for module in find_modules(Path::new(&f.path), 3) {
             let Some(name) = module.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            if f.left_out.contains(&name) || modules.contains(&name) {
-                continue;
-            }
-            let copy = linked.join(&name);
-            if let Err(e) = sync_module(&module, &copy) {
-                problems.push(format!("{name} could not be copied again: {e:#}"));
-                if !copy.is_dir() {
-                    continue;
-                }
-            }
-            modules.push(name);
-        }
-    }
-    if let Ok(entries) = fs::read_dir(&linked) {
-        for e in entries.flatten() {
-            if !modules.contains(&e.file_name().to_string_lossy().into_owned()) {
-                if let Err(e) = remove_dir(&e.path()) {
-                    problems.push(format!("{e:#}"));
-                }
+            if !f.left_out.contains(&name) && !found.iter().any(|(n, _)| *n == name) {
+                found.push((name, module));
             }
         }
     }
+    found
+}
+
+/// Bring the copies of the linked folders' modules up to date, customer records
+/// left out, and remove copies no longer linked. Returns what could not be done;
+/// a module whose copy failed keeps its last copy.
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn sync_addons(ws: &Workspace, project: &str) -> Result<Vec<String>> {
+    let root = dir(ws, project)?;
+    let linked = root.join(ADDONS);
+    let modules = linked_modules(&root);
+    let mut problems = Vec::new();
+    for (name, module) in &modules {
+        if let Err(e) = sync_module(module, &linked.join(name)) {
+            problems.push(format!("{name} could not be copied again: {e:#}"));
+        }
+    }
+    for e in entries(&linked)? {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !modules.iter().any(|(n, _)| *n == name) {
+            if let Err(e) = remove_dir(&e.path()) {
+                problems.push(format!("{e:#}"));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// What the project's databases run with: the copies of the linked modules made
+/// by [`sync_addons`], and the uploaded modules.
+pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
+    let root = dir(ws, project)?;
+    let linked = root.join(ADDONS);
+    let mut modules: Vec<String> = linked_modules(&root)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| linked.join(name).is_dir())
+        .collect();
     let mut folders = vec![];
     if !modules.is_empty() {
         folders.push(linked);
@@ -328,11 +358,7 @@ pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
         folders.push(modules_dir(ws, project)?);
         modules.extend(uploaded.into_iter().map(|m| m.name));
     }
-    Ok(Addons {
-        folders,
-        modules,
-        problems,
-    })
+    Ok(Addons { folders, modules })
 }
 
 /// Copy a module again only when one of its files was added, removed or changed
@@ -467,9 +493,9 @@ pub fn install(
     project: &str,
     runtime: &odoo_runtime::runtime::Runtime,
 ) -> Result<()> {
-    let addons = addons(ws, project)?;
     // Installed from the last good copy, but the person should know it is old.
-    let mut errors = addons.problems.clone();
+    let mut errors = sync_addons(ws, project)?;
+    let addons = addons(ws, project)?;
     for db in read(ws, project)?.databases {
         let done = runtime
             .set_extra_addons(&db, &addons.folders)
@@ -484,7 +510,7 @@ pub fn install(
 
 pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
     write_atomic(
-        &dir(ws, project)?.join(INSTRUCTIONS),
+        &create_dir(ws, project)?.join(INSTRUCTIONS),
         text.trim().as_bytes(),
     )
 }
@@ -492,7 +518,8 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
 /// Add any file, as a session attachment is kept: its text without personal
 /// data, a picture or code as it is, any other file only named.
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
-    let a = crate::attachments::attach_document(&dir(ws, project)?, path, &Default::default())?;
+    let a =
+        crate::attachments::attach_document(&create_dir(ws, project)?, path, &Default::default())?;
     let name = Path::new(&a.text_file)
         .file_name()
         .unwrap_or_default()
@@ -558,7 +585,7 @@ fn import(
                 .is_some_and(|e| e.eq_ignore_ascii_case("zip")),
             "Choose a Studio export (.zip) or a folder of modules."
         );
-        unpacked = stage_dir(&dir(ws, project)?.join("unzip"))?;
+        unpacked = stage_dir(&create_dir(ws, project)?.join("unzip"))?;
         let ok = Command::new("unzip")
             .args([
                 "-qo".as_ref(),

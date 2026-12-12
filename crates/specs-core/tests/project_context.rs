@@ -373,6 +373,9 @@ fn modules_are_installed_from_a_copy_without_customer_records() {
     fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
     fs::write(m.join("data/data.xml"), STUDIO_DATA).unwrap();
     project_context::add_module_folder(&ws, "Acme", &repo).unwrap();
+    assert!(project_context::sync_addons(&ws, "Acme")
+        .unwrap()
+        .is_empty());
     let addons = project_context::addons(&ws, "Acme").unwrap();
     assert_eq!(addons.modules, ["acme_partner"]);
     let copy = addons
@@ -481,11 +484,11 @@ fn copy_of(ws: &Workspace, file: &str) -> std::path::PathBuf {
 fn a_file_deleted_from_a_linked_module_leaves_the_copy() {
     let (d, ws) = workspace();
     let m = linked_module(d.path(), &ws);
-    project_context::addons(&ws, "Acme").unwrap();
+    project_context::sync_addons(&ws, "Acme").unwrap();
     assert!(copy_of(&ws, "views/a.xml").is_file());
     // Deleting an older file leaves the newest time of the module unchanged.
     fs::remove_file(m.join("views/a.xml")).unwrap();
-    project_context::addons(&ws, "Acme").unwrap();
+    project_context::sync_addons(&ws, "Acme").unwrap();
     assert!(!copy_of(&ws, "views/a.xml").exists());
     assert!(copy_of(&ws, "views/b.xml").is_file());
 }
@@ -494,16 +497,13 @@ fn a_file_deleted_from_a_linked_module_leaves_the_copy() {
 fn a_module_that_cannot_be_copied_keeps_its_last_copy_and_is_reported() {
     let (d, ws) = workspace();
     let m = linked_module(d.path(), &ws);
-    project_context::addons(&ws, "Acme").unwrap();
+    project_context::sync_addons(&ws, "Acme").unwrap();
     fs::write(m.join("views/a.xml"), b"<odoo>\xff\xfe</odoo>").unwrap();
+    let problems = project_context::sync_addons(&ws, "Acme").unwrap();
     let addons = project_context::addons(&ws, "Acme").unwrap();
     assert_eq!(addons.modules, ["acme_partner"], "the last copy still runs");
-    assert_eq!(addons.problems.len(), 1, "{:?}", addons.problems);
-    assert!(
-        addons.problems[0].contains("acme_partner"),
-        "{:?}",
-        addons.problems
-    );
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("acme_partner"), "{problems:?}");
     assert_eq!(
         fs::read_to_string(copy_of(&ws, "views/a.xml")).unwrap(),
         "<odoo/>"
@@ -543,4 +543,14 @@ fn a_failed_import_keeps_the_module_and_leaves_no_unpacked_files() {
         .filter(|n| n.starts_with(".tmp") || n.contains("import"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn reading_a_projects_context_creates_no_folders() {
+    let (d, ws) = workspace();
+    project_context::read(&ws, "Acme").unwrap();
+    project_context::prompt(&ws, "Acme").unwrap();
+    project_context::addons(&ws, "Acme").unwrap();
+    project_context::memory_file(&ws, "Acme").unwrap();
+    assert!(!d.path().join("Acme/.context").exists());
 }
