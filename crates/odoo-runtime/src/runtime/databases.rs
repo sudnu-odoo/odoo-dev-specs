@@ -57,17 +57,36 @@ pub struct NewDatabase {
     pub enterprise: bool,
 }
 
-type Catalog = BTreeMap<String, DatabaseInfo>;
-
-fn clean_modules(modules: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for m in modules.iter().map(|m| m.trim()).filter(|m| !m.is_empty()) {
-        if !out.iter().any(|o| o == m) {
-            out.push(m.to_string());
+impl DatabaseInfo {
+    /// A database as first recorded: just made, used now.
+    fn new(name: &str, label: String, spec: DatabaseSpec, auto: bool) -> Self {
+        Self {
+            name: name.into(),
+            label,
+            version: spec.version,
+            modules: spec.modules,
+            demo_data: spec.demo_data,
+            enterprise: spec.enterprise,
+            auto,
+            extra_addons: Vec::new(),
+            created_at: now_ms(),
+            last_used: now_ms(),
+            size_bytes: 0,
+            running: false,
         }
     }
-    out
+
+    fn spec(&self) -> DatabaseSpec {
+        DatabaseSpec::new(
+            &self.version,
+            &self.modules,
+            self.demo_data,
+            self.enterprise,
+        )
+    }
 }
+
+type Catalog = BTreeMap<String, DatabaseInfo>;
 
 /// The database a session's screenshots use; `None` means Auto.
 pub fn session_database(session_dir: &Path) -> Option<String> {
@@ -143,22 +162,9 @@ impl Runtime {
         );
         let _setup = self.setup_lock(&new.version)?;
         let name = self.numbered_name(&new.version)?;
-        let modules = clean_modules(&new.modules);
-        self.install(&new.version, &name, &modules, new.demo_data, new.enterprise)?;
-        let info = DatabaseInfo {
-            name: name.clone(),
-            label: label.into(),
-            version: new.version.clone(),
-            modules,
-            demo_data: new.demo_data,
-            enterprise: new.enterprise,
-            auto: false,
-            extra_addons: Vec::new(),
-            created_at: now_ms(),
-            last_used: now_ms(),
-            size_bytes: 0,
-            running: false,
-        };
+        let spec = DatabaseSpec::new(&new.version, &new.modules, new.demo_data, new.enterprise);
+        self.install(&name, &spec)?;
+        let info = DatabaseInfo::new(&name, label.into(), spec, false);
         self.edit_catalog(|c| {
             c.insert(name, info.clone());
             Ok(())
@@ -223,14 +229,7 @@ impl Runtime {
         let info = self.database_info(name)?;
         let _setup = self.setup_lock(&info.version)?;
         self.drop_database(name)?;
-        let modules = clean_modules(&info.modules);
-        self.install(
-            &info.version,
-            name,
-            &modules,
-            info.demo_data,
-            info.enterprise,
-        )?;
+        self.install(name, &info.spec())?;
         self.edit_catalog(|c| {
             c.insert(
                 name.into(),
@@ -400,35 +399,15 @@ impl Runtime {
     }
 
     /// Record a database made for screenshots (no-op when already known).
-    pub(super) fn remember_auto(
-        &self,
-        name: &str,
-        version: &str,
-        modules: &[String],
-        demo_data: bool,
-        enterprise: bool,
-    ) -> Result<()> {
-        let modules = clean_modules(modules);
-        let label = if modules.is_empty() {
-            format!("Auto {version}")
+    pub(super) fn remember_auto(&self, name: &str, spec: DatabaseSpec) -> Result<()> {
+        let label = if spec.modules.is_empty() {
+            format!("Auto {}", spec.version)
         } else {
-            format!("Auto {version}: {}", modules.join(", "))
+            format!("Auto {}: {}", spec.version, spec.modules.join(", "))
         };
         self.edit_catalog(|c| {
-            c.entry(name.into()).or_insert(DatabaseInfo {
-                name: name.into(),
-                label,
-                version: version.into(),
-                modules,
-                demo_data,
-                enterprise,
-                auto: true,
-                extra_addons: Vec::new(),
-                created_at: now_ms(),
-                last_used: now_ms(),
-                size_bytes: 0,
-                running: false,
-            });
+            c.entry(name.into())
+                .or_insert_with(|| DatabaseInfo::new(name, label, spec, true));
             Ok(())
         })
     }
@@ -441,23 +420,17 @@ impl Runtime {
     }
 
     /// Run `odoo-bin -i` to make the database; a half-made one is removed on failure.
-    pub(super) fn install(
-        &self,
-        version: &str,
-        name: &str,
-        modules: &[String],
-        demo_data: bool,
-        enterprise: bool,
-    ) -> Result<()> {
+    pub(super) fn install(&self, name: &str, spec: &DatabaseSpec) -> Result<()> {
+        let version = &spec.version;
         let python = self.ensure_venv(version)?;
-        let mods = if modules.is_empty() {
+        let mods = if spec.modules.is_empty() {
             "base".to_string()
         } else {
-            modules.join(",")
+            spec.modules.join(",")
         };
-        let mut args = self.odoo_args(version, name, enterprise);
+        let mut args = self.odoo_args(version, name, spec.enterprise);
         args.extend(["-i".into(), mods.clone()]);
-        args.extend(demo_flags(version, demo_data));
+        args.extend(demo_flags(version, spec.demo_data));
         args.push("--stop-after-init".into());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let Err(e) = self.run_to_end(&python, &args) {

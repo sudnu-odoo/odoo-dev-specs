@@ -126,45 +126,72 @@ pub fn demo_flags(version: &str, demo_data: bool) -> Vec<String> {
     }
 }
 
-/// Database name for an Odoo version and module set, e.g. `specs_19_0_sale_stock`.
-pub fn database_name(
-    version: &str,
-    modules: &[String],
-    demo_data: bool,
-    enterprise: bool,
-) -> String {
-    let mut mods: Vec<&str> = modules
-        .iter()
-        .map(|m| m.trim())
-        .filter(|m| !m.is_empty())
-        .collect();
-    mods.sort_unstable();
-    mods.dedup();
-    if mods.is_empty() {
-        mods.push("base");
+/// What a database is made of: the Odoo it runs and the apps installed in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseSpec {
+    pub version: String,
+    /// Technical names, trimmed and without duplicates.
+    pub modules: Vec<String>,
+    pub demo_data: bool,
+    pub enterprise: bool,
+}
+
+impl DatabaseSpec {
+    pub fn new(version: &str, modules: &[String], demo_data: bool, enterprise: bool) -> Self {
+        Self {
+            version: version.into(),
+            modules: clean_modules(modules),
+            demo_data,
+            enterprise,
+        }
     }
-    // Demo and no-demo data cannot share a database, so they get different names.
-    // ("_demo": databases made before demo data was really loaded on Odoo 19 had no
-    // suffix and are empty, so they are never reused.)
-    let suffix = if demo_data { "_demo" } else { "_nodemo" };
-    // Enterprise installs more modules (e.g. web_enterprise): its own databases.
-    let edition = if enterprise { "_ee" } else { "" };
-    let raw = format!("{DB_PREFIX}{version}_{}{edition}{suffix}", mods.join("_"));
-    let name: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_lowercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if name.len() <= MAX_NAME {
-        return name;
+
+    /// The name of the screenshot database made from this spec, e.g.
+    /// `specs_19_0_sale_stock_demo`: the same spec always gets the same name.
+    pub fn name(&self) -> String {
+        let mut mods: Vec<&str> = self.modules.iter().map(String::as_str).collect();
+        mods.sort_unstable();
+        if mods.is_empty() {
+            mods.push("base");
+        }
+        // Demo and no-demo data cannot share a database, so they get different names.
+        // ("_demo": databases made before demo data was really loaded on Odoo 19 had no
+        // suffix and are empty, so they are never reused.)
+        let suffix = if self.demo_data { "_demo" } else { "_nodemo" };
+        // Enterprise installs more modules (e.g. web_enterprise): its own databases.
+        let edition = if self.enterprise { "_ee" } else { "" };
+        let raw = format!(
+            "{DB_PREFIX}{}_{}{edition}{suffix}",
+            self.version,
+            mods.join("_")
+        );
+        let name: String = raw
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if name.len() <= MAX_NAME {
+            return name;
+        }
+        // Too long: keep a readable prefix and make it unique with a hash of the full name.
+        format!("{}_{:016x}", &name[..MAX_NAME - 17], fnv1a(&name))
     }
-    // Too long: keep a readable prefix and make it unique with a hash of the full name.
-    format!("{}_{:016x}", &name[..MAX_NAME - 17], fnv1a(&name))
+}
+
+/// Module names trimmed, without empty ones or duplicates, in their first order.
+fn clean_modules(modules: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in modules.iter().map(|m| m.trim()).filter(|m| !m.is_empty()) {
+        if !out.iter().any(|o| o == m) {
+            out.push(m.to_string());
+        }
+    }
+    out
 }
 
 /// What a `specs_*` name says about its database, for databases the catalog
@@ -466,12 +493,17 @@ impl Runtime {
         // at a time per version sets up the source, Python environment and database,
         // so none sees a half-installed environment or a database still being built.
         let _setup = self.setup_lock(version)?;
-        let enterprise = self.enterprise_dir(version);
-        let name = database_name(version, modules, demo_data, enterprise.is_some());
+        let spec = DatabaseSpec::new(
+            version,
+            modules,
+            demo_data,
+            self.enterprise_available(version),
+        );
+        let name = spec.name();
         if !self.databases()?.contains(&name) {
-            self.install(version, &name, modules, demo_data, enterprise.is_some())?;
+            self.install(&name, &spec)?;
         }
-        self.remember_auto(&name, version, modules, demo_data, enterprise.is_some())?;
+        self.remember_auto(&name, spec)?;
         Ok(name)
     }
 
@@ -811,6 +843,10 @@ fn free_port() -> Result<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn database_name(version: &str, modules: &[String], demo: bool, ee: bool) -> String {
+        DatabaseSpec::new(version, modules, demo, ee).name()
+    }
 
     #[test]
     fn database_names_are_stable_and_readable() {
