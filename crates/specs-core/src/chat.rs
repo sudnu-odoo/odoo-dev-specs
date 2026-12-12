@@ -80,7 +80,23 @@ pub async fn send_message(
             message: message.clone(),
         });
     }
-    let invocation = build_invocation(workspace, &context, text, assistant)?;
+    let invocation = match build_invocation(workspace, &context, text, assistant) {
+        Ok(invocation) => invocation,
+        // Kept in the transcript like any failed answer: the message is there already.
+        Err(e) => {
+            let message = format!("{e:#}");
+            workspace.append_transcript(
+                session_id,
+                &[TranscriptEntry::Error {
+                    message: message.clone(),
+                }],
+            )?;
+            return Ok(ChatEvent::Finished {
+                is_error: true,
+                message: Some(message),
+            });
+        }
+    };
     run_and_record(workspace, &context.meta, invocation, on_event, cancel).await
 }
 
@@ -227,7 +243,7 @@ fn build_invocation(
             }
             // The prompt is an argument; nothing is read from stdin.
             (
-                antigravity::args(&spec),
+                antigravity::args(&spec)?,
                 antigravity::parse_line,
                 String::new(),
             )

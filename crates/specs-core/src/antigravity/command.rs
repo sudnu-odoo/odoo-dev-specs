@@ -12,7 +12,10 @@ use crate::assistant::{mcp_config, DiagramTools, TurnSpec, MCP_SERVER_NAME, SYST
 /// documents no rule allowing edits to one file only, so headless runs cannot
 /// change the project memory. The diagram tools' server config is written by
 /// [`write_mcp_config`]; only their approval is passed here.
-pub fn args(spec: &TurnSpec) -> Vec<String> {
+///
+/// # Errors
+/// The prompt is longer than one program argument may be on Linux.
+pub fn args(spec: &TurnSpec) -> anyhow::Result<Vec<String>> {
     let prompt = match &spec.conversation_id {
         None => format!(
             "{SYSTEM_PROMPT}\n\n{}\n\n---\n\n{}",
@@ -23,6 +26,16 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         Some(_) if spec.prompt.starts_with('-') => format!(" {}", spec.prompt),
         Some(_) => spec.prompt.clone(),
     };
+    // agy documents no other way to take a plain prompt (its stream-json input
+    // has no published message format), and Linux caps one argument.
+    anyhow::ensure!(
+        prompt.len() < MAX_ARGUMENT,
+        "This message is too long for Antigravity: with the instructions, the project's \
+context and its memory it takes {} KB, and at most {} KB can be given. Shorten the project's \
+instructions or memory, or use Claude for this project.",
+        prompt.len().div_ceil(1024),
+        MAX_ARGUMENT / 1024
+    );
     let mut a: Vec<String> = [
         "-p".to_string(),
         prompt,
@@ -53,8 +66,11 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     if let Some(effort) = spec.effort.filter(|_| !model_sets_effort) {
         a.extend(["--effort".to_string(), effort.as_str().into()]);
     }
-    a
+    Ok(a)
 }
+
+/// Linux's longest single argument (`MAX_ARG_STRLEN`), its closing NUL included.
+const MAX_ARGUMENT: usize = 128 * 1024;
 
 /// Where the Odoo source is. agy can read `--add-dir` folders but does not tell the
 /// model about them, so it would otherwise search the whole disk.
@@ -124,6 +140,10 @@ mod tests {
             effort: None,
             diagram_tools: None,
         }
+    }
+
+    fn args(spec: &TurnSpec) -> Vec<String> {
+        super::args(spec).unwrap()
     }
 
     fn value_after<'a>(a: &'a [String], flag: &str) -> Option<&'a str> {
@@ -202,6 +222,20 @@ mod tests {
         let mut s = spec(Some("c"));
         s.prompt = "-1 day".into();
         assert!(!args(&s)[1].starts_with('-'));
+    }
+
+    #[test]
+    fn a_prompt_too_long_for_one_argument_is_refused_with_a_reason() {
+        // Linux refuses to start a program with one argument over 128 KiB (E2BIG).
+        let mut s = spec(Some("c"));
+        s.prompt = "x".repeat(200 * 1024);
+        let err = super::args(&s).unwrap_err();
+        assert!(
+            err.to_string().contains("too long for Antigravity"),
+            "{err}"
+        );
+        s.prompt = "x".repeat(100 * 1024);
+        assert!(super::args(&s).is_ok());
     }
 
     #[test]
