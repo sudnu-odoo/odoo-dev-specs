@@ -29,7 +29,7 @@ describe("UpdateBanner", () => {
       "Faster setup",
     ]);
     await userEvent.click(screen.getByRole("button", { name: "Update now" }));
-    expect(mocked.installUpdate).toHaveBeenCalledWith(RELEASE);
+    expect(mocked.installUpdate).toHaveBeenCalledWith(RELEASE.version);
     expect(screen.getByText("Installing the update…")).toBeInTheDocument();
   });
 

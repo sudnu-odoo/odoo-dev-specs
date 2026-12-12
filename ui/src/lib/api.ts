@@ -130,7 +130,7 @@ export const api = {
   /** A newer version on GitHub, or null (always null in development builds). */
   checkUpdate: () => invoke<AppRelease | null>("check_update"),
   /** Install it with the password window; the app restarts when done. */
-  installUpdate: (release: AppRelease) => invoke<void>("install_update", { release }),
+  installUpdate: (version: string) => invoke<void>("install_update", { version }),
   setupStatus: () => invoke<SetupStatus>("setup_status"),
   /** Use the Odoo source found on the computer where it is; returns the versions. */
   useFoundSources: () => invoke<string[]>("use_found_sources"),

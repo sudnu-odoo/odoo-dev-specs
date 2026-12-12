@@ -81,11 +81,35 @@ pub fn update_from(release: GhRelease, current: &str) -> Option<Release> {
     })
 }
 
+/// Whether `url` is a download of this repository's GitHub releases: the only
+/// packages the updater installs (as root).
+fn is_release_asset(url: &str) -> bool {
+    let prefix = format!("https://github.com/{}/releases/download/", repo());
+    url.strip_prefix(&prefix).is_some_and(|rest| {
+        !rest
+            .split('/')
+            .any(|part| part.is_empty() || part == ".." || part == ".")
+    })
+}
+
 fn client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
-        .user_agent(concat!("OdooDevSpecs/", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("OdooDevSpecs/{VERSION}"))
         .build()
+}
+
+async fn fetch_release(url: &str) -> Result<GhRelease, String> {
+    client()
+        .map(|c| c.get(url))
+        .map_err(|e| e.to_string())?
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("Could not check for updates: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Could not read the update information: {e}"))
 }
 
 /// A newer version on GitHub, if there is one. Development builds say no.
@@ -95,36 +119,32 @@ pub async fn check_update() -> Result<Option<Release>, String> {
         return Ok(None);
     }
     let url = format!("https://api.github.com/repos/{}/releases/latest", repo());
-    let release: GhRelease = client()
-        .map(|c| c.get(&url))
-        .map_err(|e| e.to_string())?
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("Could not check for updates: {e}"))?
-        .json()
-        .await
-        .map_err(|e| format!("Could not read the update information: {e}"))?;
-    Ok(update_from(release, VERSION))
+    Ok(update_from(fetch_release(&url).await?, VERSION))
 }
 
-/// Download the release's .deb, install it with the password window, restart.
+/// Download the .deb of release `version`, install it with the password window,
+/// restart. The webview names only the version: the package URL comes from
+/// GitHub again and must be one of this repository's release assets.
 #[tauri::command]
-pub async fn install_update<R: Runtime>(app: AppHandle<R>, release: Release) -> Result<(), String> {
+pub async fn install_update<R: Runtime>(app: AppHandle<R>, version: String) -> Result<(), String> {
+    let url = format!(
+        "https://api.github.com/repos/{}/releases/tags/v{}",
+        repo(),
+        version.trim_start_matches('v')
+    );
+    let release = update_from(fetch_release(&url).await?, VERSION)
+        .ok_or("This release is not a newer version with a package.")?;
+    if !is_release_asset(&release.deb_url) {
+        return Err("The update package is not a GitHub release of this app.".into());
+    }
     let dir = cache_dir().ok_or("There is no cache folder to download the update to.")?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("odoo-dev-specs_{}_amd64.deb", release.version));
-    let bytes = client()
-        .map_err(|e| e.to_string())?
-        .get(&release.deb_url)
-        .send()
+    tokio::fs::create_dir_all(&dir)
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("The download failed: {e}"))?
-        .bytes()
+        .map_err(|e| e.to_string())?;
+    let path = dir.join(format!("odoo-dev-specs_{}_amd64.deb", release.version));
+    download(&release.deb_url, &path)
         .await
         .map_err(|e| format!("The download failed: {e}"))?;
-    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     let installed = tauri::async_runtime::spawn_blocking({
         let path = path.clone();
         move || {
@@ -144,6 +164,24 @@ pub async fn install_update<R: Runtime>(app: AppHandle<R>, release: Release) -> 
         );
     }
     app.restart();
+}
+
+async fn download(url: &str, path: &std::path::Path) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let mut response = client()
+        .map(|c| c.get(url))
+        .map_err(|e| e.to_string())?
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?;
+    let mut file = tokio::fs::File::create(path)
+        .await
+        .map_err(|e| e.to_string())?;
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+    }
+    file.flush().await.map_err(|e| e.to_string())
 }
 
 fn cache_dir() -> Option<PathBuf> {
@@ -198,6 +236,22 @@ mod tests {
             update_from(release("v0.2.0", &["notes.txt"]), "0.1.4"),
             None
         );
+    }
+
+    #[test]
+    fn only_assets_of_this_repository_on_github_are_downloaded() {
+        let ok = "https://github.com/sudnu-odoo/odoo-dev-specs/releases/download/v0.2.0/odoo-dev-specs_0.2.0_amd64.deb";
+        assert!(is_release_asset(ok));
+        for bad in [
+            "https://example.com/sudnu-odoo/odoo-dev-specs/releases/download/v0.2.0/x.deb",
+            "https://github.com/someone-else/odoo-dev-specs/releases/download/v0.2.0/x.deb",
+            "https://github.com/sudnu-odoo/odoo-dev-specs-evil/releases/download/v0.2.0/x.deb",
+            "http://github.com/sudnu-odoo/odoo-dev-specs/releases/download/v0.2.0/x.deb",
+            "https://github.com.evil.io/sudnu-odoo/odoo-dev-specs/releases/download/v0.2.0/x.deb",
+            "https://github.com/sudnu-odoo/odoo-dev-specs/releases/download/../../../x.deb",
+        ] {
+            assert!(!is_release_asset(bad), "{bad}");
+        }
     }
 
     #[test]
