@@ -531,17 +531,19 @@ impl Runtime {
         }
     }
 
-    /// Whether an Odoo of this version is running right now.
+    /// Whether an Odoo of this version is running right now. An unreadable server
+    /// list counts as running: its sources must not change under a live server.
     fn version_running(&self, version: &str) -> bool {
-        let catalog = self.load_catalog_versions();
-        self.load_state()
-            .unwrap_or_default()
-            .servers
-            .keys()
-            .any(|db| {
-                catalog.get(db).cloned().unwrap_or_default() == version
-                    && self.already_running(db).is_some()
-            })
+        let Ok(state) = self.load_state() else {
+            return true;
+        };
+        let catalog = self.load_catalog();
+        state.servers.iter().any(|(db, entry)| {
+            let db_version = catalog
+                .get(db)
+                .map_or_else(|| DbName::parse(db).version, |info| info.version.clone());
+            db_version == version && is_alive(entry.pid) && answers(entry.port)
+        })
     }
 
     /// Update the version's source when its last update is older than `max_age`

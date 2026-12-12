@@ -78,26 +78,6 @@ fn clean_modules(modules: &[String]) -> Vec<String> {
     out
 }
 
-/// Databases made for screenshots end in `_demo` when they have demo data; those
-/// without a suffix were made before demo data loaded on Odoo 19 and are empty.
-fn demo_from_name(name: &str) -> bool {
-    name.ends_with("_demo")
-}
-
-/// "specs_19_0_sale_demo" -> "19.0", for databases the catalog never saw.
-fn version_from_name(name: &str) -> String {
-    let mut parts = name.trim_start_matches(DB_PREFIX).split('_');
-    match (parts.next(), parts.next()) {
-        (Some(major), Some(minor))
-            if major.chars().all(|c| c.is_ascii_digit())
-                && minor.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            format!("{major}.{minor}")
-        }
-        _ => String::new(),
-    }
-}
-
 /// The database a session's screenshots use; `None` means Auto.
 pub fn session_database(session_dir: &Path) -> Option<String> {
     let text = fs::read_to_string(session_dir.join(SESSION_FILE)).ok()?;
@@ -136,7 +116,7 @@ impl Runtime {
                     .unwrap_or_else(|| self.discover(&name));
                 // Older app versions wrote the demo-data flag wrong; the name says it.
                 if info.auto && !name.starts_with(&format!("{DB_PREFIX}db_")) {
-                    info.demo_data = demo_from_name(&name);
+                    info.demo_data = DbName::parse(&name).demo_data.unwrap_or(false);
                 }
                 info.size_bytes = size;
                 info.running = self.already_running(&name).is_some();
@@ -554,13 +534,13 @@ impl Runtime {
     }
 
     fn unknown(&self, name: &str) -> DatabaseInfo {
-        let version = version_from_name(name);
+        let decoded = DbName::parse(name);
         DatabaseInfo {
             name: name.into(),
-            label: format!("Auto {version}").trim().to_string(),
-            enterprise: name.contains("_ee_"),
-            demo_data: demo_from_name(name),
-            version,
+            label: format!("Auto {}", decoded.version).trim().to_string(),
+            enterprise: decoded.enterprise.unwrap_or(false),
+            demo_data: decoded.demo_data.unwrap_or(false),
+            version: decoded.version,
             modules: Vec::new(),
             auto: true,
             extra_addons: Vec::new(),
@@ -639,9 +619,10 @@ impl Runtime {
     /// Whether the database runs with enterprise: as recorded, or for databases the
     /// catalog never saw, as their name says.
     pub(super) fn runs_enterprise(&self, database: &str) -> bool {
-        self.load_catalog()
-            .get(database)
-            .map_or(database.contains("_ee_"), |info| info.enterprise)
+        self.load_catalog().get(database).map_or_else(
+            || DbName::parse(database).enterprise.unwrap_or(false),
+            |info| info.enterprise,
+        )
     }
 
     /// The name the "New database" form suggests: "db-19-1", "db-19-2"…
@@ -681,25 +662,7 @@ impl Runtime {
     pub(super) fn database_version(&self, name: &str) -> String {
         self.load_catalog()
             .get(name)
-            .map_or_else(|| version_from_name(name), |info| info.version.clone())
-    }
-
-    /// Database name -> its Odoo version, for every database the app knows.
-    pub(super) fn load_catalog_versions(&self) -> BTreeMap<String, String> {
-        self.load_catalog()
-            .into_iter()
-            .map(|(name, info)| (name, info.version))
-            .chain(
-                self.load_state()
-                    .unwrap_or_default()
-                    .servers
-                    .into_keys()
-                    .map(|name| (name.clone(), version_from_name(&name))),
-            )
-            .fold(BTreeMap::new(), |mut map, (name, version)| {
-                map.entry(name).or_insert(version);
-                map
-            })
+            .map_or_else(|| DbName::parse(name).version, |info| info.version.clone())
     }
 
     pub(super) fn load_catalog(&self) -> Catalog {

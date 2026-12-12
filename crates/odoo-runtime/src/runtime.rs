@@ -171,6 +171,68 @@ pub fn database_name(
     format!("{}_{:016x}", &name[..MAX_NAME - 17], fnv1a(&name))
 }
 
+/// What a `specs_*` name says about its database, for databases the catalog
+/// does not know. Reads the names `database_name` makes (and older ones without
+/// the demo suffix) and the numbered `specs_db_<version>_<n>` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DbName {
+    /// "19.0", "saas-18.2"; empty when the name does not say.
+    pub version: String,
+    /// `None` when the name does not say (numbered or shortened with a hash).
+    pub demo_data: Option<bool>,
+    pub enterprise: Option<bool>,
+}
+
+impl DbName {
+    pub fn parse(name: &str) -> Self {
+        let rest = name.strip_prefix(DB_PREFIX).unwrap_or(name);
+        let (rest, numbered) = match rest.strip_prefix("db_") {
+            Some(rest) => (rest, true),
+            None => (rest, false),
+        };
+        let parts: Vec<&str> = rest.split('_').collect();
+        let digits = |p: Option<&&str>| {
+            p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        };
+        let version = match parts.first() {
+            Some(&"saas") if digits(parts.get(1)) && digits(parts.get(2)) => {
+                format!("saas-{}.{}", parts[1], parts[2])
+            }
+            Some(_) if numbered && digits(parts.first()) => format!("{}.0", parts[0]),
+            Some(_) if digits(parts.first()) && digits(parts.get(1)) => {
+                format!("{}.{}", parts[0], parts[1])
+            }
+            _ => String::new(),
+        };
+        if numbered || is_hashed(name) {
+            return Self {
+                version,
+                demo_data: None,
+                enterprise: None,
+            };
+        }
+        let (demo, base) = if let Some(base) = rest.strip_suffix("_nodemo") {
+            (false, base)
+        } else if let Some(base) = rest.strip_suffix("_demo") {
+            (true, base)
+        } else {
+            (false, rest)
+        };
+        Self {
+            version,
+            demo_data: Some(demo),
+            enterprise: Some(base.ends_with("_ee")),
+        }
+    }
+}
+
+/// Whether `database_name` shortened the name with a hash, dropping its suffixes.
+fn is_hashed(name: &str) -> bool {
+    name.len() == MAX_NAME
+        && name.as_bytes()[MAX_NAME - 17] == b'_'
+        && name[MAX_NAME - 16..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn fnv1a(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
@@ -783,6 +845,37 @@ mod tests {
         let long = database_name("19.0", &many, true, false);
         assert!(long.len() <= MAX_NAME, "PostgreSQL limit: {long}");
         assert_ne!(long, database_name("19.0", &many[..19], true, false));
+    }
+
+    #[test]
+    fn database_names_decode_what_they_encode() {
+        for (version, modules, demo, ee) in [
+            ("19.0", vec!["sale".to_string()], true, false),
+            ("19.0", vec![], false, true),
+            ("saas-18.2", vec!["stock".to_string()], true, true),
+            ("17.0", vec!["x_ee_y".to_string()], false, false),
+        ] {
+            let name = database_name(version, &modules, demo, ee);
+            let decoded = DbName::parse(&name);
+            assert_eq!(decoded.version, version, "{name}");
+            assert_eq!(decoded.demo_data, Some(demo), "{name}");
+            assert_eq!(decoded.enterprise, Some(ee), "{name}");
+        }
+    }
+
+    #[test]
+    fn hashed_and_older_names_decode_what_they_still_say() {
+        let many: Vec<String> = (0..20).map(|i| format!("x_ee_module_{i}")).collect();
+        let hashed = DbName::parse(&database_name("saas-18.2", &many, true, false));
+        assert_eq!(hashed.version, "saas-18.2");
+        assert_eq!((hashed.demo_data, hashed.enterprise), (None, None));
+        // Made before the demo suffix: no demo data, community.
+        let old = DbName::parse("specs_19_0_sale");
+        assert_eq!(old.version, "19.0");
+        assert_eq!((old.demo_data, old.enterprise), (Some(false), Some(false)));
+        assert_eq!(DbName::parse("specs_db_19_3").version, "19.0");
+        assert_eq!(DbName::parse("specs_db_saas_18_2_1").version, "saas-18.2");
+        assert_eq!(DbName::parse("specs_whatever").version, "");
     }
 
     #[test]
