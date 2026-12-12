@@ -2,7 +2,6 @@
 //! and which Odoo source it reads. The app only gathers the inputs and runs the
 //! result, so these rules are tested here, without the desktop shell.
 
-use anyhow::{bail, Context, Result};
 use odoo_runtime::runtime::{Runtime, Tools};
 
 use crate::assistant::AssistantConfig;
@@ -27,20 +26,42 @@ pub struct PreparedTurn {
     pub config: AssistantConfig,
 }
 
+/// Why a turn cannot run, as a message for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TurnError {
+    /// The assistant is missing or logged out: worth checking the computer again,
+    /// the person may have just installed it or logged in.
+    AssistantNotReady(String),
+    /// The message or the choice of assistant is not acceptable as it is.
+    Refused(String),
+}
+
+impl std::fmt::Display for TurnError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AssistantNotReady(message) | Self::Refused(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for TurnError {}
+
 /// Decide how a turn runs, from the app's base config, the latest settings and the
 /// assistants on this computer.
 ///
 /// # Errors
-/// A message for the person: an empty message, an assistant not installed or not
-/// logged in, or one that does not match the session.
+/// [`TurnError::Refused`] for an empty message or a model of another assistant
+/// than the session's; [`TurnError::AssistantNotReady`] for an assistant not
+/// installed or not logged in.
 pub fn prepare_turn(
     base: &AssistantConfig,
     settings: &Settings,
     assistants: &[ProviderStatus],
     request: TurnRequest<'_>,
-) -> Result<PreparedTurn> {
+) -> Result<PreparedTurn, TurnError> {
+    use TurnError::{AssistantNotReady, Refused};
     if request.text.trim().is_empty() {
-        bail!("The message is empty.");
+        return Err(Refused("The message is empty.".into()));
     }
     let session = request.session;
     let mut config = base.clone();
@@ -53,18 +74,25 @@ pub fn prepare_turn(
         request.model.as_deref().and_then(models::provider_of),
         settings.provider,
     )
-    .map_err(anyhow::Error::msg)?;
+    .map_err(Refused)?;
     let status = assistants
         .iter()
         .find(|s| s.provider == config.provider)
-        .context("Unknown assistant.")?;
+        .ok_or_else(|| AssistantNotReady("Unknown assistant.".into()))?;
     config.program = match &status.program {
         Some(program) if status.logged_in => program.clone(),
-        Some(_) => bail!(
-            "{} is not logged in. Log in from the model menu or in Settings.",
-            status.name
-        ),
-        None => bail!("{} is not installed on this computer.", status.name),
+        Some(_) => {
+            return Err(AssistantNotReady(format!(
+                "{} is not logged in. Log in from the model menu or in Settings.",
+                status.name
+            )))
+        }
+        None => {
+            return Err(AssistantNotReady(format!(
+                "{} is not installed on this computer.",
+                status.name
+            )))
+        }
     };
     config.effort = request
         .effort
@@ -222,6 +250,28 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("is not installed"), "{err}");
+    }
+
+    #[test]
+    fn only_a_missing_or_logged_out_assistant_is_worth_checking_again() {
+        let s = session("claude", false);
+        let logged_out = [assistant(Provider::Claude, true, false)];
+        let err = prepare_turn(
+            &base(),
+            &Settings::default(),
+            &logged_out,
+            request(&s, "hi", None),
+        )
+        .unwrap_err();
+        assert!(matches!(err, TurnError::AssistantNotReady(_)), "{err}");
+        let err = prepare_turn(
+            &base(),
+            &Settings::default(),
+            &both(),
+            request(&s, " ", None),
+        )
+        .unwrap_err();
+        assert!(matches!(err, TurnError::Refused(_)), "{err}");
     }
 
     #[test]

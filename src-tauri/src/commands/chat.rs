@@ -4,6 +4,7 @@ use serde::Serialize;
 use specs_core::chat;
 use specs_core::events::ChatEvent;
 use specs_core::providers::ProviderStatus;
+use specs_core::turn::TurnError;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
 /// Name of the event carrying [`ChatEventPayload`] to the UI.
@@ -70,7 +71,10 @@ pub async fn send_message<R: Runtime>(
     };
     let turn = match prepare(&assistants) {
         Ok(turn) => turn,
-        Err(_) => prepare(&provider_statuses(&state).await?).map_err(user_error)?,
+        Err(TurnError::AssistantNotReady(_)) => {
+            prepare(&provider_statuses(&state).await?).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
     };
     let assistant = turn.config;
 

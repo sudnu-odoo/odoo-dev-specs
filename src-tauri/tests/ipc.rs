@@ -964,6 +964,25 @@ fn messages_reuse_a_recent_check_of_the_assistants() {
 }
 
 #[test]
+fn a_refused_message_does_not_check_the_assistants_again() {
+    let h = harness(true);
+    let id = h.new_session();
+    h.events_until_finished(|| {
+        h.call("send_message", json!({"sessionId": id, "text": "first"}))
+            .unwrap();
+    });
+    let before = h.assistant_checks.load(std::sync::atomic::Ordering::SeqCst);
+    let refused = h
+        .call("send_message", json!({"sessionId": id, "text": "  "}))
+        .unwrap_err();
+    assert_eq!(refused, "The message is empty.");
+    assert_eq!(
+        h.assistant_checks.load(std::sync::atomic::Ordering::SeqCst),
+        before
+    );
+}
+
+#[test]
 fn logging_in_meanwhile_is_seen_at_once() {
     let h = harness(false);
     let id = h.new_session();
