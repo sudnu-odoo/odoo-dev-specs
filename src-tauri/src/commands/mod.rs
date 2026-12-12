@@ -4,6 +4,7 @@ mod chat;
 mod databases;
 mod projects;
 mod providers;
+mod running;
 mod sessions;
 mod settings;
 mod state;
@@ -15,8 +16,20 @@ use tauri::Runtime;
 
 type CmdResult<T> = Result<T, String>;
 
-fn user_error(e: anyhow::Error) -> String {
-    e.to_string()
+/// How every command reports a failure: the whole context chain ("Could not
+/// copy the module: Permission denied"), so the person sees why.
+pub(crate) fn user_error(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+/// Run file or process work on the blocking pool: plain commands run on the
+/// thread drawing the window, and async ones on the few async workers.
+pub(crate) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| format!("The background task failed: {e}"))
 }
 
 async fn with_workspace<T: Send + 'static>(
@@ -24,9 +37,8 @@ async fn with_workspace<T: Send + 'static>(
     action: impl FnOnce(&specs_core::workspace::Workspace) -> anyhow::Result<T> + Send + 'static,
 ) -> CmdResult<T> {
     let workspace = state.workspace.clone();
-    tauri::async_runtime::spawn_blocking(move || action(&workspace))
-        .await
-        .map_err(|error| error.to_string())?
+    blocking(move || action(&workspace))
+        .await?
         .map_err(user_error)
 }
 

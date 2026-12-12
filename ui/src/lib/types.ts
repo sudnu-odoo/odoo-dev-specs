@@ -17,11 +17,14 @@ export type { Model } from "./bindings/Model";
 export type { NewDatabase } from "./bindings/NewDatabase";
 export type { OdooVersions } from "./bindings/OdooVersions";
 export type { ProjectInfo } from "./bindings/ProjectInfo";
+export type { Provider } from "./bindings/Provider";
 export type { ProviderStatus } from "./bindings/ProviderStatus";
 export type { PublishedVersions } from "./bindings/PublishedVersions";
 export type { Release as AppRelease } from "./bindings/Release";
 export type { Report as EnvReport } from "./bindings/Report";
 export type { Requirement } from "./bindings/Requirement";
+export type { Effort } from "./bindings/Effort";
+export type { Hosting } from "./bindings/Hosting";
 export type { SessionData } from "./bindings/SessionData";
 export type { SessionMeta } from "./bindings/SessionMeta";
 export type { Settings } from "./bindings/Settings";
@@ -30,9 +33,6 @@ export type { SourceState } from "./bindings/SourceState";
 export type { Task as SetupTask } from "./bindings/Task";
 export type { TranscriptEntry } from "./bindings/TranscriptEntry";
 export type { VersionInfo } from "./bindings/VersionInfo";
-
-/** Where the client's Odoo runs: Odoo Online or Odoo.sh. */
-export type Hosting = "online" | "sh";
 
 /** A session is addressed by its project folder and id. */
 export interface SessionRef {

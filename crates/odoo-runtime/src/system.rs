@@ -6,8 +6,10 @@
 //! installed but stopped, or running without a database user for this person.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
+
+use crate::process::run_with_timeout;
 
 use serde::Serialize;
 
@@ -99,8 +101,8 @@ pub struct SystemReport {
     pub ready: bool,
 }
 
-/// One step of the fix script.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One step of the fix script, in the order the script runs them.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fix {
     /// `apt-get install` these Ubuntu packages.
     Packages(Vec<&'static str>),
@@ -281,36 +283,51 @@ pub fn report(p: &SystemProbe) -> SystemReport {
     }
 }
 
-/// The steps that fix what is missing, in order; empty when nothing is.
+impl Cause {
+    /// What the app does about it; nothing when only the person can fix it.
+    pub fn fixes(self) -> Vec<Fix> {
+        match self {
+            Cause::PostgresMissing => vec![
+                Fix::Packages(vec!["postgresql"]),
+                Fix::StartPostgres,
+                Fix::CreateUser,
+            ],
+            Cause::PostgresNoCluster | Cause::PostgresStopped => {
+                vec![Fix::StartPostgres, Fix::CreateUser]
+            }
+            Cause::PostgresPortTaken => vec![],
+            Cause::PostgresNoRole | Cause::PostgresNoAccess => vec![Fix::CreateUser],
+            Cause::PythonMissing | Cause::PythonTooOld => {
+                vec![Fix::Packages(vec!["python3", "python3-venv"])]
+            }
+            Cause::PythonNoVenv => vec![Fix::Packages(vec!["python3-venv"])],
+            Cause::GitMissing => vec![Fix::Packages(vec!["git"])],
+            Cause::PdfToolsMissing => vec![Fix::Packages(vec!["poppler-utils"])],
+            Cause::ChromeMissing => vec![Fix::Chrome],
+        }
+    }
+}
+
+/// The steps that fix what the report says is wrong, in the order the script runs
+/// them (packages first, in one install); empty when nothing is to do.
 pub fn plan(p: &SystemProbe) -> Vec<Fix> {
     let mut packages = Vec::new();
-    if !p.postgres_installed {
-        packages.push("postgresql");
-    }
-    if p.python.is_none_or(|v| v < MIN_PYTHON) {
-        packages.push("python3");
-    }
-    if !p.python_venv || p.python.is_none() {
-        packages.push("python3-venv");
-    }
-    if !p.git {
-        packages.push("git");
-    }
-    if !p.pdf_tools {
-        packages.push("poppler-utils");
-    }
     let mut fixes = Vec::new();
+    for fix in report(p)
+        .requirements
+        .iter()
+        .filter_map(|r| r.cause)
+        .flat_map(Cause::fixes)
+    {
+        match fix {
+            Fix::Packages(names) => packages.extend(names),
+            other if !fixes.contains(&other) => fixes.push(other),
+            _ => {}
+        }
+    }
+    fixes.sort();
     if !packages.is_empty() {
-        fixes.push(Fix::Packages(packages));
-    }
-    if !p.chrome {
-        fixes.push(Fix::Chrome);
-    }
-    if !p.postgres_installed || !p.postgres_cluster || !p.postgres_running {
-        fixes.push(Fix::StartPostgres);
-    }
-    if !p.postgres_user {
-        fixes.push(Fix::CreateUser);
+        fixes.insert(0, Fix::Packages(packages));
     }
     fixes
 }
@@ -332,10 +349,12 @@ const FIND_HBA: &str = r#"find_hba() {
 /// Reinstall PostgreSQL's programs and set it up again, for a damaged install the
 /// usual fixes did not cure. Databases are kept: nothing is dropped or purged.
 pub fn repair_script(user: &str) -> String {
-    script(
-        &[Fix::RepairPostgres, Fix::StartPostgres, Fix::CreateUser],
-        user,
-    )
+    script(&repair_fixes(), user)
+}
+
+/// The steps of [`repair_script`].
+pub fn repair_fixes() -> Vec<Fix> {
+    vec![Fix::RepairPostgres, Fix::StartPostgres, Fix::CreateUser]
 }
 
 /// A user name safe to put in the script (Linux user names are like this).
@@ -366,110 +385,155 @@ pub fn script(fixes: &[Fix], user: &str) -> String {
             _ => vec![],
         })
         .collect();
-    let chrome = fixes.contains(&Fix::Chrome);
-    if chrome {
+    if fixes.contains(&Fix::Chrome) {
         // To fetch Chrome's package.
         packages.extend(["wget", "ca-certificates"]);
     }
     if !packages.is_empty() {
-        s.push_str("say Installing programs\napt-get update\n");
-        s.push_str(&format!("apt-get install -y {}\n", packages.join(" ")));
+        s.push_str(&install_packages(&packages));
     }
-    if chrome {
-        s.push_str(&format!(
-            "say Installing Chrome\ntmp=$(mktemp -d)\n\
-             wget -q -O \"$tmp/chrome.deb\" {CHROME_DEB}\n\
-             apt-get install -y \"$tmp/chrome.deb\"\nrm -rf \"$tmp\"\n"
-        ));
-    }
-    if fixes.contains(&Fix::RepairPostgres) {
-        s.push_str(
-            // `postgresql` is only a pointer package: the server itself is in the
-            // versioned one (postgresql-16), so reinstall those too.
-            "say Reinstalling PostgreSQL\napt-get update\n\
-             apt-get install --reinstall -y postgresql postgresql-common \
-             $(ls /usr/lib/postgresql 2>/dev/null | sed 's/^/postgresql-/')\n",
-        );
-    }
-    if fixes.contains(&Fix::StartPostgres) {
-        // systemd on a laptop; plain `service` where there is none (containers).
-        // Installed but without a database folder (a cluster), nothing can start:
-        // make the usual one first.
-        s.push_str(
-            "if command -v pg_lsclusters >/dev/null && [ -z \"$(pg_lsclusters -h 2>/dev/null)\" ]; then\n\
-             \x20 say Creating the PostgreSQL database folder\n\
-             \x20 pg_createcluster \"$(ls /usr/lib/postgresql | sort -V | tail -n 1)\" main\n\
-             fi\n\
-             say Starting PostgreSQL\n\
-             if [ -d /run/systemd/system ]; then systemctl enable --now postgresql; \
-             else service postgresql start; fi\n",
-        );
-    }
-    if fixes.contains(&Fix::CreateUser) {
-        s.push_str(FIND_HBA);
-        // Some machines' pg_hba.conf (changed by another tool) has no rule for local
-        // connections ("no pg_hba.conf entry for host [local]"): let this user, and
-        // PostgreSQL's own admin, in from this computer as Ubuntu does by default, at
-        // the top so they win. Each rule is added once; the old file is backed up.
-        s.push_str(&format!(
-            "if ! runuser -u '{user}' -- psql -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then\n\
-             \x20 hba=$(find_hba)\n\
-             \x20 if [ -z \"$hba\" ]; then\n\
-             \x20   echo \"Could not find PostgreSQL's access file (pg_hba.conf). Is PostgreSQL running?\" >&2; exit 1\n\
-             \x20 fi\n\
-             \x20 for who in postgres '{user}'; do\n\
-             \x20   if ! grep -Eq \"^local[[:space:]]+all[[:space:]]+(all|$who)[[:space:]]+peer\" \"$hba\"; then\n\
-             \x20     say Letting $who into PostgreSQL\n\
-             \x20     [ -f \"$hba.before-odoo-dev-specs\" ] || cp -p \"$hba\" \"$hba.before-odoo-dev-specs\"\n\
-             \x20     {{ echo \"local   all   $who   peer   # added by Odoo Dev Specs\"; cat \"$hba\"; }} > \"$hba.new\"\n\
-             \x20     cat \"$hba.new\" > \"$hba\"; rm -f \"$hba.new\"\n\
-             \x20   fi\n\
-             \x20 done\n\
-             \x20 if [ -d /run/systemd/system ]; then systemctl reload postgresql; else service postgresql reload; fi\n\
-             fi\n"
-        ));
-        s.push_str(&format!(
-            "say Creating your database user\n\
-             if ! runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='{user}'\" | grep -q 1; then\n\
-             \x20 runuser -u postgres -- createuser --superuser '{user}'\nfi\n"
-        ));
+    // Each step once, in this order whatever the order of `fixes`.
+    for step in [
+        Fix::Chrome,
+        Fix::RepairPostgres,
+        Fix::StartPostgres,
+        Fix::CreateUser,
+    ] {
+        if fixes.contains(&step) {
+            s.push_str(&match step {
+                Fix::Chrome => install_chrome(),
+                Fix::RepairPostgres => reinstall_postgres(),
+                Fix::StartPostgres => start_postgres(),
+                Fix::CreateUser => create_user(user),
+                Fix::Packages(_) => unreachable!("installed above"),
+            });
+        }
     }
     s.push_str("say Done\n");
     s
 }
 
-// --- Probing the real machine ---------------------------------------------------
+fn install_packages(packages: &[&str]) -> String {
+    format!(
+        "say Installing programs\napt-get update\napt-get install -y {}\n",
+        packages.join(" ")
+    )
+}
 
-fn run(program: &str, args: &[&str]) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    // A stuck program (e.g. a server that never answers) must not hang the check.
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_secs(10) => {
-                std::thread::sleep(Duration::from_millis(30))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
+fn install_chrome() -> String {
+    format!(
+        "say Installing Chrome\ntmp=$(mktemp -d)\n\
+         wget -q -O \"$tmp/chrome.deb\" {CHROME_DEB}\n\
+         apt-get install -y \"$tmp/chrome.deb\"\nrm -rf \"$tmp\"\n"
+    )
+}
+
+fn reinstall_postgres() -> String {
+    // `postgresql` is only a pointer package: the server itself is in the
+    // versioned one (postgresql-16), so reinstall those too.
+    "say Reinstalling PostgreSQL\napt-get update\n\
+     apt-get install --reinstall -y postgresql postgresql-common \
+     $(ls /usr/lib/postgresql 2>/dev/null | sed 's/^/postgresql-/')\n"
+        .into()
+}
+
+fn start_postgres() -> String {
+    // systemd on a laptop; plain `service` where there is none (containers).
+    // Installed but without a database folder (a cluster), nothing can start:
+    // make the usual one first.
+    "if command -v pg_lsclusters >/dev/null && [ -z \"$(pg_lsclusters -h 2>/dev/null)\" ]; then\n\
+     \x20 say Creating the PostgreSQL database folder\n\
+     \x20 pg_createcluster \"$(ls /usr/lib/postgresql | sort -V | tail -n 1)\" main\n\
+     fi\n\
+     say Starting PostgreSQL\n\
+     if [ -d /run/systemd/system ]; then systemctl enable --now postgresql; \
+     else service postgresql start; fi\n"
+        .into()
+}
+
+fn create_user(user: &str) -> String {
+    // Some machines' pg_hba.conf (changed by another tool) has no rule for local
+    // connections ("no pg_hba.conf entry for host [local]"): let this user, and
+    // PostgreSQL's own admin, in from this computer as Ubuntu does by default, at
+    // the top so they win. Each rule is added once; the old file is backed up.
+    let access = format!(
+        "if ! runuser -u '{user}' -- psql -d postgres -tAc 'SELECT 1' >/dev/null 2>&1; then\n\
+         \x20 hba=$(find_hba)\n\
+         \x20 if [ -z \"$hba\" ]; then\n\
+         \x20   echo \"Could not find PostgreSQL's access file (pg_hba.conf). Is PostgreSQL running?\" >&2; exit 1\n\
+         \x20 fi\n\
+         \x20 for who in postgres '{user}'; do\n\
+         \x20   if ! grep -Eq \"^local[[:space:]]+all[[:space:]]+(all|$who)[[:space:]]+peer\" \"$hba\"; then\n\
+         \x20     say Letting $who into PostgreSQL\n\
+         \x20     [ -f \"$hba.before-odoo-dev-specs\" ] || cp -p \"$hba\" \"$hba.before-odoo-dev-specs\"\n\
+         \x20     {{ echo \"local   all   $who   peer   # added by Odoo Dev Specs\"; cat \"$hba\"; }} > \"$hba.new\"\n\
+         \x20     cat \"$hba.new\" > \"$hba\"; rm -f \"$hba.new\"\n\
+         \x20   fi\n\
+         \x20 done\n\
+         \x20 if [ -d /run/systemd/system ]; then systemctl reload postgresql; else service postgresql reload; fi\n\
+         fi\n"
+    );
+    let role = format!(
+        "say Creating your database user\n\
+         if ! runuser -u postgres -- psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='{user}'\" | grep -q 1; then\n\
+         \x20 runuser -u postgres -- createuser --superuser '{user}'\nfi\n"
+    );
+    format!("{FIND_HBA}{access}{role}")
+}
+
+/// Run the fix `script` with `elevate`, then check the machine again with
+/// `probe`: only a working machine counts as fixed.
+///
+/// # Errors
+/// What `elevate` said, or the first requirement still not met.
+pub fn apply_and_verify(
+    script: &str,
+    elevate: impl FnOnce(&str) -> Result<String, String>,
+    probe: impl FnOnce() -> SystemProbe,
+) -> Result<(), String> {
+    elevate(script)?;
+    match report(&probe()).requirements.into_iter().find(|r| !r.ok) {
+        None => Ok(()),
+        Some(r) => Err(r.problem),
+    }
+}
+
+/// Ubuntu's password window (`pkexec`) running the script as root; returns its
+/// output, or a sentence for the person.
+pub fn run_as_root(script: &str) -> Result<String, String> {
+    let out = Command::new("pkexec")
+        .args(["/bin/bash", "-c", script])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| {
+            "The password window (pkexec) is not available on this computer.".to_string()
+        })?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    match out.status.code() {
+        Some(0) => Ok(text),
+        // pkexec: the window was closed or the password was wrong three times.
+        Some(126) | Some(127) => {
+            Err("The password was not given, so nothing was installed.".into())
+        }
+        _ => {
+            let mut last: Vec<&str> = text.lines().rev().take(6).collect();
+            last.reverse();
+            Err(format!("Installing failed:\n{}", last.join("\n")))
         }
     }
-    let out = child.wait_with_output().ok()?;
-    out.status.success().then(|| {
-        format!(
-            "{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        )
-    })
+}
+
+// --- Probing the real machine ---------------------------------------------------
+
+/// A stuck program (e.g. a server that never answers) must not hang the check.
+const PROBE_LIMIT: Duration = Duration::from_secs(10);
+
+fn run(program: &str, args: &[&str]) -> Option<String> {
+    run_err(program, args).ok()
 }
 
 fn on_path(program: &str) -> bool {
@@ -541,11 +605,9 @@ fn has_cluster_config() -> bool {
 
 /// Like `run`, but says what the program printed when it failed.
 fn run_err(program: &str, args: &[&str]) -> Result<String, String> {
-    let out = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = run_with_timeout(Command::new(program).args(args), PROBE_LIMIT)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{program} did not answer within {}s", PROBE_LIMIT.as_secs()))?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -708,6 +770,44 @@ mod tests {
         });
         assert_eq!(no_access.cause, Some(Cause::PostgresNoAccess));
         assert!(!no_access.help.is_empty());
+    }
+
+    #[test]
+    fn a_fix_counts_only_when_the_machine_works_afterwards() {
+        let still_stopped = SystemProbe {
+            postgres_running: false,
+            postgres_user: false,
+            ..all_good()
+        };
+        let err = apply_and_verify("x", |_| Ok(String::new()), || still_stopped).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert_eq!(
+            apply_and_verify("x", |_| Ok(String::new()), all_good),
+            Ok(())
+        );
+        assert_eq!(
+            apply_and_verify("x", |_| Err("no password".into()), all_good),
+            Err("no password".into())
+        );
+    }
+
+    #[test]
+    fn the_plan_fixes_only_what_the_report_says_the_app_fixes() {
+        // A taken port is for the person to free: starting PostgreSQL cannot help.
+        let taken = SystemProbe {
+            postgres_running: false,
+            postgres_user: false,
+            postgres_port_taken: true,
+            ..all_good()
+        };
+        assert_eq!(plan(&taken), []);
+        for p in [SystemProbe::default(), taken, all_good()] {
+            let automatic = report(&p)
+                .requirements
+                .iter()
+                .any(|r| r.fix == Some(FixKind::Automatic));
+            assert_eq!(automatic, !plan(&p).is_empty(), "{p:?}");
+        }
     }
 
     #[test]

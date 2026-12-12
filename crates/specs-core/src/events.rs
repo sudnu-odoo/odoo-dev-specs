@@ -37,6 +37,9 @@ pub enum ChatEvent {
         five_hour: Option<PlanWindow>,
         seven_day: Option<PlanWindow>,
     },
+    /// Something went wrong around the turn that the person should know about,
+    /// while the assistant still answers (e.g. the project context was left out).
+    Warning { message: String },
     /// The turn is over. `message` explains the failure when `is_error`.
     Finished {
         is_error: bool,

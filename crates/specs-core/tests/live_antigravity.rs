@@ -1,20 +1,21 @@
 //! End-to-end against the real, logged-in Antigravity CLI (`agy`). Uses real quota,
 //! so it is skipped by default. Run with: `make test-live`
 
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::locate::{find_executable, user_bin_dirs};
-use specs_core::settings::Provider;
+use specs_core::providers::Provider;
 use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::Workspace;
 use tokio::sync::oneshot;
 
-fn real_agy() -> ClaudeConfig {
+fn real_agy() -> AssistantConfig {
     let home = dirs::home_dir().unwrap();
     let path = std::env::var("PATH").ok();
     let program = find_executable("agy", path.as_deref(), &user_bin_dirs(&home))
         .expect("Antigravity (agy) is not installed");
-    ClaudeConfig {
+    AssistantConfig {
         program,
         provider: Provider::Antigravity,
         read_dirs: vec![],
@@ -32,7 +33,10 @@ async fn real_agy_answers_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
     let agy = real_agy();
     let ok = ChatEvent::Finished {
         is_error: false,
@@ -42,9 +46,7 @@ async fn real_agy_answers_and_resumes() {
         let (ws, id, agy) = (&ws, &id, &agy);
         async move {
             let (_tx, rx) = oneshot::channel();
-            send_message(ws, "P", id, text, agy, |_| {}, rx)
-                .await
-                .unwrap()
+            send_message(ws, id, text, agy, |_| {}, rx).await.unwrap()
         }
     };
 
@@ -52,13 +54,13 @@ async fn real_agy_answers_and_resumes() {
         turn("Remember the word 'tangerine'. Reply with exactly: ok").await,
         ok
     );
-    assert!(ws.session("P", &id).unwrap().conversation_id.is_some());
+    assert!(ws.session(&id).unwrap().conversation_id.is_some());
 
     assert_eq!(
         turn("Which word did I ask you to remember? One word.").await,
         ok
     );
-    match ws.read_transcript("P", &id).unwrap().pop() {
+    match ws.read_transcript(&id).unwrap().pop() {
         Some(TranscriptEntry::Assistant { text }) => {
             assert!(text.to_lowercase().contains("tangerine"), "{text}");
         }
@@ -75,8 +77,11 @@ async fn real_agy_draws_with_the_diagram_tools() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
-    let agy = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
+    let agy = AssistantConfig {
         diagram_tools: Some(mcp),
         model: Some("gemini-3.8-flash-medium".into()),
         ..real_agy()
@@ -85,7 +90,6 @@ async fn real_agy_draws_with_the_diagram_tools() {
     let (_tx, rx) = oneshot::channel();
     let done = send_message(
         &ws,
-        "P",
         &id,
         "Using the diagram tools, add a blue box 'Sales order', a green box 'Delivery', \
          and an arrow from the first to the second labelled 'plans'. Then reply: done",
@@ -103,7 +107,7 @@ async fn real_agy_draws_with_the_diagram_tools() {
         }
     );
 
-    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene("P", &id).unwrap()).unwrap();
+    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene(&id).unwrap()).unwrap();
     let live: Vec<&serde_json::Value> = scene["elements"]
         .as_array()
         .unwrap()
@@ -118,11 +122,9 @@ async fn real_agy_draws_with_the_diagram_tools() {
     }
 }
 
-async fn turn(ws: &Workspace, id: &str, agy: &ClaudeConfig, text: &str) -> ChatEvent {
+async fn turn(ws: &Workspace, id: &str, agy: &AssistantConfig, text: &str) -> ChatEvent {
     let (_tx, rx) = oneshot::channel();
-    send_message(ws, "P", id, text, agy, |_| {}, rx)
-        .await
-        .unwrap()
+    send_message(ws, id, text, agy, |_| {}, rx).await.unwrap()
 }
 
 /// The same request as the Claude live test, to compare both assistants.
@@ -138,11 +140,15 @@ async fn real_agy_starts_a_screen_change_from_a_screenshot() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "antigravity").unwrap().id;
-    ws.set_hosting("P", &id, Some("online")).unwrap();
-    ws.set_version("P", &id, Some("19.0")).unwrap();
+    let id = ws
+        .create_session("P", "live", Provider::Antigravity)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
+    ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default.
-    let agy = ClaudeConfig {
+    let agy = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         // The Odoo source of the session's version, as the app passes it.
@@ -193,13 +199,13 @@ async fn real_agy_starts_a_screen_change_from_a_screenshot() {
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::write(
         keep.join("live_agy_revise_quotation.excalidraw"),
-        ws.read_scene("P", &id).unwrap(),
+        ws.read_scene(&id).unwrap(),
     )
     .unwrap();
 }
 
 fn tools(ws: &Workspace, id: &str) -> Vec<String> {
-    ws.read_transcript("P", id)
+    ws.read_transcript(id)
         .unwrap()
         .into_iter()
         .filter_map(|e| match e {

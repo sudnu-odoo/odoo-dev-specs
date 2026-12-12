@@ -221,7 +221,7 @@ the last release, and they're what the app shows as "What's new".
 | Path                   | What                                                                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | `src-tauri/`           | The desktop app (Rust): commands, the first-run setup, updates                                                                      |
-| `crates/specs-core/`   | Sessions on disk, the AI CLIs (Claude Code, Antigravity), the spec-writing instructions (`claude/spec_skill.md`)                    |
+| `crates/specs-core/`   | Sessions on disk, the AI CLIs (Claude Code, Antigravity), the spec-writing instructions (`spec_skill.md`)                           |
 | `crates/specs-mcp/`    | The assistant's tools: drawing on the diagram, and Odoo screenshots with a map of what is on them, so notes point at fields by name |
 | `crates/excalidraw/`   | Reading and editing `.excalidraw` documents                                                                                         |
 | `crates/odoo-runtime/` | Local Odoo: system checks and the install script, Odoo sources, Python environments, databases, servers                             |

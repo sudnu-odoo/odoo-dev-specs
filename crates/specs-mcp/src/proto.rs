@@ -6,6 +6,8 @@ use anyhow::{ensure, Result};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::browser::RPC_JS;
+
 /// Field types that can be created as data (what Studio offers).
 const TYPES: [&str; 12] = [
     "char",
@@ -182,11 +184,7 @@ impl Prototype {
             .into_iter()
             .flatten()
             {
-                ensure!(
-                    name.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
-                    "\"{name}\" is not a technical name."
-                );
+                ensure_technical(name)?;
             }
         }
         for b in &self.buttons {
@@ -196,73 +194,46 @@ impl Prototype {
                 b.label
             );
             for name in [Some(&b.model), b.after.as_ref()].into_iter().flatten() {
-                ensure!(
-                    name.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
-                    "\"{name}\" is not a technical name."
-                );
+                ensure_technical(name)?;
             }
         }
         for m in &self.shows {
             for name in [&m.model, &m.field] {
-                ensure!(
-                    !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
-                    "\"{name}\" is not a technical name."
-                );
+                ensure_technical(name)?;
             }
         }
         for m in &self.moves {
             for name in [&m.model, &m.field, &m.after] {
-                ensure!(
-                    !name.is_empty()
-                        && name
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.'),
-                    "\"{name}\" is not a technical name."
-                );
+                ensure_technical(name)?;
             }
         }
         Ok(())
     }
-
-    /// Script run in the logged-in Odoo page: creates everything and answers a JSON
-    /// string {"pages": {"model:x_..": "/web#..."}, "undo": {...}, "error"?: "..."}.
-    pub fn setup_script(&self) -> String {
-        let args = serde_json::to_string(self).expect("serializable");
-        SETUP_JS.replace("__ARGS__", &args)
-    }
-
-    /// Script removing what `setup_script` created, given its answer.
-    pub fn undo_script(answer: &str) -> String {
-        let undo = serde_json::from_str::<serde_json::Value>(answer)
-            .map(|v| v["undo"].clone())
-            .unwrap_or_default();
-        UNDO_JS.replace("__UNDO__", &undo.to_string())
-    }
 }
 
-fn is_x_name(name: &str) -> bool {
-    name.len() > 2
-        && name.starts_with("x_")
+/// A model or field name as Odoo writes it: lowercase ASCII letters, digits, `_`
+/// and, in a model name, `.`. Every name a plan puts into a page script or an XPath
+/// passes this check, so a plan cannot inject code.
+pub fn is_technical(name: &str) -> bool {
+    !name.is_empty()
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
-const RPC_JS: &str = r#"
-  const rpc = async (model, method, args, kwargs) => {
-    const r = await fetch('/web/dataset/call_kw/' + model + '/' + method, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', method: 'call',
-        params: { model, method, args, kwargs: kwargs || {} } }) });
-    const j = await r.json();
-    if (j.error) throw new Error((j.error.data && j.error.data.message) || j.error.message);
-    return j.result;
-  };
-"#;
+/// A field or method name: technical, without the `.` of a model name.
+pub fn is_field_name(name: &str) -> bool {
+    is_technical(name) && !name.contains('.')
+}
+
+fn ensure_technical(name: &str) -> Result<()> {
+    ensure!(is_technical(name), "\"{name}\" is not a technical name.");
+    Ok(())
+}
+
+fn is_x_name(name: &str) -> bool {
+    name.len() > 2 && name.starts_with("x_") && is_technical(name)
+}
 
 const SETUP_JS: &str = r#"(async () => {
   const P = __ARGS__;
@@ -542,13 +513,23 @@ const UNDO_JS: &str = r#"(async () => {
   return JSON.stringify(errors);
 })()"#;
 
-/// The scripts with the RPC helper inlined.
+/// Script run in the logged-in Odoo page: creates everything and answers a JSON
+/// string {"pages": {"model:x_..": "/web#..."}, "undo": {...}, "error"?: "..."}.
 pub fn setup_js(p: &Prototype) -> String {
-    p.setup_script().replace("__RPC__", RPC_JS)
+    let args = serde_json::to_string(p).expect("serializable");
+    SETUP_JS
+        .replace("__RPC__", RPC_JS)
+        .replace("__ARGS__", &args)
 }
 
+/// Script removing what [`setup_js`] created, given its answer.
 pub fn undo_js(answer: &str) -> String {
-    Prototype::undo_script(answer).replace("__RPC__", RPC_JS)
+    let undo = serde_json::from_str::<serde_json::Value>(answer)
+        .map(|v| v["undo"].clone())
+        .unwrap_or_default();
+    UNDO_JS
+        .replace("__RPC__", RPC_JS)
+        .replace("__UNDO__", &undo.to_string())
 }
 
 #[cfg(test)]

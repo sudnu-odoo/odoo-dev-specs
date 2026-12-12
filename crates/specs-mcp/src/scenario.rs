@@ -8,6 +8,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use crate::browser::RPC_JS;
+
 #[derive(Debug, Clone, Default, serde::Serialize, Deserialize, JsonSchema)]
 pub struct Scenario {
     /// Steps on the copy, in order.
@@ -78,6 +80,23 @@ pub enum Step {
     ActivitiesDone,
 }
 
+/// What the browser does around a screen's screenshot: make the record copy, click,
+/// open a pop-up. `None` for a screen without a scenario.
+pub fn for_screen(screen: &crate::plan::Screen) -> Option<crate::browser::ShotScenario> {
+    let sc = screen.scenario.as_ref()?;
+    let model = screen.model.as_deref().unwrap_or_default();
+    Some(crate::browser::ShotScenario {
+        model: model.to_string(),
+        setup: (!sc.steps.is_empty()).then(|| script(model, &screen.page, sc)),
+        click: sc.click.clone(),
+        popup: sc
+            .open_form
+            .as_deref()
+            .map(open_form_script)
+            .or_else(|| sc.popup.as_ref().map(popup_script)),
+    })
+}
+
 /// The record id at the end of a page like "/odoo/action-stock.action_picking_tree_all/7".
 pub fn record_id(page: &str) -> Option<u64> {
     let digits: String = page
@@ -103,11 +122,7 @@ pub fn validate(model: Option<&str>, page: &str, s: &Scenario) -> Result<()> {
     );
     for step in &s.steps {
         if let Step::Call { method } = step {
-            if !method
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                || method.starts_with('_')
-            {
+            if !crate::proto::is_field_name(method) || method.starts_with('_') {
                 bail!("\"{method}\" is not a button's method name.");
             }
         }
@@ -134,7 +149,7 @@ pub fn script(model: &str, page: &str, s: &Scenario) -> String {
         })
         .collect();
     format!(
-        "(async () => {{ {RPC}
+        "(async () => {{ {RPC_JS}
   const model = {model}, id = {id}, page = {page}, steps = {steps};
   try {{
     let copy = await rpc(model, 'copy', [[id]]);
@@ -180,6 +195,17 @@ pub fn open_form_script(model: &str) -> String {
     )
 }
 
+/// What the undo script's answer says was left in the database, if anything.
+pub fn leftover(answer: &str, model: &str) -> Option<String> {
+    match serde_json::from_str::<Vec<String>>(answer) {
+        Ok(kept) if kept.is_empty() => None,
+        Ok(kept) => Some(kept.join("; ")),
+        Err(_) => Some(format!(
+            "a copy of {model} made for the screen may still be on the local demo database"
+        )),
+    }
+}
+
 /// Script removing the copy a scenario made (cancelling it first when needed).
 /// Answers "[]" when done, else what could not be removed.
 pub fn undo_script(model: &str, answer: &str) -> String {
@@ -190,7 +216,7 @@ pub fn undo_script(model: &str, answer: &str) -> String {
         return "'[]'".into();
     };
     format!(
-        "(async () => {{ {RPC}
+        "(async () => {{ {RPC_JS}
   const model = {model}, copy = {copy};
   try {{ await rpc(model, 'unlink', [[copy]]); return '[]'; }} catch (e) {{}}
   try {{ await rpc(model, 'action_cancel', [[copy]]); await rpc(model, 'unlink', [[copy]]); return '[]'; }}
@@ -211,18 +237,21 @@ pub fn click_script(text: &str) -> String {
     )
 }
 
-const RPC: &str = "const rpc = async (model, method, args, kwargs = {}) => {
-    const r = await fetch('/web/dataset/call_kw/' + model + '/' + method, {method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({jsonrpc: '2.0', method: 'call', params: {model, method, args, kwargs}})});
-    const j = await r.json();
-    if (j.error) throw new Error((j.error.data && j.error.data.message) || j.error.message);
-    return j.result;
-  };";
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_the_undo_could_not_remove_is_reported() {
+        assert_eq!(leftover("[]", "sale.order"), None);
+        let kept = r#"["kept a copy of sale.order 7 on the local demo database"]"#;
+        assert_eq!(
+            leftover(kept, "sale.order").as_deref(),
+            Some("kept a copy of sale.order 7 on the local demo database")
+        );
+        // No answer at all (Chrome gone, the undo timed out): say it may be left.
+        assert!(leftover("", "sale.order").unwrap().contains("sale.order"));
+    }
 
     fn scenario(v: Value) -> Scenario {
         serde_json::from_value(v).unwrap()

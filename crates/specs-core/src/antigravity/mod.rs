@@ -3,5 +3,5 @@
 mod command;
 mod parse;
 
-pub use command::{args, write_mcp_config, TurnSpec};
+pub use command::{args, write_mcp_config};
 pub use parse::parse_line;

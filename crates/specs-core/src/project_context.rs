@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -116,41 +116,52 @@ pub struct Addons {
     pub modules: Vec<String>,
 }
 
-/// The project's context folder (created on first use).
+/// The project's context folder; it may not exist yet (see [`create_dir`]).
 pub fn dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = ws.project_dir(project)?.join(DIR);
-    fs::create_dir_all(&dir)?;
+    Ok(ws.project_dir(project)?.join(DIR))
+}
+
+/// Create the project's context folder, so the assistant can be given it and
+/// write its memory there.
+pub fn create_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
+    let dir = dir(ws, project)?;
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     Ok(dir)
 }
 
 pub fn modules_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = dir(ws, project)?.join(MODULES);
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    Ok(dir(ws, project)?.join(MODULES))
 }
 
 fn files_dir(ws: &Workspace, project: &str) -> Result<PathBuf> {
-    let dir = dir(ws, project)?.join(crate::attachments::FOLDER);
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    Ok(dir(ws, project)?.join(crate::attachments::FOLDER))
+}
+
+/// The entries of a folder; none when it does not exist yet.
+fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => Ok(entries.flatten().collect()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e).with_context(|| format!("reading {}", dir.display())),
+    }
 }
 
 pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
     let root = dir(ws, project)?;
     let instructions = fs::read_to_string(root.join(INSTRUCTIONS)).unwrap_or_default();
-    let mut files: Vec<ContextFile> = fs::read_dir(files_dir(ws, project)?)?
-        .flatten()
+    let mut files: Vec<ContextFile> = entries(&files_dir(ws, project)?)?
+        .into_iter()
         .filter(|e| e.path().is_file())
         .map(|e| ContextFile {
             name: e.file_name().to_string_lossy().into_owned(),
             bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
         })
         // A PDF's layout picture goes with its text.
-        .filter(|f| !f.name.ends_with("-layout.png"))
+        .filter(|f| !f.name.ends_with(crate::attachments::LAYOUT_SUFFIX))
         .collect();
     files.sort_by(|a, b| a.name.cmp(&b.name));
-    let mut modules: Vec<ContextModule> = fs::read_dir(modules_dir(ws, project)?)?
-        .flatten()
+    let mut modules: Vec<ContextModule> = entries(&modules_dir(ws, project)?)?
+        .into_iter()
         .filter(|e| e.path().join("__manifest__.py").is_file())
         .map(|e| {
             let info = fs::read_to_string(e.path().join(INFO))
@@ -200,11 +211,14 @@ pub fn memory_file(ws: &Workspace, project: &str) -> Result<PathBuf> {
 }
 
 pub fn set_memory(ws: &Workspace, project: &str, text: &str) -> Result<()> {
-    write_atomic(&memory_file(ws, project)?, text.trim().as_bytes())
+    write_atomic(
+        &create_dir(ws, project)?.join(MEMORY),
+        text.trim().as_bytes(),
+    )
 }
 
 fn edit_settings(ws: &Workspace, project: &str, change: impl FnOnce(&mut Settings)) -> Result<()> {
-    let root = dir(ws, project)?;
+    let root = create_dir(ws, project)?;
     let mut s = settings(&root);
     change(&mut s);
     write_atomic(
@@ -214,7 +228,7 @@ fn edit_settings(ws: &Workspace, project: &str, change: impl FnOnce(&mut Setting
 }
 
 pub fn forget_memory(ws: &Workspace, project: &str, line: &str) -> Result<()> {
-    let file = memory_file(ws, project)?;
+    let file = create_dir(ws, project)?.join(MEMORY);
     let text = fs::read_to_string(&file).unwrap_or_default();
     let kept: Vec<&str> = text.lines().filter(|l| l.trim() != line.trim()).collect();
     write_atomic(&file, kept.join("\n").trim().as_bytes())
@@ -282,31 +296,59 @@ pub fn leave_out_module(ws: &Workspace, project: &str, path: &str, module: &str)
     })
 }
 
-/// Bring the copies of the linked folders' modules up to date (customer records
-/// left out), and say what the project's databases run with.
-pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
-    let root = dir(ws, project)?;
-    let linked = root.join(ADDONS);
-    let mut modules = Vec::new();
-    for f in settings(&root).module_folders {
+/// The linked folders' modules, in their order, less those left out and repeated.
+fn linked_modules(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut found: Vec<(String, PathBuf)> = Vec::new();
+    for f in settings(root).module_folders {
         for module in find_modules(Path::new(&f.path), 3) {
             let Some(name) = module.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                 continue;
             };
-            if f.left_out.contains(&name) || modules.contains(&name) {
-                continue;
-            }
-            sync_module(&module, &linked.join(&name))?;
-            modules.push(name);
-        }
-    }
-    if let Ok(entries) = fs::read_dir(&linked) {
-        for e in entries.flatten() {
-            if !modules.contains(&e.file_name().to_string_lossy().into_owned()) {
-                let _ = fs::remove_dir_all(e.path());
+            if !f.left_out.contains(&name) && !found.iter().any(|(n, _)| *n == name) {
+                found.push((name, module));
             }
         }
     }
+    found
+}
+
+/// Bring the copies of the linked folders' modules up to date, customer records
+/// left out, and remove copies no longer linked. Returns what could not be done;
+/// a module whose copy failed keeps its last copy.
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn sync_addons(ws: &Workspace, project: &str) -> Result<Vec<String>> {
+    let root = dir(ws, project)?;
+    let linked = root.join(ADDONS);
+    let modules = linked_modules(&root);
+    let mut problems = Vec::new();
+    for (name, module) in &modules {
+        if let Err(e) = sync_module(module, &linked.join(name)) {
+            problems.push(format!("{name} could not be copied again: {e:#}"));
+        }
+    }
+    for e in entries(&linked)? {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if !modules.iter().any(|(n, _)| *n == name) {
+            if let Err(e) = remove_dir(&e.path()) {
+                problems.push(format!("{e:#}"));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// What the project's databases run with: the copies of the linked modules made
+/// by [`sync_addons`], and the uploaded modules.
+pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
+    let root = dir(ws, project)?;
+    let linked = root.join(ADDONS);
+    let mut modules: Vec<String> = linked_modules(&root)
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| linked.join(name).is_dir())
+        .collect();
     let mut folders = vec![];
     if !modules.is_empty() {
         folders.push(linked);
@@ -319,38 +361,75 @@ pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
     Ok(Addons { folders, modules })
 }
 
-/// Copy a module again only when one of its files changed since the last copy.
+/// Copy a module again only when one of its files was added, removed or changed
+/// since the last copy. The old copy stays until the new one is complete.
 fn sync_module(from: &Path, to: &Path) -> Result<()> {
-    fn newest(dir: &Path) -> u128 {
-        fs::read_dir(dir)
-            .map(|r| {
-                r.flatten()
-                    .map(|e| {
-                        let p = e.path();
-                        if p.is_dir() {
-                            newest(&p)
-                        } else {
-                            e.metadata()
-                                .and_then(|m| m.modified())
-                                .ok()
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map_or(0, |d| d.as_nanos())
-                        }
-                    })
-                    .max()
-                    .unwrap_or(0)
-            })
-            .unwrap_or(0)
-    }
     const STAMP: &str = ".synced";
-    let stamp = newest(from).to_string();
+    let stamp = fingerprint(from)?;
     if fs::read_to_string(to.join(STAMP)).is_ok_and(|s| s == stamp) {
         return Ok(());
     }
-    let _ = fs::remove_dir_all(to);
-    copy_module(from, to)?;
-    fs::write(to.join(STAMP), stamp)?;
-    Ok(())
+    let staged = stage_dir(to)?;
+    copy_module(from, staged.path())?;
+    fs::write(staged.path().join(STAMP), stamp)?;
+    replace_dir(staged, to)
+}
+
+/// A hash of every file's path, size and modification time under `dir`.
+fn fingerprint(dir: &Path) -> Result<String> {
+    use std::hash::{Hash, Hasher};
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<(PathBuf, u64, u128)>) -> Result<()> {
+        for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+            let entry = entry?;
+            let path = entry.path();
+            let meta = entry.metadata()?;
+            if meta.is_dir() {
+                walk(&path, base, out)?;
+            } else {
+                let modified = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                let relative = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                out.push((relative, meta.len(), modified));
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(dir, dir, &mut files)?;
+    files.sort();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    files.hash(&mut hasher);
+    Ok(format!("{:016x}", hasher.finish()))
+}
+
+/// An empty hidden folder next to `target`, deleted unless [`replace_dir`] moves it
+/// in place: on the same disk, so the move is a rename.
+fn stage_dir(target: &Path) -> Result<tempfile::TempDir> {
+    let parent = target.parent().context("no parent folder")?;
+    fs::create_dir_all(parent)?;
+    tempfile::Builder::new()
+        .prefix(".tmp-")
+        .tempdir_in(parent)
+        .with_context(|| format!("creating a folder in {}", parent.display()))
+}
+
+fn replace_dir(staged: tempfile::TempDir, target: &Path) -> Result<()> {
+    remove_dir(target)?;
+    let staged = staged.keep();
+    fs::rename(&staged, target).with_context(|| format!("replacing {}", target.display()))
+}
+
+/// Remove a folder; one already gone is fine.
+fn remove_dir(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err(e).with_context(|| format!("deleting {}", dir.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// The database a session of the project should take its screenshots on: the
@@ -387,7 +466,7 @@ pub fn use_project_database(
     if databases.is_empty() {
         return Ok(());
     }
-    let meta = ws.session(project, session_id)?;
+    let meta = ws.session(session_id)?;
     let linked: Vec<(String, String)> = databases
         .iter()
         .filter_map(|d| {
@@ -402,7 +481,7 @@ pub fn use_project_database(
         (name, auto)
     });
     if let Some(db) = pick_database(current, &linked, meta.version.as_deref()) {
-        ws.set_database(project, session_id, Some(&db))?;
+        ws.set_database(session_id, Some(&db))?;
     }
     Ok(())
 }
@@ -414,8 +493,9 @@ pub fn install(
     project: &str,
     runtime: &odoo_runtime::runtime::Runtime,
 ) -> Result<()> {
+    // Installed from the last good copy, but the person should know it is old.
+    let mut errors = sync_addons(ws, project)?;
     let addons = addons(ws, project)?;
-    let mut errors = vec![];
     for db in read(ws, project)?.databases {
         let done = runtime
             .set_extra_addons(&db, &addons.folders)
@@ -430,7 +510,7 @@ pub fn install(
 
 pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
     write_atomic(
-        &dir(ws, project)?.join(INSTRUCTIONS),
+        &create_dir(ws, project)?.join(INSTRUCTIONS),
         text.trim().as_bytes(),
     )
 }
@@ -438,8 +518,9 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
 /// Add any file, as a session attachment is kept: its text without personal
 /// data, a picture or code as it is, any other file only named.
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
-    let a = crate::attachments::attach_document(&dir(ws, project)?, path, &Default::default())?;
-    let name = Path::new(&a.text_file)
+    let a =
+        crate::attachments::attach_document(&create_dir(ws, project)?, path, &Default::default())?;
+    let name = Path::new(&a.stored_file)
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
@@ -455,7 +536,7 @@ pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
     let folder = files_dir(ws, project)?;
     fs::remove_file(folder.join(name)).context("That file is not in the project.")?;
     if let Some(stem) = name.strip_suffix(".md") {
-        let _ = fs::remove_file(folder.join(format!("{stem}-layout.png")));
+        let _ = fs::remove_file(folder.join(crate::attachments::layout_of(stem)));
     }
     Ok(())
 }
@@ -495,6 +576,8 @@ fn import(
     path: &Path,
     kind: ModuleSource,
 ) -> Result<Vec<ContextModule>> {
+    // The unzipped files are the client's: kept inside the project and removed
+    // whatever happens.
     let unpacked;
     let source = if path.is_file() {
         ensure!(
@@ -502,29 +585,27 @@ fn import(
                 .is_some_and(|e| e.eq_ignore_ascii_case("zip")),
             "Choose a Studio export (.zip) or a folder of modules."
         );
-        unpacked = tempdir()?;
+        unpacked = stage_dir(&create_dir(ws, project)?.join("unzip"))?;
         let ok = Command::new("unzip")
             .args([
                 "-qo".as_ref(),
                 path.as_os_str(),
                 "-d".as_ref(),
-                unpacked.as_os_str(),
+                unpacked.path().as_os_str(),
             ])
             .status()
             .context("Could not open the zip (is unzip installed?).")?
             .success();
         ensure!(ok, "Could not open the zip.");
-        unpacked
+        unpacked.path().to_path_buf()
     } else {
         path.to_path_buf()
     };
     let found = find_modules(&source, 3);
-    if found.is_empty() {
-        if path.is_file() {
-            let _ = fs::remove_dir_all(&source);
-        }
-        bail!("No Odoo module there: a module is a folder with a __manifest__.py.");
-    }
+    ensure!(
+        !found.is_empty(),
+        "No Odoo module there: a module is a folder with a __manifest__.py."
+    );
     let target_root = modules_dir(ws, project)?;
     let mut imported = Vec::new();
     for module in found {
@@ -534,19 +615,21 @@ fn import(
             .to_string_lossy()
             .into_owned();
         let target = target_root.join(&name);
-        let _ = fs::remove_dir_all(&target);
-        let removed = copy_module(&module, &target)?;
+        let staged = stage_dir(&target)?;
+        let removed =
+            copy_module(&module, staged.path()).with_context(|| format!("copying {name}"))?;
         let info = ContextModule {
             name,
             source: kind,
             removed_records: removed,
             path: (kind == ModuleSource::Module).then(|| module.display().to_string()),
         };
-        write_atomic(&target.join(INFO), serde_json::to_string(&info)?.as_bytes())?;
+        write_atomic(
+            &staged.path().join(INFO),
+            serde_json::to_string(&info)?.as_bytes(),
+        )?;
+        replace_dir(staged, &target)?;
         imported.push(info);
-    }
-    if path.is_file() {
-        let _ = fs::remove_dir_all(&source);
     }
     imported.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(imported)
@@ -560,13 +643,16 @@ pub fn remove_module(ws: &Workspace, project: &str, name: &str) -> Result<()> {
 }
 
 /// What the AI is told with each message of the project's sessions, or `None`
-/// when the project has no context.
-pub fn prompt(ws: &Workspace, project: &str) -> Option<String> {
+/// for a session without a project.
+///
+/// # Errors
+/// The project's context cannot be read.
+pub fn prompt(ws: &Workspace, project: &str) -> Result<Option<String>> {
     if project.trim().is_empty() {
-        return None;
+        return Ok(None);
     }
-    let ctx = read(ws, project).ok()?;
-    let root = dir(ws, project).ok()?;
+    let ctx = read(ws, project)?;
+    let root = dir(ws, project)?;
     let mut out = format!(
         "[Project context, for every session of this client (folder {}):",
         root.display()
@@ -627,7 +713,7 @@ files or the person's message, a decision taken, what already exists in their se
 for things. Skip what the memory already says; never customer records or personal data.",
     );
     out.push(']');
-    Some(out)
+    Ok(Some(out))
 }
 
 fn plain_name(name: &str) -> Result<&str> {
@@ -636,12 +722,6 @@ fn plain_name(name: &str) -> Result<&str> {
         "Invalid name."
     );
     Ok(name)
-}
-
-fn tempdir() -> Result<PathBuf> {
-    let dir = std::env::temp_dir().join(format!("odoo-specs-import-{}", uuid::Uuid::new_v4()));
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
 }
 
 /// Module folders under `dir` (a folder with a __manifest__.py), not looking
@@ -722,7 +802,8 @@ fn copy_module(from: &Path, to: &Path) -> Result<u32> {
             }
             removed += copy_module(&path, &target)?;
         } else if lower.ends_with(".xml") {
-            let text = fs::read_to_string(&path).unwrap_or_default();
+            let text = fs::read_to_string(&path)
+                .with_context(|| format!("reading {} as text", path.display()))?;
             let (clean, n) = without_business_records(&text);
             removed += n;
             fs::write(&target, clean)?;

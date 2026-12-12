@@ -1,11 +1,13 @@
 //! First-run environment check: reports whether everything the app needs is in
-//! place (Python, git, PostgreSQL, the Odoo source, Chrome, an AI CLI), with a short
-//! hint for whatever is missing. Pure logic: all system access is injected, so
-//! the whole report is testable without touching the real machine.
+//! place (the system's programs as [`crate::system`] judges them, the Odoo source,
+//! an AI CLI), with a short hint for whatever is missing. Pure logic: all system
+//! access is injected, so the whole report is testable without the real machine.
 
 use std::path::PathBuf;
 
 use serde::Serialize;
+
+use crate::system::{Requirement, SystemReport};
 
 /// How a single requirement turned out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -58,49 +60,37 @@ impl Report {
     }
 }
 
-/// What the machine looks like, gathered by the caller (Tauri side) so this
-/// module stays pure. Each field answers one probe.
+/// What the app needs beyond the system's programs, gathered by the caller.
 #[derive(Debug, Clone, Default)]
 pub struct Probe {
-    /// Path of `python3`, if found (runs Odoo).
-    pub python: Option<PathBuf>,
-    /// Path of `git`, if found (downloads the Odoo source).
-    pub git: Option<PathBuf>,
-    /// True when PostgreSQL accepts connections (`pg_isready` succeeded).
-    pub postgres_ready: bool,
-    /// Whether `pg_isready`/`psql` tools exist at all.
-    pub postgres_client: bool,
     /// Odoo source folders already downloaded (`.../sources/<version>/odoo`).
     pub odoo_sources: Vec<PathBuf>,
-    /// Path of a Chrome/Chromium executable, if found.
-    pub chrome: Option<PathBuf>,
-    /// Path of the `claude` executable, if found.
-    pub claude: Option<PathBuf>,
-    /// Path of the Antigravity CLI (`agy`), if found.
-    pub antigravity: Option<PathBuf>,
+    /// The AI assistants installed, by name (e.g. "Claude Code").
+    pub assistants: Vec<String>,
 }
 
-/// Build the report from a gathered [`Probe`].
-pub fn check(probe: &Probe) -> Report {
-    Report {
-        checks: vec![
-            check_program(
-                &probe.python,
-                "python",
-                "Python 3",
-                "Install Python 3 (3.10 or newer). It runs the local Odoo.",
-            ),
-            check_program(
-                &probe.git,
-                "git",
-                "Git",
-                "Install git. It downloads the Odoo source the first time a version is used.",
-            ),
-            check_postgres(probe),
-            check_source(probe),
-            check_chrome(probe),
-            check_ai(probe),
-        ],
+/// Build the report: the system's requirements as [`crate::system::report`]
+/// judges them, then the Odoo source and the AI assistants.
+pub fn check(system: &SystemReport, probe: &Probe) -> Report {
+    let mut checks: Vec<Check> = system.requirements.iter().map(requirement).collect();
+    checks.push(check_source(probe));
+    checks.push(check_ai(probe));
+    Report { checks }
+}
+
+fn requirement(r: &Requirement) -> Check {
+    if r.ok {
+        ok(r.key, r.label, "ready".into(), true)
+    } else {
+        let hint = format!("{} {}", r.problem, r.help);
+        problem(
+            r.key,
+            r.label,
+            Status::Missing,
+            r.problem.clone(),
+            &hint,
+            true,
+        )
     }
 }
 
@@ -133,42 +123,6 @@ fn problem(
     }
 }
 
-fn check_program(path: &Option<PathBuf>, key: &str, label: &str, hint: &str) -> Check {
-    match path {
-        Some(path) => ok(key, label, path.display().to_string(), true),
-        None => problem(key, label, Status::Missing, "not found".into(), hint, true),
-    }
-}
-
-fn check_postgres(p: &Probe) -> Check {
-    if p.postgres_ready {
-        ok(
-            "postgresql",
-            "PostgreSQL",
-            "accepting connections".into(),
-            true,
-        )
-    } else if p.postgres_client {
-        problem(
-            "postgresql",
-            "PostgreSQL",
-            Status::Missing,
-            "not accepting connections".into(),
-            "Start the PostgreSQL service (e.g. `sudo service postgresql start`). It stores the local Odoo databases.",
-            true,
-        )
-    } else {
-        problem(
-            "postgresql",
-            "PostgreSQL",
-            Status::Missing,
-            "not installed".into(),
-            "Install PostgreSQL. It stores the local Odoo databases.",
-            true,
-        )
-    }
-}
-
 fn check_source(p: &Probe) -> Check {
     // `.../sources/<version>/odoo`: the version is the parent folder's name.
     let versions: Vec<String> = p
@@ -190,29 +144,8 @@ fn check_source(p: &Probe) -> Check {
     }
 }
 
-fn check_chrome(p: &Probe) -> Check {
-    match &p.chrome {
-        Some(path) => ok("chrome", "Chrome", path.display().to_string(), true),
-        None => problem(
-            "chrome",
-            "Chrome",
-            Status::Missing,
-            "not found".into(),
-            "Install Google Chrome or Chromium. It is used to take the Odoo screenshots.",
-            true,
-        ),
-    }
-}
-
 fn check_ai(p: &Probe) -> Check {
-    let mut present = Vec::new();
-    if p.claude.is_some() {
-        present.push("Claude Code");
-    }
-    if p.antigravity.is_some() {
-        present.push("Antigravity");
-    }
-    if present.is_empty() {
+    if p.assistants.is_empty() {
         problem(
             "ai",
             "AI assistant",
@@ -222,27 +155,38 @@ fn check_ai(p: &Probe) -> Check {
             true,
         )
     } else {
-        ok("ai", "AI assistant", present.join(", "), true)
+        ok("ai", "AI assistant", p.assistants.join(", "), true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::system::{report, SystemProbe};
+
+    fn machine() -> SystemProbe {
+        SystemProbe {
+            postgres_installed: true,
+            postgres_running: true,
+            postgres_user: true,
+            python: Some((3, 12)),
+            python_venv: true,
+            git: true,
+            chrome: true,
+            pdf_tools: true,
+            postgres_cluster: true,
+            postgres_port_taken: false,
+            postgres_login_error: None,
+        }
+    }
 
     fn full() -> Probe {
         Probe {
-            python: Some("/usr/bin/python3".into()),
-            git: Some("/usr/bin/git".into()),
-            postgres_ready: true,
-            postgres_client: true,
             odoo_sources: vec![
                 "/rt/sources/18.0/odoo".into(),
                 "/rt/sources/19.0/odoo".into(),
             ],
-            chrome: Some("/usr/bin/google-chrome".into()),
-            claude: Some("/home/u/.local/bin/claude".into()),
-            antigravity: Some("/home/u/.local/bin/agy".into()),
+            assistants: vec!["Claude Code".into(), "Antigravity".into()],
         }
     }
 
@@ -256,75 +200,61 @@ mod tests {
 
     #[test]
     fn a_full_setup_is_ready() {
-        let report = check(&full());
+        let report = check(&report(&machine()), &full());
         assert!(report.is_ready());
         let keys: Vec<&str> = report.checks.iter().map(|c| c.key.as_str()).collect();
         assert_eq!(
             keys,
-            ["python", "git", "postgresql", "odoo_source", "chrome", "ai"]
+            [
+                "postgresql",
+                "python",
+                "git",
+                "pdf",
+                "chrome",
+                "odoo_source",
+                "ai"
+            ]
         );
         assert!(report.checks.iter().all(|c| c.status == Status::Ok));
-        // Every non-ok check offers a hint; ok checks do not need one.
         for c in &report.checks {
             assert_eq!(c.hint.is_some(), c.status != Status::Ok, "{}", c.key);
         }
     }
 
     #[test]
-    fn missing_python_or_git_blocks_and_explains() {
-        for (probe, key) in [
-            (
-                Probe {
-                    python: None,
-                    ..full()
-                },
-                "python",
-            ),
-            (
-                Probe {
-                    git: None,
-                    ..full()
-                },
-                "git",
-            ),
-        ] {
-            let report = check(&probe);
-            let c = get(&report, key);
-            assert_eq!(c.status, Status::Missing, "{key}");
-            assert!(c.required && c.hint.is_some(), "{key}");
-            assert!(!report.is_ready(), "{key}");
-        }
-    }
-
-    #[test]
-    fn postgres_not_running_is_missing_even_with_client() {
-        let report = check(&Probe {
-            postgres_ready: false,
-            postgres_client: true,
-            ..full()
-        });
+    fn the_system_checks_say_what_the_setup_screen_says() {
+        let stopped = SystemProbe {
+            postgres_running: false,
+            postgres_user: false,
+            ..machine()
+        };
+        let system = report(&stopped);
+        let report = check(&system, &full());
         let pg = get(&report, "postgresql");
         assert_eq!(pg.status, Status::Missing);
-        assert!(pg
-            .hint
-            .as_ref()
-            .unwrap()
-            .to_lowercase()
-            .contains("postgres"));
+        assert!(pg.required);
+        assert_eq!(pg.detail, system.requirements[0].problem);
+        assert!(pg.hint.as_ref().unwrap().contains("PostgreSQL"));
         assert!(!report.is_ready());
     }
 
     #[test]
     fn downloaded_versions_are_listed() {
-        assert_eq!(get(&check(&full()), "odoo_source").detail, "18.0, 19.0");
+        assert_eq!(
+            get(&check(&report(&machine()), &full()), "odoo_source").detail,
+            "18.0, 19.0"
+        );
     }
 
     #[test]
     fn no_source_yet_is_only_a_warning() {
-        let report = check(&Probe {
-            odoo_sources: vec![],
-            ..full()
-        });
+        let report = check(
+            &report(&machine()),
+            &Probe {
+                odoo_sources: vec![],
+                ..full()
+            },
+        );
         let src = get(&report, "odoo_source");
         assert_eq!(src.status, Status::Warning);
         assert!(src.hint.as_ref().unwrap().contains("automatically"));
@@ -333,38 +263,23 @@ mod tests {
     }
 
     #[test]
-    fn chrome_missing_blocks_screenshots() {
-        let report = check(&Probe {
-            chrome: None,
-            ..full()
-        });
-        let chrome = get(&report, "chrome");
-        assert_eq!(chrome.status, Status::Missing);
-        assert!(chrome.required);
-    }
-
-    #[test]
-    fn missing_ai_cli_blocks() {
-        let none = check(&Probe {
-            claude: None,
-            antigravity: None,
-            ..full()
-        });
+    fn missing_ai_cli_blocks_and_either_assistant_is_enough() {
+        let none = check(
+            &report(&machine()),
+            &Probe {
+                assistants: vec![],
+                ..full()
+            },
+        );
         assert_eq!(get(&none, "ai").status, Status::Missing);
         assert!(!none.is_ready());
-        assert_eq!(
-            get(&check(&full()), "ai").detail,
-            "Claude Code, Antigravity"
+        let only_agy = check(
+            &report(&machine()),
+            &Probe {
+                assistants: vec!["Antigravity".into()],
+                ..full()
+            },
         );
-    }
-
-    #[test]
-    fn either_assistant_is_enough() {
-        let only_agy = check(&Probe {
-            claude: None,
-            ..full()
-        });
-        assert_eq!(get(&only_agy, "ai").status, Status::Ok);
         assert_eq!(get(&only_agy, "ai").detail, "Antigravity");
         assert!(only_agy.is_ready());
     }

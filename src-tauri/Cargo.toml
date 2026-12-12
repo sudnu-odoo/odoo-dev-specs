@@ -25,7 +25,7 @@ anyhow.workspace = true
 odoo-runtime = { path = "../crates/odoo-runtime" }
 specs-core = { path = "../crates/specs-core" }
 dirs.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
 # Asks GitHub Releases for updates.
 reqwest = { version = "0.13", features = ["json"] }
 

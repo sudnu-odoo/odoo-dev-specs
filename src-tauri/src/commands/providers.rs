@@ -1,7 +1,7 @@
-use super::{AppState, CmdResult};
+use super::{blocking, AppState, CmdResult};
 use specs_core::models;
+use specs_core::providers::Provider;
 use specs_core::providers::{self, ProviderStatus};
-use specs_core::settings::Provider;
 use tauri::State;
 
 /// The models of every provider, for the chat's model picker. A provider that is not
@@ -21,10 +21,8 @@ pub async fn provider_status(state: State<'_, AppState>) -> CmdResult<Vec<Provid
 
 /// Checking runs the CLIs (up to a second or two), so keep it off the UI thread.
 pub(super) async fn provider_statuses(state: &AppState) -> CmdResult<Vec<ProviderStatus>> {
-    let check = state.providers.clone();
-    let statuses = tauri::async_runtime::spawn_blocking(move || check())
-        .await
-        .map_err(|e| e.to_string())?;
+    let machine = state.machine.clone();
+    let statuses = blocking(move || (machine.assistants)()).await?;
     state.remember_assistants(statuses.clone());
     Ok(statuses)
 }
@@ -42,5 +40,5 @@ pub async fn login_provider(state: State<'_, AppState>, provider: Provider) -> C
         .program
         .as_ref()
         .ok_or_else(|| format!("{} is not installed on this computer.", status.name))?;
-    (state.launch)(&providers::login_command(provider, program))
+    (state.machine.launch)(&providers::login_command(provider, program))
 }

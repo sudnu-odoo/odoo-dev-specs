@@ -7,17 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::write_atomic;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[derive(ts_rs::TS)]
-#[ts(export)]
-pub enum Provider {
-    #[default]
-    Claude,
-    /// Google's Antigravity CLI (`agy`).
-    Antigravity,
-}
+use crate::providers::Provider;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -60,11 +50,22 @@ impl SettingsStore {
     }
 
     /// Load the settings, or the defaults when the file is missing or unreadable.
+    /// A file that cannot be parsed is moved to `settings.json.bad` first, so the
+    /// next save does not destroy what the person had.
     pub fn load(&self) -> Settings {
-        std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default()
+        let Ok(raw) = std::fs::read_to_string(&self.path) else {
+            return Settings::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_else(|e| {
+            let aside = self.path.with_extension("json.bad");
+            eprintln!(
+                "settings: {} is not valid ({e}); moved to {}",
+                self.path.display(),
+                aside.display()
+            );
+            let _ = std::fs::rename(&self.path, &aside);
+            Settings::default()
+        })
     }
 
     pub fn save(&self, settings: &Settings) -> Result<()> {

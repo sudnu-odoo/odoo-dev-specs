@@ -2,12 +2,14 @@
 //! chat events, AI provider adapters and the on-disk session workspace.
 
 pub mod antigravity;
+pub mod assistant;
 pub mod attachments;
 pub mod chat;
 pub mod claude;
 pub mod errors;
 pub mod events;
 mod fsutil;
+pub mod guides;
 pub mod locate;
 pub mod models;
 pub mod project_context;

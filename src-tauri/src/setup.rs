@@ -4,18 +4,20 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
 use odoo_runtime::runtime::{
     BrokenSource, Edition, FoundSource, NoAccess, Runtime as OdooRuntime, SourceState, VersionInfo,
 };
+use odoo_runtime::support::{AssistantLine, SupportReport};
 use odoo_runtime::system::{self, SystemProbe, SystemReport};
+use odoo_runtime::version::latest_saas;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::commands::AppState;
+use crate::commands::{blocking, user_error, AppState};
+use specs_core::providers::ProviderStatus;
 
 mod tasks;
 use tasks::TaskRegistry;
@@ -23,7 +25,7 @@ pub use tasks::{Task, TaskState};
 
 const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// Name of the event carrying a [`TaskUpdate`] to the UI.
+/// Name of the event carrying a `TaskUpdate` to the UI.
 pub const SETUP_EVENT: &str = "setup-progress";
 
 /// Runs the fix script as root; returns its output, or a sentence for the user.
@@ -43,9 +45,17 @@ pub struct GithubStatus {
     pub unreachable: bool,
 }
 
-/// How the setup reaches the machine; swappable in tests.
-pub struct SetupHooks {
-    pub probe: Arc<dyn Fn() -> SystemProbe + Send + Sync>,
+/// Opens a command for the user to follow (a login), or says why it could not.
+pub type Launcher = dyn Fn(&[String]) -> Result<(), String> + Send + Sync;
+
+/// Everything the app learns from or does to the computer outside its own
+/// folders, in one place so tests can stand in for the real machine.
+pub struct MachineHooks {
+    /// The system's programs (PostgreSQL, Python, Git, Chrome…).
+    pub system: Arc<dyn Fn() -> SystemProbe + Send + Sync>,
+    /// Is each AI assistant installed and logged in? Runs their CLIs.
+    pub assistants: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
+    pub launch: Arc<Launcher>,
     pub elevate: Arc<Elevate>,
     pub github: Arc<dyn Fn(&OdooRuntime) -> GithubStatus + Send + Sync>,
     /// The person's Linux user name, for their database user.
@@ -54,11 +64,13 @@ pub struct SetupHooks {
     pub home: PathBuf,
 }
 
-impl Default for SetupHooks {
+impl Default for MachineHooks {
     fn default() -> Self {
         Self {
-            probe: Arc::new(system::probe),
-            elevate: Arc::new(run_as_root),
+            system: Arc::new(system::probe),
+            assistants: Arc::new(crate::environment::provider_status),
+            launch: Arc::new(crate::environment::open_in_terminal),
+            elevate: Arc::new(system::run_as_root),
             github: Arc::new(github_status),
             user: std::env::var("USER").unwrap_or_default(),
             home: dirs::home_dir().unwrap_or_default(),
@@ -73,19 +85,10 @@ pub struct TaskUpdate {
     pub task: Task,
 }
 
+/// The setup's long steps of this run of the app.
 #[derive(Default)]
 pub struct SetupState {
-    pub hooks: SetupHooks,
     tasks: TaskRegistry,
-}
-
-impl SetupState {
-    pub fn new(hooks: SetupHooks) -> Self {
-        Self {
-            hooks,
-            tasks: TaskRegistry::default(),
-        }
-    }
 }
 
 /// Everything the setup screen shows.
@@ -109,20 +112,39 @@ pub struct SetupStatus {
     pub tasks: HashMap<String, Task>,
 }
 
-fn task_key(edition: Edition, version: &str) -> String {
-    match edition {
-        Edition::Community => format!("community:{version}"),
-        Edition::Enterprise => format!("enterprise:{version}"),
+/// A long step, as the UI knows it: "tools", "community:19.0", "python:19.0"…
+enum TaskKey {
+    /// Installing or repairing the system's tools (PostgreSQL…).
+    Tools,
+    Download(Edition, String),
+    Python(String),
+}
+
+impl std::fmt::Display for TaskKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TaskKey::Tools => f.write_str("tools"),
+            TaskKey::Download(Edition::Community, version) => write!(f, "community:{version}"),
+            TaskKey::Download(Edition::Enterprise, version) => write!(f, "enterprise:{version}"),
+            TaskKey::Python(version) => write!(f, "python:{version}"),
+        }
     }
 }
 
 /// Record a task's state and tell the UI.
-fn update<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) {
+fn update<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &TaskKey, task: Task) {
+    let key = &key.to_string();
     setup.tasks.update(key, task.clone());
     emit_task(app, key, task);
 }
 
-fn start_task<R: Runtime>(app: &AppHandle<R>, setup: &SetupState, key: &str, task: Task) -> bool {
+fn start_task<R: Runtime>(
+    app: &AppHandle<R>,
+    setup: &SetupState,
+    key: &TaskKey,
+    task: Task,
+) -> bool {
+    let key = &key.to_string();
     if !setup.tasks.start(key, task.clone()) {
         return false;
     }
@@ -158,61 +180,60 @@ fn finished(state: TaskState, message: impl Into<String>) -> Task {
 
 #[tauri::command]
 pub async fn setup_status(state: State<'_, AppState>) -> Result<SetupStatus, String> {
-    let (setup, odoo, providers) = (
+    let (setup, odoo, machine) = (
         state.setup.clone(),
         state.odoo.clone(),
-        state.providers.clone(),
+        state.machine.clone(),
     );
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let sources: Vec<VersionInfo> = odoo
             .downloaded_versions()
             .into_iter()
             .filter(|v| v.community != SourceState::Missing)
             .collect();
         let versions = sources.iter().map(|v| v.version.clone()).collect();
-        let found = odoo.unused_sources(&setup.hooks.home);
+        let found = odoo.unused_sources(&machine.home);
         SetupStatus {
-            system: system::report(&(setup.hooks.probe)()),
+            system: system::report(&(machine.system)()),
             versions,
             sources,
             broken: odoo.broken_sources(),
             found,
-            ai_ready: providers().iter().any(|p| p.ready()),
+            ai_ready: (machine.assistants)().iter().any(|p| p.ready()),
             tasks: setup.tasks.snapshot(),
         }
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Use the Odoo source found on the computer where it is: nothing is downloaded and
 /// the folders are never changed. Returns the versions newly available.
 #[tauri::command]
 pub async fn use_found_sources(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    let (odoo, home) = (state.odoo.clone(), state.setup.hooks.home.clone());
-    tauri::async_runtime::spawn_blocking(move || odoo.use_found_sources(&home))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    let (odoo, home) = (state.odoo.clone(), state.machine.home.clone());
+    blocking(move || odoo.use_found_sources(&home))
+        .await?
+        .map_err(user_error)
 }
 
 /// Use a folder the person picked (an odev worktree folder, or an `odoo` checkout):
 /// its version is read from the code. Returns that version.
 #[tauri::command]
-pub fn use_source_folder(state: State<'_, AppState>, path: PathBuf) -> Result<String, String> {
-    state
-        .odoo
-        .use_source_at(&path)
-        .map_err(|e| format!("{e:#}"))
+pub async fn use_source_folder(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> Result<String, String> {
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.use_source_at(&path))
+        .await?
+        .map_err(user_error)
 }
 
 /// Whether the app's key reads Odoo's repositories (for downloading, in Settings).
 #[tauri::command]
 pub async fn github_status_cmd(state: State<'_, AppState>) -> Result<GithubStatus, String> {
-    let (setup, odoo) = (state.setup.clone(), state.odoo.clone());
-    tauri::async_runtime::spawn_blocking(move || (setup.hooks.github)(&odoo))
-        .await
-        .map_err(|e| e.to_string())
+    let (machine, odoo) = (state.machine.clone(), state.odoo.clone());
+    blocking(move || (machine.github)(&odoo)).await
 }
 
 /// Install and start whatever the computer is missing, with one password prompt.
@@ -222,58 +243,17 @@ pub async fn install_tools<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let setup = state.setup.clone();
-    let user = setup.hooks.user.clone();
-    if !system::valid_user(&user) {
-        return Err(format!("Cannot set up a database user for \"{user}\"."));
-    }
-    if !start_task(
+    run_tools_task(
         &app,
-        &setup,
-        "tools",
-        running(None, "Installing… (type your password in the window)"),
-    ) {
-        return Err("The tools are already being installed.".into());
-    }
-    let fixes = system::plan(&(setup.hooks.probe)());
-    if fixes.is_empty() {
-        update(
-            &app,
-            &setup,
-            "tools",
-            finished(TaskState::Done, "Everything is installed."),
-        );
-        return Ok(());
-    }
-    let script = system::script(&fixes, &user);
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        (setup.hooks.elevate)(&script).and_then(|_| {
-            // Check again: the script ran, but only a working machine counts.
-            let report = system::report(&(setup.hooks.probe)());
-            match report.requirements.iter().find(|r| !r.ok) {
-                None => Ok(()),
-                Some(r) => Err(r.problem.clone()),
-            }
-        })
-    })
+        &state,
+        "Installing… (type your password in the window)",
+        "Everything is installed.",
+        |probe| {
+            let fixes = system::plan(&probe());
+            (!fixes.is_empty()).then_some(fixes)
+        },
+    )
     .await
-    .unwrap_or_else(|e| Err(e.to_string()));
-    let setup = &state.setup;
-    match result {
-        Ok(()) => {
-            update(
-                &app,
-                setup,
-                "tools",
-                finished(TaskState::Done, "Everything is installed."),
-            );
-            Ok(())
-        }
-        Err(e) => {
-            update(&app, setup, "tools", finished(TaskState::Failed, e.clone()));
-            Err(e)
-        }
-    }
 }
 
 /// Reinstall PostgreSQL's programs and set it up again, when the usual fixes did not
@@ -283,81 +263,79 @@ pub async fn repair_postgres<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    run_tools_task(
+        &app,
+        &state,
+        "Repairing PostgreSQL… (type your password in the window)",
+        "PostgreSQL is repaired.",
+        |_| Some(system::repair_fixes()),
+    )
+    .await
+}
+
+/// The "tools" task: run the fixes `choose` picks, given the machine's probe (none:
+/// nothing to do), with one password prompt, then check the machine again.
+async fn run_tools_task<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    running_message: &str,
+    done_message: &str,
+    choose: impl FnOnce(&dyn Fn() -> SystemProbe) -> Option<Vec<system::Fix>> + Send + 'static,
+) -> Result<(), String> {
     let setup = state.setup.clone();
-    let user = setup.hooks.user.clone();
+    let user = state.machine.user.clone();
     if !system::valid_user(&user) {
         return Err(format!("Cannot set up a database user for \"{user}\"."));
     }
-    if !start_task(
-        &app,
-        &setup,
-        "tools",
-        running(
-            None,
-            "Repairing PostgreSQL… (type your password in the window)",
-        ),
-    ) {
+    if !start_task(app, &setup, &TaskKey::Tools, running(None, running_message)) {
         return Err("The tools are already being installed.".into());
     }
-    let script = system::repair_script(&user);
-    let check = setup.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        (check.hooks.elevate)(&script).and_then(|_| {
-            let report = system::report(&(check.hooks.probe)());
-            match report.requirements.iter().find(|r| !r.ok) {
-                None => Ok(()),
-                Some(r) => Err(r.problem.clone()),
-            }
-        })
+    let machine = state.machine.clone();
+    let result = blocking(move || {
+        let Some(fixes) = choose(&*machine.system) else {
+            return Ok(());
+        };
+        system::apply_and_verify(
+            &system::script(&fixes, &user),
+            |script| (machine.elevate)(script),
+            || (machine.system)(),
+        )
     })
     .await
-    .unwrap_or_else(|e| Err(e.to_string()));
-    match result {
-        Ok(()) => {
-            update(
-                &app,
-                &setup,
-                "tools",
-                finished(TaskState::Done, "PostgreSQL is repaired."),
-            );
-            Ok(())
-        }
-        Err(e) => {
-            update(
-                &app,
-                &setup,
-                "tools",
-                finished(TaskState::Failed, e.clone()),
-            );
-            Err(e)
-        }
-    }
+    .and_then(|r| r);
+    let task = match &result {
+        Ok(()) => finished(TaskState::Done, done_message),
+        Err(e) => finished(TaskState::Failed, e.clone()),
+    };
+    update(app, &setup, &TaskKey::Tools, task);
+    result
 }
 
 /// Stop using a folder for a version (e.g. one that was moved); its files stay.
 #[tauri::command]
-pub fn forget_source(
+pub async fn forget_source(
     state: State<'_, AppState>,
     version: String,
     edition: Edition,
 ) -> Result<(), String> {
-    state
-        .odoo
-        .forget_source(&version, edition)
-        .map_err(|e| format!("{e:#}"))
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.forget_source(&version, edition))
+        .await?
+        .map_err(user_error)
 }
 
 /// Install a version's Python packages now, in the background (task "python:<version>").
 #[tauri::command]
-pub fn prepare_odoo<R: Runtime>(
+pub async fn prepare_odoo<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
     version: String,
 ) -> Result<(), String> {
-    if state.odoo.source_state(&version, Edition::Community) == SourceState::Missing {
+    let (odoo, v) = (state.odoo.clone(), version.clone());
+    if blocking(move || odoo.source_state(&v, Edition::Community)).await? == SourceState::Missing {
         return Err(format!("Odoo {version} is not on this computer."));
     }
-    let key = format!("python:{version}");
+    let key = TaskKey::Python(version.clone());
     let setup = state.setup.clone();
     if !start_task(
         &app,
@@ -390,86 +368,40 @@ pub fn prepare_odoo<R: Runtime>(
 /// and the user name are hidden.
 #[tauri::command]
 pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> {
-    let (setup, odoo, providers) = (
+    let (setup, odoo, machine) = (
         state.setup.clone(),
         state.odoo.clone(),
-        state.providers.clone(),
+        state.machine.clone(),
     );
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut lines = vec![
-            format!("Odoo Dev Specs {}", env!("CARGO_PKG_VERSION")),
-            String::new(),
-            "Tools".into(),
-        ];
-        for r in system::report(&(setup.hooks.probe)()).requirements {
-            lines.push(match r.cause {
-                None => format!("  ok    {}", r.label),
-                Some(cause) => format!("  FAIL  {}: {} ({cause:?})", r.label, r.problem),
-            });
-        }
-        lines.push("Odoo source".into());
-        let shown = |p: &Option<PathBuf>| {
-            p.as_ref()
-                .map_or_else(|| "-".to_string(), |p| p.display().to_string())
-        };
-        for v in odoo.downloaded_versions() {
-            lines.push(format!(
-                "  {}  community {}  enterprise {}  python {}",
-                v.version,
-                shown(&v.community_path),
-                shown(&v.enterprise_path),
-                if v.python_ready { "ready" } else { "not ready" }
-            ));
-        }
-        for b in odoo.broken_sources() {
-            lines.push(format!(
-                "  MISSING {} {:?}: {}",
-                b.version,
-                b.edition,
-                b.path.display()
-            ));
-        }
-        lines.push("AI assistants".into());
-        for p in providers() {
-            let state = match (p.installed, p.logged_in) {
-                (false, _) => "not installed",
-                (true, false) => "not logged in",
-                (true, true) => "ready",
-            };
-            lines.push(format!("  {}: {state}", p.name));
-        }
-        let failed: Vec<String> = setup
+    blocking(move || {
+        let assistants: Vec<AssistantLine> = (machine.assistants)()
+            .into_iter()
+            .map(|p| AssistantLine {
+                name: p.name,
+                installed: p.installed,
+                logged_in: p.logged_in,
+            })
+            .collect();
+        let failed_steps: Vec<(String, String)> = setup
             .tasks
             .snapshot()
-            .iter()
+            .into_iter()
             .filter(|(_, t)| t.state == TaskState::Failed)
-            .map(|(k, t)| format!("  {k}: {}", t.message))
+            .map(|(k, t)| (k, t.message))
             .collect();
-        if !failed.is_empty() {
-            lines.push("Failed steps".into());
-            lines.extend(failed);
+        SupportReport {
+            app_version: env!("CARGO_PKG_VERSION"),
+            system: &system::report(&(machine.system)()),
+            versions: &odoo.downloaded_versions(),
+            broken: &odoo.broken_sources(),
+            assistants: &assistants,
+            failed_steps: &failed_steps,
+            home: &machine.home,
+            user: &machine.user,
         }
-        redact(&lines.join("\n"), &setup.hooks.home, &setup.hooks.user)
+        .render()
     })
     .await
-    .map_err(|e| e.to_string())
-}
-
-/// Hide the home folder (shown as ~) and the user name.
-fn redact(text: &str, home: &std::path::Path, user: &str) -> String {
-    let home = home.display().to_string();
-    let text = if home.len() > 1 {
-        text.replace(&home, "~")
-    } else {
-        text.to_string()
-    };
-    // A short name ("ana") would also match inside ordinary words.
-    if user.len() > 2 {
-        text.replace(&format!("/{user}/"), "/<user>/")
-            .replace(&format!("\"{user}\""), "\"<user>\"")
-    } else {
-        text
-    }
 }
 
 /// Start downloading a version's Community or Enterprise source in the background.
@@ -481,7 +413,7 @@ pub fn download_odoo<R: Runtime>(
     version: String,
     edition: Edition,
 ) -> Result<(), String> {
-    let key = task_key(edition, &version);
+    let key = TaskKey::Download(edition, version.clone());
     let setup = state.setup.clone();
     if !start_task(&app, &setup, &key, running(Some(0), "Downloading…")) {
         return Ok(());
@@ -498,7 +430,7 @@ pub fn download_odoo<R: Runtime>(
         let task = match outcome {
             Ok(()) => finished(TaskState::Done, "Ready."),
             Err(e) if e.is::<NoAccess>() => finished(TaskState::NoAccess, e.to_string()),
-            Err(e) => finished(TaskState::Failed, format!("{e:#}")),
+            Err(e) => finished(TaskState::Failed, user_error(e)),
         };
         update(&app, &setup, &key, task);
     });
@@ -508,28 +440,12 @@ pub fn download_odoo<R: Runtime>(
 /// Connect GitHub: make the app's own SSH key, then one browser sign-in (in a
 /// terminal window) that allows adding keys and adds it to the person's account.
 #[tauri::command]
-pub fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
-    state.odoo.ensure_ssh_key().map_err(|e| format!("{e:#}"))?;
-    let public = state.odoo.ssh_key_path().with_extension("pub");
-    // Already signed in: only ask for the extra permission; then add the key
-    // ("already in use" just means it was added before).
-    let script = r#"echo "GitHub shows a one-time code below (like ABCD-1234)."
-echo "Type it on the GitHub page that opens (github.com/login/device)."
-echo "It is not sent by email: it is only shown here."
-echo
-if gh auth status --hostname github.com >/dev/null 2>&1; then
-  gh auth refresh --hostname github.com --scopes admin:public_key
-else
-  gh auth login --hostname github.com --web --scopes admin:public_key
-fi
-gh ssh-key add "$1" --title "Odoo Dev Specs ($(hostname))" 2>&1 | grep -v "already in use" || true"#;
-    (state.launch)(&[
-        "sh".into(),
-        "-c".into(),
-        script.into(),
-        "sh".into(),
-        public.display().to_string(),
-    ])
+pub async fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.ensure_ssh_key())
+        .await?
+        .map_err(user_error)?;
+    (state.machine.launch)(&state.odoo.github_connect_command())
 }
 
 /// The Odoo versions on this computer, and where downloads go. Local only, so it
@@ -547,12 +463,11 @@ pub struct OdooVersions {
 #[tauri::command]
 pub async fn odoo_versions(state: State<'_, AppState>) -> Result<OdooVersions, String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || OdooVersions {
+    blocking(move || OdooVersions {
         downloaded: odoo.downloaded_versions(),
         downloads_folder: odoo.downloads_dir().display().to_string(),
     })
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// The versions Odoo publishes on GitHub (may take a few seconds, or fail offline).
@@ -570,15 +485,14 @@ pub async fn odoo_published_versions(
     state: State<'_, AppState>,
 ) -> Result<PublishedVersions, String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let available = odoo.available_versions().map_err(|e| format!("{e:#}"))?;
+    blocking(move || {
+        let available = odoo.available_versions().map_err(user_error)?;
         Ok(PublishedVersions {
-            latest_saas: available.iter().find(|v| v.starts_with("saas-")).cloned(),
+            latest_saas: latest_saas(&available).cloned(),
             available,
         })
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }
 
 #[tauri::command]
@@ -587,10 +501,9 @@ pub async fn remove_odoo_version(
     version: String,
 ) -> Result<(), String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || odoo.remove_version(&version))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    blocking(move || odoo.remove_version(&version))
+        .await?
+        .map_err(user_error)
 }
 
 /// Update a version's source now (the weekly update, on demand).
@@ -600,16 +513,19 @@ pub async fn update_odoo_version(
     version: String,
 ) -> Result<(), String> {
     let odoo = state.odoo.clone();
-    tauri::async_runtime::spawn_blocking(move || odoo.update_if_stale(&version, Duration::ZERO))
-        .await
-        .map_err(|e| e.to_string())?
+    blocking(move || odoo.update_if_stale(&version, Duration::ZERO))
+        .await?
         .map(|_| ())
-        .map_err(|e| format!("{e:#}"))
+        .map_err(user_error)
 }
 
-/// At start, quietly bring each version older than a week up to date.
-pub fn start_weekly_updates(odoo: Arc<OdooRuntime>) {
+/// At start, record the databases older app versions left, then quietly bring
+/// each version older than a week up to date.
+pub fn start_upkeep(odoo: Arc<OdooRuntime>) {
     std::thread::spawn(move || {
+        if let Err(e) = odoo.adopt_unknown_databases() {
+            eprintln!("could not record the existing databases: {e:#}");
+        }
         for (version, e) in odoo.update_stale_versions(WEEK) {
             eprintln!("could not update Odoo {version}: {e:#}");
         }
@@ -618,51 +534,20 @@ pub fn start_weekly_updates(odoo: Arc<OdooRuntime>) {
 
 /// Use a folder the person already has for a version's Community or Enterprise.
 #[tauri::command]
-pub fn use_odoo_folder(
+pub async fn use_odoo_folder(
     state: State<'_, AppState>,
     version: String,
     edition: Edition,
     path: PathBuf,
 ) -> Result<(), String> {
-    state
-        .odoo
-        .use_folder(&version, edition, &path)
-        .map_err(|e| format!("{e:#}"))
-}
-
-// --- The real machine --------------------------------------------------------------
-
-/// Ubuntu's password window (`pkexec`) running the script as root.
-fn run_as_root(script: &str) -> Result<String, String> {
-    let out = Command::new("pkexec")
-        .args(["/bin/bash", "-c", script])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| {
-            "The password window (pkexec) is not available on this computer.".to_string()
-        })?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    match out.status.code() {
-        Some(0) => Ok(text),
-        // pkexec: the window was closed or the password was wrong three times.
-        Some(126) | Some(127) => {
-            Err("The password was not given, so nothing was installed.".into())
-        }
-        _ => {
-            let mut last: Vec<&str> = text.lines().rev().take(6).collect();
-            last.reverse();
-            Err(format!("Installing failed:\n{}", last.join("\n")))
-        }
-    }
+    let odoo = state.odoo.clone();
+    blocking(move || odoo.use_folder(&version, edition, &path))
+        .await?
+        .map_err(user_error)
 }
 
 fn github_status(odoo: &OdooRuntime) -> GithubStatus {
-    let installed = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("gh").is_file()));
+    let installed = specs_core::locate::locate("gh").is_some();
     // Without the app's key there is nothing to test yet.
     let access = if odoo.ssh_key_path().is_file() {
         odoo.github_access()

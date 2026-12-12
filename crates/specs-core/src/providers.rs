@@ -2,9 +2,41 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::settings::Provider;
+/// An AI assistant the app drives. Stored in settings and in each session's
+/// `session.json` by its id ("claude", "antigravity"): never rename the variants'
+/// serialized names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[derive(ts_rs::TS)]
+#[ts(export)]
+pub enum Provider {
+    #[default]
+    Claude,
+    /// Google's Antigravity CLI (`agy`).
+    Antigravity,
+}
+
+impl Provider {
+    /// Every provider, in the order the model picker lists them.
+    pub const ALL: [Provider; 2] = [Provider::Claude, Provider::Antigravity];
+
+    /// The id it is stored under, also the name of its CLI's folder of fakes in tests.
+    pub fn id(self) -> &'static str {
+        match self {
+            Provider::Claude => "claude",
+            Provider::Antigravity => "antigravity",
+        }
+    }
+
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Provider::Claude => "Claude",
+            Provider::Antigravity => "Antigravity",
+        }
+    }
+}
 
 /// Readiness of one provider, shown in Settings and used to lock its models.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

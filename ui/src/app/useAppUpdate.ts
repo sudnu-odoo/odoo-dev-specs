@@ -21,7 +21,7 @@ export function useAppUpdate() {
     setInstalling(true);
     setError(null);
     try {
-      await api.installUpdate(release);
+      await api.installUpdate(release.version);
     } catch (e) {
       setError(String(e));
       setInstalling(false);

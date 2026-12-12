@@ -29,7 +29,7 @@ const input = () => screen.getByRole("textbox", { name: "Message" });
 
 const QUOTE = {
   name: "quotation.pdf",
-  textFile: "attachments/quotation.md",
+  storedFile: "attachments/quotation.md",
   layoutImage: "attachments/quotation-layout.png",
   pages: 2,
   removed: 5,
@@ -238,7 +238,13 @@ describe("ChatPanel model picker and usage", () => {
   const TWO_SERVICES = [
     { id: "sonnet", label: "Sonnet (balanced)", provider: "Claude", locked: false },
     { id: "opus", label: "Opus (most capable)", provider: "Claude", locked: false },
-    { id: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash (Low)", provider: "Antigravity", locked: false },
+    {
+      id: "gemini-3.8-flash-low",
+      label: "Gemini 3.8 Flash (Low)",
+      provider: "Antigravity",
+      effort: "low" as const,
+      locked: false,
+    },
   ];
 
   it("first picks the AI service, then lists only that service's models", async () => {

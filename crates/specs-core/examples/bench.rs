@@ -20,15 +20,16 @@ use anyhow::{bail, Context as _, Result};
 use odoo_runtime::runtime::{Runtime, Tools};
 use serde::Deserialize;
 use serde_json::json;
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
-use specs_core::settings::Provider;
+use specs_core::providers::Provider;
 use specs_core::workspace::Workspace;
 
 #[derive(Deserialize)]
 struct Case {
     prompt: String,
-    hosting: String,
+    hosting: specs_core::workspace::Hosting,
     version: String,
     #[serde(default)]
     context: Option<Context>,
@@ -145,10 +146,14 @@ async fn main() -> Result<()> {
             .chain(case.next.clone().map(|p| (format!("{name}-next"), p)))
             .collect();
         for (name, prompt) in runs {
-            let session = workspace.create_session(project, &name, "claude")?;
-            workspace.set_hosting(project, &session.id, Some(&case.hosting))?;
-            workspace.set_version(project, &session.id, Some(&case.version))?;
-            let config = ClaudeConfig {
+            let session = workspace.create_session(
+                project,
+                &name,
+                specs_core::providers::Provider::Claude,
+            )?;
+            workspace.set_hosting(&session.id, Some(case.hosting))?;
+            workspace.set_version(&session.id, Some(&case.version))?;
+            let config = AssistantConfig {
                 program: which("claude")?,
                 provider: Provider::Claude,
                 read_dirs: runtime.source_dirs_for(&case.version),
@@ -175,7 +180,6 @@ async fn main() -> Result<()> {
                 let (_stop, cancel) = tokio::sync::oneshot::channel();
                 let end = send_message(
                     &workspace,
-                    project,
                     &session.id,
                     text,
                     &config,
@@ -191,14 +195,14 @@ async fn main() -> Result<()> {
                     failed = message.or(Some("failed".into()));
                     break;
                 }
-                if drawn(&workspace.read_scene(project, &session.id)?) {
+                if drawn(&workspace.read_scene(&session.id)?) {
                     break;
                 }
             }
-            let scene = workspace.read_scene(project, &session.id)?;
+            let scene = workspace.read_scene(&session.id)?;
             // How many steps of each kind it took: every step resends the conversation.
             let mut tools = std::collections::BTreeMap::<String, u32>::new();
-            for e in workspace.read_transcript(project, &session.id)? {
+            for e in workspace.read_transcript(&session.id)? {
                 if let specs_core::transcript::TranscriptEntry::Tool { name, .. } = e {
                     *tools
                         .entry(name.rsplit("__").next().unwrap_or(&name).to_string())

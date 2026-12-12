@@ -422,7 +422,7 @@ async fn annotation_mistakes_are_readable() {
 /// call something that is not there.
 #[tokio::test]
 async fn every_tool_the_spec_skill_names_exists() {
-    let skill = include_str!("../../specs-core/src/claude/spec_skill.md");
+    let skill = include_str!("../../specs-core/src/spec_skill.md");
     let dir = session();
     let client = connect(dir.path()).await;
     let offered: Vec<String> = client
@@ -650,4 +650,39 @@ async fn spec_build_with_screens_needs_the_local_odoo() {
     .await;
     assert!(is_error(&result));
     assert!(text(&result).contains("not available"), "{}", text(&result));
+}
+
+#[tokio::test]
+async fn another_plan_s_warnings_are_still_to_be_fixed() {
+    let dir = session();
+    let client = connect(dir.path()).await;
+    let plan = |title: &str| {
+        json!({
+            "title": title, "need": "Expenses go through approval.", "version": "19.0",
+            "sections": [{"title": "Flow", "text": ["Blocked when self.amount() is high"]}],
+        })
+    };
+    let first = text(&call(&client, "spec_build", plan("Approval matrix")).await);
+    assert!(first.contains("Fix these"), "{first}");
+    let again = text(&call(&client, "spec_build", plan("Approval matrix")).await);
+    assert!(again.contains("no need to build again"), "{again}");
+    let other = text(&call(&client, "spec_build", plan("Delivery deadline")).await);
+    assert!(other.contains("Fix these"), "{other}");
+}
+
+#[tokio::test]
+async fn screenshots_with_the_same_file_name_are_refused() {
+    let dir = session();
+    let client = connect(dir.path()).await;
+    let r = call(
+        &client,
+        "odoo_screenshots",
+        json!({"version": "19.0", "modules": [], "pages": [
+            {"page": "/odoo/sales", "name": "Quotation form"},
+            {"page": "/odoo/sales/1", "name": "quotation_form"}
+        ]}),
+    )
+    .await;
+    assert!(is_error(&r));
+    assert!(text(&r).contains("same file name"), "{}", text(&r));
 }

@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use crate::assistant::finished;
 use crate::events::ChatEvent;
 
 /// Parse one stdout line. Lines that are not JSON or carry nothing the UI shows
@@ -68,13 +69,6 @@ fn tool(step: &Value) -> Option<ChatEvent> {
 
 fn result(r: &Value) -> Vec<ChatEvent> {
     let failed = r["status"].as_str() != Some("SUCCESS");
-    let message = failed.then(|| {
-        r["error"]
-            .as_str()
-            .filter(|e| !e.is_empty())
-            .unwrap_or("Something went wrong.")
-            .to_string()
-    });
     let u = &r["usage"];
     let n = |key: &str| u[key].as_u64().unwrap_or(0);
     let usage = u.is_object().then(|| ChatEvent::Usage {
@@ -83,10 +77,7 @@ fn result(r: &Value) -> Vec<ChatEvent> {
     });
     usage
         .into_iter()
-        .chain([ChatEvent::Finished {
-            is_error: failed,
-            message,
-        }])
+        .chain([finished(failed, r["error"].as_str())])
         .collect()
 }
 

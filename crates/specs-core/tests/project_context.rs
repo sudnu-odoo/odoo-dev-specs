@@ -156,13 +156,18 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
     assert!(
         !project_context::prompt(&ws, "Acme")
             .unwrap()
+            .unwrap()
             .contains("Instructions"),
         "nothing but the memory"
     );
-    assert_eq!(project_context::prompt(&ws, ""), None, "no project");
+    assert_eq!(
+        project_context::prompt(&ws, "").unwrap(),
+        None,
+        "no project"
+    );
     project_context::set_instructions(&ws, "Acme", "Two companies.").unwrap();
     project_context::import_studio(&ws, "Acme", &studio_zip(d.path())).unwrap();
-    let text = project_context::prompt(&ws, "Acme").unwrap();
+    let text = project_context::prompt(&ws, "Acme").unwrap().unwrap();
     assert!(text.contains("Two companies."), "{text}");
     assert!(text.contains("studio_customization"), "{text}");
     assert!(
@@ -173,26 +178,35 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
 
 #[test]
 fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
-    let msg = specs_core::chat::with_hosting("Draw it", Some("sh"), Some("19.0"));
-    let out = specs_core::chat::with_project(&msg, Some("[Project context: X]"));
+    let mut prompt = specs_core::chat::Prompt {
+        hosting: Some(specs_core::workspace::Hosting::Sh),
+        version: Some("19.0"),
+        project: Some("[Project context: X]"),
+        text: "Draw it",
+    };
+    let out = prompt.render();
     assert!(out.starts_with("[Hosting: Odoo.sh, Odoo 19.0."), "{out}");
     assert!(out.contains("]\n[Project context: X]\n\nDraw it"), "{out}");
-    assert_eq!(specs_core::chat::with_project(&msg, None), msg);
+    prompt.project = None;
+    assert!(prompt.render().ends_with(".]\n\nDraw it"));
 }
 
 #[test]
 fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
     let (d, ws) = workspace();
-    let a = ws.create_session("Acme", "Approvals", "claude").unwrap();
-    let b = ws.create_session("Acme", "Empty one", "claude").unwrap();
+    let a = ws
+        .create_session("Acme", "Approvals", specs_core::providers::Provider::Claude)
+        .unwrap();
+    let b = ws
+        .create_session("Acme", "Empty one", specs_core::providers::Provider::Claude)
+        .unwrap();
     let _ = b;
     ws.write_scene(
-        "Acme",
         &a.id,
         r#"{"type":"excalidraw","version":2,"elements":[{"id":"1","type":"rectangle","isDeleted":false},{"id":"2","type":"text","isDeleted":true}],"appState":{},"files":{}}"#,
     )
     .unwrap();
-    let att = ws.session_dir("Acme", &a.id).unwrap().join("attachments");
+    let att = ws.session_dir(&a.id).unwrap().join("attachments");
     fs::create_dir_all(&att).unwrap();
     fs::write(att.join("quotation.md"), "# quotation.pdf\n\nA report…").unwrap();
     fs::write(att.join("quotation-layout.png"), b"png").unwrap();
@@ -302,7 +316,7 @@ fn each_project_has_its_own_memory_the_ai_may_write() {
     );
     assert_eq!(project_context::read(&ws, "Other").unwrap().memory, "");
     let file = project_context::memory_file(&ws, "Acme").unwrap();
-    let text = project_context::prompt(&ws, "Acme").unwrap();
+    let text = project_context::prompt(&ws, "Acme").unwrap().unwrap();
     assert!(text.contains("'offers'"), "{text}");
     assert!(
         text.contains(file.to_str().unwrap()),
@@ -359,6 +373,9 @@ fn modules_are_installed_from_a_copy_without_customer_records() {
     fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
     fs::write(m.join("data/data.xml"), STUDIO_DATA).unwrap();
     project_context::add_module_folder(&ws, "Acme", &repo).unwrap();
+    assert!(project_context::sync_addons(&ws, "Acme")
+        .unwrap()
+        .is_empty());
     let addons = project_context::addons(&ws, "Acme").unwrap();
     assert_eq!(addons.modules, ["acme_partner"]);
     let copy = addons
@@ -443,4 +460,97 @@ fn screenshots_use_the_projects_database_of_the_sessions_version() {
         None,
         "no database of that version"
     );
+}
+
+fn linked_module(d: &std::path::Path, ws: &Workspace) -> std::path::PathBuf {
+    let repo = d.join("repo");
+    let m = repo.join("acme_partner");
+    fs::create_dir_all(m.join("views")).unwrap();
+    fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
+    fs::write(m.join("views/a.xml"), "<odoo/>").unwrap();
+    fs::write(m.join("views/b.xml"), "<odoo/>").unwrap();
+    project_context::add_module_folder(ws, "Acme", &repo).unwrap();
+    m
+}
+
+fn copy_of(ws: &Workspace, file: &str) -> std::path::PathBuf {
+    project_context::dir(ws, "Acme")
+        .unwrap()
+        .join("addons/acme_partner")
+        .join(file)
+}
+
+#[test]
+fn a_file_deleted_from_a_linked_module_leaves_the_copy() {
+    let (d, ws) = workspace();
+    let m = linked_module(d.path(), &ws);
+    project_context::sync_addons(&ws, "Acme").unwrap();
+    assert!(copy_of(&ws, "views/a.xml").is_file());
+    // Deleting an older file leaves the newest time of the module unchanged.
+    fs::remove_file(m.join("views/a.xml")).unwrap();
+    project_context::sync_addons(&ws, "Acme").unwrap();
+    assert!(!copy_of(&ws, "views/a.xml").exists());
+    assert!(copy_of(&ws, "views/b.xml").is_file());
+}
+
+#[test]
+fn a_module_that_cannot_be_copied_keeps_its_last_copy_and_is_reported() {
+    let (d, ws) = workspace();
+    let m = linked_module(d.path(), &ws);
+    project_context::sync_addons(&ws, "Acme").unwrap();
+    fs::write(m.join("views/a.xml"), b"<odoo>\xff\xfe</odoo>").unwrap();
+    let problems = project_context::sync_addons(&ws, "Acme").unwrap();
+    let addons = project_context::addons(&ws, "Acme").unwrap();
+    assert_eq!(addons.modules, ["acme_partner"], "the last copy still runs");
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("acme_partner"), "{problems:?}");
+    assert_eq!(
+        fs::read_to_string(copy_of(&ws, "views/a.xml")).unwrap(),
+        "<odoo/>"
+    );
+    assert!(copy_of(&ws, "views/b.xml").is_file());
+}
+
+#[test]
+fn a_failed_import_keeps_the_module_and_leaves_no_unpacked_files() {
+    let (d, ws) = workspace();
+    let source = studio_zip(d.path());
+    project_context::import_studio(&ws, "Acme", &source).unwrap();
+    let xml = d
+        .path()
+        .join("src/studio_customization/data/ir_model_fields.xml");
+    fs::write(&xml, b"<odoo>\xff</odoo>").unwrap();
+    if source.is_file() {
+        fs::remove_file(&source).unwrap();
+        let zipped = Command::new("zip")
+            .args(["-qr", source.to_str().unwrap(), "studio_customization"])
+            .current_dir(d.path().join("src"))
+            .status()
+            .unwrap();
+        assert!(zipped.success());
+    }
+    assert!(project_context::import_studio(&ws, "Acme", &source).is_err());
+    let context = project_context::dir(&ws, "Acme").unwrap();
+    let kept = context.join("modules/studio_customization/data/ir_model_fields.xml");
+    assert!(fs::read_to_string(kept)
+        .unwrap()
+        .contains("x_studio_credit_hold"));
+    let leftovers: Vec<_> = fs::read_dir(&context)
+        .unwrap()
+        .chain(fs::read_dir(context.join("modules")).unwrap())
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(".tmp") || n.contains("import"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn reading_a_projects_context_creates_no_folders() {
+    let (d, ws) = workspace();
+    project_context::read(&ws, "Acme").unwrap();
+    project_context::prompt(&ws, "Acme").unwrap();
+    project_context::addons(&ws, "Acme").unwrap();
+    project_context::memory_file(&ws, "Acme").unwrap();
+    assert!(!d.path().join("Acme/.context").exists());
 }

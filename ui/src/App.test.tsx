@@ -104,7 +104,7 @@ const readyComputer: SetupStatus = {
 const meta = (id: string, title: string) => ({
   id,
   title,
-  provider: "claude",
+  provider: "claude" as const,
   created_at: 0,
   conversation_id: null,
   database: null,
@@ -235,12 +235,18 @@ describe("App", () => {
   it("opening a session tied to Antigravity switches to one of its models", async () => {
     mocked.listModels.mockResolvedValue([
       { id: "sonnet", label: "Sonnet", provider: "Claude", locked: false },
-      { id: "gemini-3.8-flash-high", label: "Gemini Flash (High)", provider: "Antigravity", locked: false },
+      {
+        id: "gemini-3.8-flash-high",
+        label: "Gemini Flash (High)",
+        provider: "Antigravity",
+        effort: "high" as const,
+        locked: false,
+      },
     ]);
     projects = [
       {
         name: "Acme",
-        sessions: [{ ...meta("s1", "Delivery window"), provider: "antigravity", started: true }],
+        sessions: [{ ...meta("s1", "Delivery window"), provider: "antigravity" as const, started: true }],
       },
     ];
     await openSession("Delivery window");
@@ -259,7 +265,13 @@ describe("App", () => {
   it("after the first message, the session keeps that provider", async () => {
     mocked.listModels.mockResolvedValue([
       { id: "sonnet", label: "Sonnet", provider: "Claude", locked: false },
-      { id: "gemini-3.8-flash-high", label: "Gemini Flash (High)", provider: "Antigravity", locked: false },
+      {
+        id: "gemini-3.8-flash-high",
+        label: "Gemini Flash (High)",
+        provider: "Antigravity",
+        effort: "high" as const,
+        locked: false,
+      },
     ]);
     await openSession("New spec");
     await userEvent.type(message(), "x{Enter}");
@@ -636,7 +648,7 @@ describe("App", () => {
   it("attaches a report straight away, and sends it with the message", async () => {
     const quote = {
       name: "quotation.pdf",
-      textFile: "attachments/quotation.md",
+      storedFile: "attachments/quotation.md",
       layoutImage: null,
       pages: 1,
       removed: 2,

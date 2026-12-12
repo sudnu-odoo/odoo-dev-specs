@@ -1,4 +1,4 @@
-use excalidraw::{Color, Placement, Scene, Target};
+use excalidraw::{Color, Placement, Rect, Scene, Target};
 use serde_json::Value;
 
 const EMPTY: &str = r##"{"type":"excalidraw","version":2,"source":"x","elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##;
@@ -617,7 +617,7 @@ fn an_image_remembers_the_screenshot_it_came_from() {
 fn an_outline_is_plain_and_drawn_behind_everything() {
     let mut s = empty();
     let text = s.add_text("Hello", at(10.0, 10.0), None, None);
-    let panel = s.add_outline((0.0, 0.0, 400.0, 200.0));
+    let panel = s.add_outline(Rect::new(0.0, 0.0, 400.0, 200.0));
     let d = doc(&s);
     let elements = d["elements"].as_array().unwrap();
     assert_eq!(
@@ -662,7 +662,7 @@ fn tagged_elements_are_found_again_and_measured_together() {
     want.sort();
     assert_eq!(found, want);
     assert!(!s.tagged("spec").contains(&mine));
-    let (x, y, w, h) = s.bounds(&[one, two]).unwrap();
+    let Rect { x, y, w, h } = s.bounds(&[one, two]).unwrap();
     assert_eq!((x, y), (0.0, 0.0));
     assert!(w > 100.0 && h > 300.0);
 }
@@ -671,7 +671,7 @@ fn tagged_elements_are_found_again_and_measured_together() {
 fn texts_are_told_apart_from_other_elements() {
     let mut s = empty();
     let t = s.add_text("One", at(0.0, 0.0), None, None);
-    let o = s.add_outline((0.0, 0.0, 10.0, 10.0));
+    let o = s.add_outline(Rect::new(0.0, 0.0, 10.0, 10.0));
     assert!(s.is_text(&t));
     assert!(!s.is_text(&o));
     assert!(!s.is_text("nope"));
@@ -707,4 +707,57 @@ fn a_pointer_can_turn_corners_on_its_way() {
     assert!((pts[3].0 - 300.0).abs() < 0.01 && (pts[3].1 - 250.0).abs() < 0.01);
     assert!(a["roundness"].is_null(), "sharp corners");
     assert_eq!(a["startBinding"]["elementId"], note.as_str());
+}
+
+#[test]
+fn set_text_on_a_vertical_arrow_keeps_its_label_on_one_line() {
+    let mut s = empty();
+    let a = s
+        .add_box("A", at(0.0, 0.0), Some((100.0, 50.0)), None, None)
+        .unwrap();
+    let b = s
+        .add_box("B", at(0.0, 300.0), Some((100.0, 50.0)), None, None)
+        .unwrap();
+    let arrow = s.add_arrow(&a, &b, Some("creates")).unwrap();
+    s.set_text(&arrow, "creates the delivery order").unwrap();
+    let label = doc(&s)["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["containerId"] == arrow.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(label["text"], "creates the delivery order");
+}
+
+/// Where an arrow's first and last points are on the canvas.
+fn ends(arrow: &Value) -> ((f64, f64), (f64, f64)) {
+    let (x, y) = (arrow["x"].as_f64().unwrap(), arrow["y"].as_f64().unwrap());
+    let pts = arrow["points"].as_array().unwrap();
+    let abs = |p: &Value| (x + p[0].as_f64().unwrap(), y + p[1].as_f64().unwrap());
+    (abs(&pts[0]), abs(pts.last().unwrap()))
+}
+
+#[test]
+fn moving_a_note_moves_its_pointer_and_keeps_the_tip() {
+    let (mut s, img) = scene_with_screenshot();
+    let note = s.add_text("New: Delivery date", at(700.0, 0.0), None, Some(Color::Red));
+    let spot = Target::OnImage {
+        image: img,
+        x: 400.0,
+        y: 100.0,
+    };
+    let id = s.add_pointer(&note, &spot, None).unwrap();
+    let (start, tip) = ends(&element(&s, &id));
+
+    s.move_to(&note, 700.0, 600.0).unwrap();
+    let (moved_start, moved_tip) = ends(&element(&s, &id));
+    assert!(
+        (moved_tip.0 - tip.0).abs() < 0.01 && (moved_tip.1 - tip.1).abs() < 0.01,
+        "tip stays on the spot: {tip:?} -> {moved_tip:?}"
+    );
+    assert!(
+        moved_start.1 > start.1 + 300.0,
+        "start follows the note: {start:?} -> {moved_start:?}"
+    );
 }

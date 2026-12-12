@@ -2,28 +2,21 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::claude::{DiagramTools, MCP_SERVER_NAME, SYSTEM_PROMPT};
-
-/// Everything needed to run one turn.
-#[derive(Debug, Clone)]
-pub struct TurnSpec {
-    pub prompt: String,
-    /// agy's own id of the conversation to resume; `None` on the first turn.
-    pub conversation: Option<String>,
-    /// Extra read-only directories, e.g. the Odoo source checkouts.
-    pub read_dirs: Vec<PathBuf>,
-    /// Model id as listed by `agy models`; `None` uses the CLI default.
-    pub model: Option<String>,
-    /// Reasoning effort (`low`..`max`); `None` uses the CLI default.
-    pub effort: Option<String>,
-    /// Whether our diagram tools are offered (their config is written by [`write_mcp_config`]).
-    pub diagram_tools: bool,
-}
+use crate::assistant::{mcp_config, DiagramTools, TurnSpec, MCP_SERVER_NAME, SYSTEM_PROMPT};
 
 /// Arguments for `agy`. Unlike Claude it takes the prompt as an argument, and has no
 /// system-prompt flag, so our instructions lead the first message.
-pub fn args(spec: &TurnSpec) -> Vec<String> {
-    let prompt = match &spec.conversation {
+///
+/// agy names conversations itself, so a turn resumes `spec.conversation_id` and
+/// `spec.session_id`/`spec.resume` are unused. `spec.write_files` is ignored: agy
+/// documents no rule allowing edits to one file only, so headless runs cannot
+/// change the project memory. The diagram tools' server config is written by
+/// [`write_mcp_config`]; only their approval is passed here.
+///
+/// # Errors
+/// The prompt is longer than one program argument may be on Linux.
+pub fn args(spec: &TurnSpec) -> anyhow::Result<Vec<String>> {
+    let prompt = match &spec.conversation_id {
         None => format!(
             "{SYSTEM_PROMPT}\n\n{}\n\n---\n\n{}",
             sources_note(&spec.read_dirs),
@@ -33,6 +26,16 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         Some(_) if spec.prompt.starts_with('-') => format!(" {}", spec.prompt),
         Some(_) => spec.prompt.clone(),
     };
+    // agy documents no other way to take a plain prompt (its stream-json input
+    // has no published message format), and Linux caps one argument.
+    anyhow::ensure!(
+        prompt.len() < MAX_ARGUMENT,
+        "This message is too long for Antigravity: with the instructions, the project's \
+context and its memory it takes {} KB, and at most {} KB can be given. Shorten the project's \
+instructions or memory, or use Claude for this project.",
+        prompt.len().div_ceil(1024),
+        MAX_ARGUMENT / 1024
+    );
     let mut a: Vec<String> = [
         "-p".to_string(),
         prompt,
@@ -40,12 +43,12 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
         "stream-json".into(),
     ]
     .into();
-    if spec.diagram_tools {
+    if spec.diagram_tools.is_some() {
         // Headless runs cannot ask the user: pre-approve every tool of our server.
         let settings = serde_json::json!({ "permissions": { "allow": [format!("mcp({MCP_SERVER_NAME}/*)")] } });
         a.extend(["--settings".to_string(), settings.to_string()]);
     }
-    if let Some(id) = &spec.conversation {
+    if let Some(id) = &spec.conversation_id {
         a.extend(["--conversation".to_string(), id.clone()]);
     }
     for dir in &spec.read_dirs {
@@ -55,18 +58,19 @@ pub fn args(spec: &TurnSpec) -> Vec<String> {
     let model = spec
         .model
         .clone()
-        .unwrap_or_else(|| crate::models::default_model(crate::settings::Provider::Antigravity));
+        .unwrap_or_else(|| crate::models::default_model(crate::providers::Provider::Antigravity));
     a.extend(["--model".to_string(), model.clone()]);
     // Some models carry their effort in their id (e.g. gemini-3.8-flash-low): agy
     // refuses a second one, so the chosen effort only applies to the others.
-    let model_sets_effort = ["-low", "-medium", "-high"]
-        .iter()
-        .any(|s| model.ends_with(s));
-    if let Some(effort) = spec.effort.as_ref().filter(|_| !model_sets_effort) {
-        a.extend(["--effort".to_string(), effort.clone()]);
+    let model_sets_effort = crate::models::built_in_effort(&model).is_some();
+    if let Some(effort) = spec.effort.filter(|_| !model_sets_effort) {
+        a.extend(["--effort".to_string(), effort.as_str().into()]);
     }
-    a
+    Ok(a)
 }
+
+/// Linux's longest single argument (`MAX_ARG_STRLEN`), its closing NUL included.
+const MAX_ARGUMENT: usize = 128 * 1024;
 
 /// Where the Odoo source is. agy can read `--add-dir` folders but does not tell the
 /// model about them, so it would otherwise search the whole disk.
@@ -117,11 +121,7 @@ fn source_label(dir: &Path) -> String {
 pub fn write_mcp_config(session_dir: &Path, tools: &DiagramTools) -> std::io::Result<()> {
     let dir = session_dir.join(".agents");
     std::fs::create_dir_all(&dir)?;
-    let config = serde_json::json!({ "mcpServers": { MCP_SERVER_NAME: {
-        "command": tools.program,
-        "args": crate::claude::mcp_args(tools),
-    }}});
-    std::fs::write(dir.join("mcp_config.json"), config.to_string())
+    std::fs::write(dir.join("mcp_config.json"), mcp_config(tools).to_string())
 }
 
 #[cfg(test)]
@@ -131,12 +131,19 @@ mod tests {
     fn spec(conversation: Option<&str>) -> TurnSpec {
         TurnSpec {
             prompt: "Add a field".into(),
-            conversation: conversation.map(String::from),
+            session_id: "s1".into(),
+            resume: conversation.is_some(),
+            conversation_id: conversation.map(String::from),
             read_dirs: vec!["/src/odoo".into()],
+            write_files: vec![],
             model: None,
             effort: None,
-            diagram_tools: false,
+            diagram_tools: None,
         }
+    }
+
+    fn args(spec: &TurnSpec) -> Vec<String> {
+        super::args(spec).unwrap()
     }
 
     fn value_after<'a>(a: &'a [String], flag: &str) -> Option<&'a str> {
@@ -218,6 +225,20 @@ mod tests {
     }
 
     #[test]
+    fn a_prompt_too_long_for_one_argument_is_refused_with_a_reason() {
+        // Linux refuses to start a program with one argument over 128 KiB (E2BIG).
+        let mut s = spec(Some("c"));
+        s.prompt = "x".repeat(200 * 1024);
+        let err = super::args(&s).unwrap_err();
+        assert!(
+            err.to_string().contains("too long for Antigravity"),
+            "{err}"
+        );
+        s.prompt = "x".repeat(100 * 1024);
+        assert!(super::args(&s).is_ok());
+    }
+
+    #[test]
     fn model_is_passed_when_chosen() {
         let mut s = spec(None);
         s.model = Some("claude-sonnet-4-6".into());
@@ -228,7 +249,7 @@ mod tests {
     fn effort_is_passed_when_chosen() {
         let mut s = spec(None);
         s.model = Some("claude-sonnet-4-6".into());
-        s.effort = Some("low".into());
+        s.effort = Some(crate::models::Effort::Low);
         assert_eq!(value_after(&args(&s), "--effort"), Some("low"));
     }
 
@@ -242,19 +263,24 @@ mod tests {
         ] {
             let mut s = spec(None);
             s.model = Some(model.into());
-            s.effort = Some("medium".into());
+            s.effort = Some(crate::models::Effort::Medium);
             assert!(!args(&s).contains(&"--effort".to_string()), "{model}");
         }
         let mut s = spec(None);
         s.model = Some("claude-sonnet-4-6".into());
-        s.effort = Some("high".into());
+        s.effort = Some(crate::models::Effort::High);
         assert_eq!(value_after(&args(&s), "--effort"), Some("high"));
     }
 
     #[test]
     fn diagram_tools_are_preapproved_for_this_run_only() {
         let mut s = spec(None);
-        s.diagram_tools = true;
+        s.diagram_tools = Some(DiagramTools {
+            program: "/app/specs-mcp".into(),
+            session_dir: "/s".into(),
+            runtime_dir: None,
+            demo_data: true,
+        });
         let a = args(&s);
         let settings: serde_json::Value =
             serde_json::from_str(value_after(&a, "--settings").unwrap()).unwrap();

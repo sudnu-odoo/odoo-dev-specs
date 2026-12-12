@@ -122,6 +122,12 @@ if [ -n "$init" ]; then
   prev=""; for a in "$@"; do [ "$prev" = "-i" ] && echo "$a" | tr ',' '\n' >> '{d}/modules-'"$db"; prev="$a"; done
   exit 0
 fi
+# A server that ignores the polite stop (ignored signals stay ignored across exec).
+[ -f '{d}/stubborn' ] && trap '' TERM
+if [ -f '{d}/crash' ]; then
+  # A worker left in the server's process group, then the server dies.
+  sleep 60 & echo $! > '{d}/worker.pid'; exit 3
+fi
 exec /usr/bin/python3 -m http.server "$port" --bind 127.0.0.1"#,
                 d = d.display()
             ),
@@ -399,7 +405,7 @@ fn an_enterprise_folder_next_to_the_source_is_used_automatically() {
         .parent()
         .unwrap()
         .join("enterprise");
-    fs::create_dir_all(&enterprise).unwrap();
+    fs::create_dir_all(enterprise.join("web_enterprise")).unwrap();
     let db = env
         .rt
         .ensure_database("19.0", &["sale".into()], true)
@@ -420,6 +426,20 @@ fn an_enterprise_folder_next_to_the_source_is_used_automatically() {
         "{:?}",
         env.rt.source_dirs()
     );
+}
+
+#[test]
+fn an_incomplete_enterprise_folder_is_neither_used_nor_read() {
+    let env = Env::new(&[], false);
+    env.rt.ensure_source("19.0").unwrap();
+    let enterprise = env.rt.source_path("19.0", Edition::Enterprise);
+    fs::create_dir_all(&enterprise).unwrap();
+    assert!(!env.rt.enterprise_available("19.0"));
+    assert!(!env
+        .rt
+        .source_dirs()
+        .iter()
+        .any(|d| d.ends_with("enterprise")));
 }
 
 #[test]
@@ -476,6 +496,87 @@ fn two_callers_starting_the_same_server_share_one() {
     });
     assert_eq!(ports[0], ports[1], "one server for both");
     env.rt.stop_all().unwrap();
+}
+
+#[test]
+fn servers_of_two_versions_started_together_are_both_tracked() {
+    let env = Env::new(&["specs_19_0_base_demo", "specs_18_0_base_demo"], false);
+    let rt = &env.rt;
+    let ports: Vec<u16> = std::thread::scope(|s| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "Start every worker before joining to exercise concurrent startup"
+        )]
+        let handles: Vec<_> = [
+            ("19.0", "specs_19_0_base_demo"),
+            ("18.0", "specs_18_0_base_demo"),
+        ]
+        .into_iter()
+        .map(|(version, db)| s.spawn(move || rt.ensure_running(version, db).unwrap().port))
+        .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    env.rt.stop_all().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for port in ports {
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "the server on {port} was forgotten and still runs"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_server_list_is_reported_not_overwritten() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    let state = env.dir.path().join("runtime/state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("servers.json"), "{ not json").unwrap();
+    assert!(env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .is_err());
+    assert!(env.rt.stop_all().is_err());
+    assert_eq!(
+        fs::read_to_string(state.join("servers.json")).unwrap(),
+        "{ not json"
+    );
+    fs::remove_file(state.join("servers.json")).unwrap();
+}
+
+#[test]
+fn a_server_that_dies_while_starting_leaves_no_entry_and_no_process() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    fs::write(env.dir.path().join("crash"), "").unwrap();
+    let err = env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .unwrap_err();
+    assert!(err.to_string().contains("stopped while starting"), "{err}");
+    let state = env.dir.path().join("runtime/state/servers.json");
+    let servers = fs::read_to_string(state).unwrap_or_default();
+    assert!(!servers.contains("specs_19_0_base_demo"), "{servers}");
+    let worker = fs::read_to_string(env.dir.path().join("worker.pid")).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !Path::new(&format!("/proc/{}", worker.trim())).exists(),
+        "the worker of the failed server still runs"
+    );
+}
+
+#[test]
+fn stopping_a_server_that_ignores_sigterm_still_stops_it() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    fs::write(env.dir.path().join("stubborn"), "").unwrap();
+    let running = env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .unwrap();
+    env.rt.stop_database("specs_19_0_base_demo").unwrap();
+    assert!(
+        TcpStream::connect(("127.0.0.1", running.port)).is_err(),
+        "the server still answers after stop_database returned"
+    );
 }
 
 #[test]
@@ -589,6 +690,7 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
     env.rt
         .ensure_database("19.0", &["sale".into()], true)
         .unwrap();
+    env.rt.adopt_unknown_databases().unwrap();
     let list = env.rt.list_databases().unwrap();
     let made = list
         .iter()
@@ -596,8 +698,8 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
         .unwrap();
     assert!(made.auto);
     assert_eq!(made.modules, ["sale"]);
-    // One the catalog never saw (made by an older app version) is still listed,
-    // with the apps found in it, looked up only once.
+    // One the catalog never saw (made by an older app version) is adopted with
+    // the apps found in it, looked up only once.
     let older = list
         .iter()
         .find(|d| d.name == "specs_19_0_stock_demo")
@@ -609,6 +711,25 @@ fn databases_made_for_screenshots_are_listed_as_automatic() {
     let asked = env.count("psql");
     env.rt.list_databases().unwrap();
     assert_eq!(env.count("psql"), asked + 1, "apps are looked up only once");
+}
+
+#[test]
+fn listing_never_changes_the_catalog() {
+    let env = Env::new(&["specs_19_0_stock_demo"], false);
+    fs::write(
+        env.dir.path().join("modules-specs_19_0_stock_demo"),
+        "stock\n",
+    )
+    .unwrap();
+    let list = env.rt.list_databases().unwrap();
+    let older = &list[0];
+    assert_eq!((older.label.as_str(), older.auto), ("Auto 19.0", true));
+    assert!(older.demo_data);
+    assert_eq!(env.count("psql"), 1, "only the list of databases is asked");
+    assert!(
+        !env.dir.path().join("runtime/state/databases.json").exists(),
+        "nothing written"
+    );
 }
 
 #[test]
@@ -669,6 +790,31 @@ fn duplicate_copies_the_database_its_files_and_details() {
         (info.label.as_str(), info.modules.clone()),
         ("Sales demo (copy)", vec!["sale".to_string()])
     );
+}
+
+#[test]
+fn a_failed_copy_of_the_files_leaves_no_half_made_duplicate() {
+    use std::os::unix::fs::PermissionsExt;
+    let env = Env::new(&[], false);
+    let db = env
+        .rt
+        .create_database(&new_db("Sales demo", &["sale"]))
+        .unwrap();
+    let files = env.rt.data_dir().join("filestore").join(&db.name);
+    fs::create_dir_all(&files).unwrap();
+    fs::write(files.join("unreadable"), "x").unwrap();
+    fs::set_permissions(files.join("unreadable"), fs::Permissions::from_mode(0o000)).unwrap();
+
+    let result = env.rt.duplicate_database(&db.name, "Sales demo (copy)");
+    fs::set_permissions(files.join("unreadable"), fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(result.is_err());
+    let names: Vec<String> = env.rt.databases().unwrap();
+    assert_eq!(names, vec![db.name.clone()], "the copy is dropped again");
+    let filestores: Vec<_> = fs::read_dir(env.rt.data_dir().join("filestore"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(filestores, vec![std::ffi::OsString::from(&db.name)]);
 }
 
 #[test]
@@ -794,7 +940,7 @@ fn with_enterprise(env: &Env) -> std::path::PathBuf {
         .parent()
         .unwrap()
         .join("enterprise");
-    fs::create_dir_all(&enterprise).unwrap();
+    fs::create_dir_all(enterprise.join("web_enterprise")).unwrap();
     enterprise
 }
 
@@ -1215,13 +1361,11 @@ fn removing_a_version_frees_its_files_but_keeps_linked_folders() {
 
 #[test]
 fn a_database_says_its_own_version() {
-    use odoo_runtime::runtime::version_from_latest;
-    assert_eq!(version_from_latest("19.0.1.3").as_deref(), Some("19.0"));
-    assert_eq!(
-        version_from_latest("saas~19.2.1.3").as_deref(),
-        Some("saas-19.2")
-    );
-    assert_eq!(version_from_latest("nonsense"), None);
+    use odoo_runtime::version::OdooVersion;
+    let read = |text| OdooVersion::from_module_version(text).map(|v| v.to_string());
+    assert_eq!(read("19.0.1.3").as_deref(), Some("19.0"));
+    assert_eq!(read("saas~19.2.1.3").as_deref(), Some("saas-19.2"));
+    assert_eq!(read("nonsense"), None);
 }
 
 #[test]

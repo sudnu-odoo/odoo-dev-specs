@@ -12,6 +12,7 @@ pub mod views;
 
 pub use options::{parse_args, Options};
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -226,9 +227,12 @@ pub struct DiagramServer {
     session_dir: PathBuf,
     /// One edit at a time: each tool reads, changes and writes the whole file.
     lock: Arc<tokio::sync::Mutex<()>>,
-    /// Builds of the spec in this turn: after the second, small issues are listed
-    /// without asking for another build (each one re-takes every screenshot).
-    builds: Arc<std::sync::atomic::AtomicUsize>,
+    /// Parsed knowledge graphs: each is large and slow to read.
+    graphs: Arc<graph::Cache>,
+    /// The title of the last plan built and how many times in a row: from its
+    /// second build, small issues are listed without asking for another build
+    /// (each one re-takes every screenshot). Another plan starts again at one.
+    builds: Arc<std::sync::Mutex<(String, usize)>>,
     /// Local Odoo for screenshots; `None` when screenshots are not enabled.
     runtime: Option<Arc<Runtime>>,
     /// Create screenshot databases with Odoo demo data (realistic records).
@@ -240,6 +244,7 @@ impl DiagramServer {
         Self {
             session_dir: session_dir.into(),
             lock: Arc::default(),
+            graphs: Arc::default(),
             builds: Arc::default(),
             runtime: None,
             demo_data: true,
@@ -265,10 +270,9 @@ impl DiagramServer {
         description = "List the elements of the diagram (ids, kinds, texts, positions, sizes). Call this before changing existing elements."
     )]
     async fn diagram_summary(&self) -> CallToolResult {
-        let _guard = self.lock.lock().await;
         reply(
-            self.load()
-                .and_then(|scene| Ok(serde_json::to_string_pretty(&scene.summary())?)),
+            self.locked(|this| Ok(serde_json::to_string_pretty(&this.load()?.summary())?))
+                .await,
         )
     }
 
@@ -276,7 +280,7 @@ impl DiagramServer {
         description = "Add a box with a label, e.g. a model, a screen part or a step. Returns its id."
     )]
     async fn diagram_add_box(&self, Parameters(p): Parameters<AddBox>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             let color = p.color.as_deref().map(parse_color).transpose()?;
             let size = match (p.width, p.height) {
                 (Some(w), Some(h)) => Some((w, h)),
@@ -304,33 +308,32 @@ impl DiagramServer {
         description = "Add free text such as a title, a short explanation or a red annotation note. Returns its id."
     )]
     async fn diagram_add_text(&self, Parameters(p): Parameters<AddText>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |this, scene| {
             let color = p.color.as_deref().map(parse_color).transpose()?;
-            let at = match (&p.image_id, &p.anchor, p.x, p.y) {
-                (Some(image), Some(anchor), _, _) => {
-                    let area = self.anchor_area(scene, image, anchor)?;
+            let area = this.anchor_spot(scene, &p.image_id, &p.anchor)?;
+            let on_image = match (&p.image_id, area, p.x, p.y) {
+                (Some(image), Some(area), ..) => {
                     let (x, y) = match p.place.as_deref().unwrap_or("below") {
                         "below" => (area.x, area.y + area.h + 8.0),
                         "right" => (area.x + area.w + 12.0, area.y),
                         "above" => (area.x, area.y - 30.0),
                         other => bail!("place must be below, right or above, not \"{other}\"."),
                     };
+                    Some((image, x, y))
+                }
+                (Some(image), None, Some(x), Some(y)) => Some((image, x, y)),
+                (Some(_), ..) => bail!("Give an anchor, or x and y, with image_id."),
+                (None, ..) => None,
+            };
+            let at = match on_image {
+                Some((image, x, y)) => {
                     let (x, y) = scene.resolve(&target(Some(image.clone()), x, y))?;
                     Placement {
                         x: Some(x),
                         y: Some(y),
                     }
                 }
-                (None, Some(_), _, _) => bail!("Give image_id with anchor."),
-                (Some(image), None, Some(x), Some(y)) => {
-                    let (x, y) = scene.resolve(&target(Some(image.clone()), x, y))?;
-                    Placement {
-                        x: Some(x),
-                        y: Some(y),
-                    }
-                }
-                (Some(_), None, _, _) => bail!("Give an anchor, or x and y, with image_id."),
-                (None, None, x, y) => Placement { x, y },
+                None => Placement { x: p.x, y: p.y },
             };
             let id = scene.add_text(&unescape(&p.text), at, p.font_size, color);
             // It may have been moved down so as not to cover another text: say where.
@@ -349,16 +352,12 @@ impl DiagramServer {
         description = "Draw an annotation arrow from a note to a spot, e.g. the field on a screenshot the note talks about. Give image_id to use the screenshot's own pixel coordinates. Returns its id."
     )]
     async fn diagram_add_pointer(&self, Parameters(p): Parameters<AddPointer>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |this, scene| {
             let color = p.color.as_deref().map(parse_color).transpose()?;
-            let (x, y) = match (&p.image_id, &p.anchor, p.x, p.y) {
-                (Some(image), Some(anchor), _, _) => {
-                    // The tip lands on the right edge, half way down: notes sit on the right.
-                    let a = self.anchor_area(scene, image, anchor)?;
-                    (a.x + a.w, a.y + a.h / 2.0)
-                }
-                (None, Some(_), _, _) => bail!("Give image_id with anchor."),
-                (_, None, Some(x), Some(y)) => (x, y),
+            let (x, y) = match (this.anchor_spot(scene, &p.image_id, &p.anchor)?, p.x, p.y) {
+                // The tip lands on the right edge, half way down: notes sit on the right.
+                (Some(a), ..) => (a.x + a.w, a.y + a.h / 2.0),
+                (None, Some(x), Some(y)) => (x, y),
                 _ => bail!("Give an anchor (with image_id), or x and y."),
             };
             let target = target(p.image_id, x, y);
@@ -375,16 +374,13 @@ impl DiagramServer {
         &self,
         Parameters(p): Parameters<AddHighlight>,
     ) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |this, scene| {
             let color = p.color.as_deref().map(parse_color).transpose()?;
-            let (x, y, w, h) = match (&p.image_id, &p.anchor, p.x, p.y, p.width, p.height) {
-                (Some(image), Some(anchor), ..) => {
-                    // A little room around it, so the outline does not cut the text.
-                    let a = self.anchor_area(scene, image, anchor)?;
-                    (a.x - 4.0, a.y - 4.0, a.w + 8.0, a.h + 8.0)
-                }
-                (None, Some(_), ..) => bail!("Give image_id with anchor."),
-                (_, None, Some(x), Some(y), Some(w), Some(h)) => (x, y, w, h),
+            let spot = this.anchor_spot(scene, &p.image_id, &p.anchor)?;
+            let (x, y, w, h) = match (spot, p.x, p.y, p.width, p.height) {
+                // A little room around it, so the outline does not cut the text.
+                (Some(a), ..) => (a.x - 4.0, a.y - 4.0, a.w + 8.0, a.h + 8.0),
+                (None, Some(x), Some(y), Some(w), Some(h)) => (x, y, w, h),
                 _ => bail!("Give an anchor (with image_id), or x, y, width and height."),
             };
             let target = target(p.image_id, x, y);
@@ -398,7 +394,7 @@ impl DiagramServer {
         description = "Connect two elements with an arrow, optionally labelled. Returns its id."
     )]
     async fn diagram_add_arrow(&self, Parameters(p): Parameters<AddArrow>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             let label = p.label.as_deref().map(unescape);
             let id = scene.add_arrow(&p.from_id, &p.to_id, label.as_deref())?;
             Ok(format!("Added arrow {id}."))
@@ -410,7 +406,7 @@ impl DiagramServer {
         description = "Add a named frame grouping one screen or one part of the spec. Returns its id."
     )]
     async fn diagram_add_frame(&self, Parameters(p): Parameters<AddFrame>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             let id = scene.add_frame(
                 &unescape(&p.name),
                 Placement { x: p.x, y: p.y },
@@ -425,12 +421,10 @@ impl DiagramServer {
         description = "Place a PNG from the session folder (e.g. a screenshot) on the diagram. Returns its id."
     )]
     async fn diagram_add_image(&self, Parameters(p): Parameters<AddImage>) -> CallToolResult {
-        let png = match self.session_file(&p.path) {
-            Ok(path) => fs::read(&path).with_context(|| format!("Could not read {}.", p.path)),
-            Err(e) => Err(e),
-        };
-        self.edit(|scene| {
-            let id = scene.add_image(&png?, Placement { x: p.x, y: p.y }, p.width)?;
+        self.edit(move |this, scene| {
+            let path = this.session_file(&p.path)?;
+            let png = fs::read(&path).with_context(|| format!("Could not read {}.", p.path))?;
+            let id = scene.add_image(&png, Placement { x: p.x, y: p.y }, p.width)?;
             // So anchors can find what is on it later.
             scene.set_source(&id, &p.path)?;
             Ok(format!("Added image {id}."))
@@ -440,7 +434,7 @@ impl DiagramServer {
 
     #[tool(description = "Change the text of a text, box label, arrow label or frame name.")]
     async fn diagram_set_text(&self, Parameters(p): Parameters<SetText>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             scene.set_text(&p.id, &unescape(&p.text))?;
             Ok(format!(
                 "Changed the text of {}.{}",
@@ -453,7 +447,7 @@ impl DiagramServer {
 
     #[tool(description = "Move an element (its label, frame content and arrows follow).")]
     async fn diagram_move(&self, Parameters(p): Parameters<MoveElement>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             scene.move_to(&p.id, p.x, p.y)?;
             Ok(format!("Moved {}.{}", p.id, overlap_note(scene, &p.id)))
         })
@@ -492,7 +486,8 @@ their full details. Use it instead of searching the source for a model's fields 
     )]
     async fn odoo_model(&self, Parameters(p): Parameters<OdooModel>) -> CallToolResult {
         reply(
-            self.graph(p.version.as_deref())
+            self.graph(p.version)
+                .await
                 .and_then(|g| graph::model_text(&g, &p.model, &p.fields)),
         )
     }
@@ -504,7 +499,8 @@ Use it to find what else a change touches (impact, edge cases), instead of searc
     )]
     async fn odoo_where_used(&self, Parameters(p): Parameters<WhereUsed>) -> CallToolResult {
         reply(
-            self.graph(p.version.as_deref())
+            self.graph(p.version)
+                .await
                 .and_then(|g| graph::uses_text(&g, &p.name, p.model.as_deref())),
         )
     }
@@ -524,7 +520,7 @@ send the corrected plan. Anchors are names on the screen such as \"validity_date
 
     #[tool(description = "Delete elements, with their labels and attached arrows.")]
     async fn diagram_delete(&self, Parameters(p): Parameters<DeleteElements>) -> CallToolResult {
-        self.edit(|scene| {
+        self.edit(move |_, scene| {
             let n = scene.delete(&p.ids)?;
             Ok(format!("Deleted {n} elements."))
         })
@@ -534,15 +530,23 @@ send the corrected plan. Anchors are names on the screen such as \"validity_date
 
 impl DiagramServer {
     async fn take_screenshots(&self, p: Screenshots) -> Result<String> {
-        let (mut answer, taken) = self.shoot(&p.version, &p.modules, &p.pages, None).await?;
-        for (stem, shot, map) in &taken {
+        let shooting = self.shoot(&p.version, &p.modules, &p.pages, None).await?;
+        let mut answer = format!(
+            "{}. Place each with diagram_add_image; point at what is on it with `anchor`.\n",
+            shooting.source()
+        );
+        for taken in &shooting.taken {
             answer.push_str(&format!(
-                "\nscreenshots/{stem}.png ({}x{}) of {}:\n{}\n",
-                shot.viewport.width,
-                shot.viewport.height,
-                shot.page,
-                describe(map)
+                "\nscreenshots/{}.png ({}x{}) of {}:\n{}\n",
+                taken.stem,
+                taken.shot.viewport.width,
+                taken.shot.viewport.height,
+                taken.shot.page,
+                describe(&taken.capture.map)
             ));
+            for problem in &taken.capture.problems {
+                answer.push_str(&format!("  Not shown: {problem}\n"));
+            }
         }
         Ok(answer)
     }
@@ -588,8 +592,6 @@ impl DiagramServer {
         let (modules, demo_data) = (modules.to_vec(), self.demo_data);
         let session_dir = self.session_dir.clone();
         let (running, version, chosen) = tokio::task::spawn_blocking(move || {
-            // The session's database, when it has one that still exists; otherwise
-            // one of the version (made when there is none), which the session keeps.
             let chosen = session_database(&session_dir)
                 .filter(|name| runtime.databases().is_ok_and(|all| all.contains(name)));
             let (database, version) = match &chosen {
@@ -619,23 +621,28 @@ impl DiagramServer {
     }
 
     /// Take the pages on the session's database (started if needed) and save each
-    /// PNG with the map of what is on it. Returns a header naming the database, and
-    /// per page its file stem, shot and map.
+    /// PNG with the map of what is on it.
     async fn shoot(
         &self,
         version: &str,
         modules: &[String],
         pages: &[PageShot],
         prepare: Option<&browser::Prepare>,
-    ) -> Result<(String, Vec<(String, Shot, Vec<Element>)>)> {
+    ) -> Result<Shooting> {
         ensure!(!pages.is_empty(), "Give at least one page.");
-        let files: Vec<String> = pages
-            .iter()
-            .map(|page| file_stem(&page.name))
-            .collect::<Result<_>>()?;
+        let mut files: Vec<String> = Vec::new();
+        for page in pages {
+            let stem = file_stem(&page.name)?;
+            ensure!(
+                !files.contains(&stem),
+                "Screen names \"{}\" and another one give the same file name: rename one.",
+                page.name
+            );
+            files.push(stem);
+        }
         let (running, version, chosen) = self.odoo(version, modules).await?;
 
-        fs::create_dir_all(self.session_dir.join("screenshots"))?;
+        tokio::fs::create_dir_all(self.session_dir.join("screenshots")).await?;
         let shots: Vec<Shot> = pages
             .iter()
             .zip(&files)
@@ -651,44 +658,60 @@ impl DiagramServer {
                 want: page.want.clone(),
             })
             .collect();
-        let maps = browser::screenshots_prepared(&running.url(), &shots, prepare).await?;
-
-        let whose = if chosen {
-            "the session's database, chosen by the user"
-        } else {
-            "a database of that version, picked automatically"
-        };
-        let header = format!(
-            "Odoo {version} ({whose}: {}). Place each with diagram_add_image; point at what is on it with `anchor`.\n",
-            running.database
-        );
-        let mut taken = Vec::new();
-        for ((shot, stem), map) in shots.into_iter().zip(files).zip(maps) {
-            write_atomic(
-                &self.session_dir.join(format!("screenshots/{stem}.json")),
-                serde_json::to_string(&map)?.as_bytes(),
-            )?;
-            taken.push((stem, shot, map));
-        }
-        Ok((header, taken))
+        let captures = browser::screenshots_prepared(&running.url(), &shots, prepare).await?;
+        let taken: Vec<Taken> = shots
+            .into_iter()
+            .zip(files)
+            .zip(captures)
+            .map(|((shot, stem), capture)| Taken {
+                stem,
+                shot,
+                capture,
+            })
+            .collect();
+        let maps: Vec<(PathBuf, String)> = taken
+            .iter()
+            .map(|t| {
+                let path = self
+                    .session_dir
+                    .join(format!("screenshots/{}.json", t.stem));
+                Ok((path, serde_json::to_string(&t.capture.map)?))
+            })
+            .collect::<Result<_>>()?;
+        tokio::task::spawn_blocking(move || {
+            maps.iter()
+                .try_for_each(|(path, json)| write_atomic(path, json.as_bytes()))
+        })
+        .await
+        .context("saving the screenshots' maps")??;
+        Ok(Shooting {
+            version,
+            database: running.database,
+            chosen,
+            taken,
+        })
     }
 
     /// The knowledge graph of `version` (the session's when left out), built from its
-    /// source the first time.
-    fn graph(&self, version: Option<&str>) -> Result<serde_json::Value> {
+    /// source the first time and parsed once per server.
+    async fn graph(&self, version: Option<String>) -> Result<Arc<serde_json::Value>> {
         let runtime = self
             .runtime
             .clone()
             .context("The Odoo source is not available: the local Odoo runtime is not set up.")?;
-        let version = version
-            .map(String::from)
-            .or_else(|| session_version(&self.session_dir))
-            .context("Which Odoo version? Give `version`, e.g. \"19.0\".")?;
-        let path = graph::ensure(
-            &runtime.source_dir(&version),
-            &runtime.source_dirs_for(&version),
-        )?;
-        graph::load(&path)
+        let (session_dir, graphs) = (self.session_dir.clone(), self.graphs.clone());
+        tokio::task::spawn_blocking(move || {
+            let version = version
+                .or_else(|| session_version(&session_dir))
+                .context("Which Odoo version? Give `version`, e.g. \"19.0\".")?;
+            let path = graph::ensure(
+                &runtime.source_dir(&version),
+                &runtime.source_dirs_for(&version),
+            )?;
+            graphs.get(&path)
+        })
+        .await
+        .context("reading the Odoo graph")?
     }
 
     /// Take every screen of the plan in one go, then lay the whole spec out.
@@ -696,16 +719,41 @@ impl DiagramServer {
         plan::heal(&mut p);
         plan::auto_prototype(&mut p);
         plan::validate(&p)?;
-        let screens = plan::screens(&p);
-        let mut stems = Vec::new();
-        for s in &screens {
-            let stem = file_stem(&s.name)?;
-            ensure!(
-                !stems.contains(&stem),
-                "Screen names \"{}\" and another one give the same file name: rename one.",
-                s.name
-            );
-            stems.push(stem);
+        let (shots, source) = self.shoot_plan(&p).await?;
+        let title = p.title.clone();
+        let (report, shots) = self
+            .locked(move |this| {
+                let mut scene = this.load()?;
+                let mut report = plan::build(&mut scene, &p, &shots)?;
+                for shot in shots.values() {
+                    report
+                        .warnings
+                        .extend(shot.problems.iter().map(ToString::to_string));
+                }
+                write_atomic(&this.scene_path(), scene.to_json().as_bytes())?;
+                Ok((report, shots))
+            })
+            .await?;
+        let builds = {
+            let mut last = self.builds.lock().unwrap();
+            if last.0 != title {
+                *last = (title, 0);
+            }
+            last.1 += 1;
+            last.1
+        };
+        Ok(build_answer(&report, source.as_deref(), builds, &shots))
+    }
+
+    /// Every screen of the plan, taken in one go with its prototype: the shots by
+    /// screen name, and where they come from (`None` for a plan without screens).
+    async fn shoot_plan(
+        &self,
+        p: &plan::SpecPlan,
+    ) -> Result<(HashMap<String, plan::ShotData>, Option<String>)> {
+        let screens = plan::screens(p);
+        if screens.is_empty() {
+            return Ok((HashMap::new(), None));
         }
         let pages: Vec<PageShot> = screens
             .iter()
@@ -714,96 +762,57 @@ impl DiagramServer {
                 name: s.name.clone(),
                 width: s.width,
                 height: s.height,
-                hide_chatter: !plan::needs_chatter(&p, s),
+                hide_chatter: !plan::needs_chatter(p, s),
                 want: plan::wanted_fields(s),
-                scenario: s.scenario.as_ref().map(|sc| browser::ShotScenario {
-                    model: s.model.clone().unwrap_or_default(),
-                    setup: (!sc.steps.is_empty()).then(|| {
-                        scenario::script(s.model.as_deref().unwrap_or_default(), &s.page, sc)
-                    }),
-                    click: sc.click.clone(),
-                    popup: sc
-                        .open_form
-                        .as_deref()
-                        .map(scenario::open_form_script)
-                        .or_else(|| sc.popup.as_ref().map(scenario::popup_script)),
-                }),
+                scenario: scenario::for_screen(s),
             })
             .collect();
-        let mut shots = std::collections::HashMap::new();
-        let mut database = String::new();
-        if !pages.is_empty() {
-            let prepare = p
-                .prototype
-                .as_ref()
-                .filter(|proto| !proto.is_empty())
-                .map(|proto| browser::Prepare {
-                    setup: proto::setup_js(proto),
-                    undo: proto::undo_js,
-                });
-            let (header, taken) = self
-                .shoot(&p.version, &p.modules, &pages, prepare.as_ref())
-                .await?;
-            database = header
-                .split(". Place")
-                .next()
-                .unwrap_or_default()
-                .to_string();
-            for ((stem, shot, map), screen) in taken.into_iter().zip(&screens) {
-                let png = fs::read(&shot.out).context("The screenshot was not saved.")?;
-                shots.insert(
-                    screen.name.clone(),
-                    plan::ShotData {
-                        path: format!("screenshots/{stem}.png"),
-                        png,
-                        map,
-                    },
-                );
-            }
-        }
-        let _guard = self.lock.lock().await;
-        let mut scene = self.load()?;
-        let mut report = plan::build(&mut scene, &p, &shots)?;
-        // What a screenshot could not do (a scenario that failed) comes back as a warning.
-        for shot in shots.values() {
-            report.warnings.extend(
-                shot.map
-                    .iter()
-                    .filter(|e| e.kind == "warning")
-                    .map(|e| e.text.clone()),
+        let prepare = p
+            .prototype
+            .as_ref()
+            .filter(|proto| !proto.is_empty())
+            .map(|proto| browser::Prepare {
+                setup: proto::setup_js(proto),
+                undo: proto::undo_js,
+            });
+        let shooting = self
+            .shoot(&p.version, &p.modules, &pages, prepare.as_ref())
+            .await?;
+        let source = shooting.source();
+        let mut shots = HashMap::new();
+        for (taken, screen) in shooting.taken.into_iter().zip(&screens) {
+            let png = tokio::fs::read(&taken.shot.out)
+                .await
+                .context("The screenshot was not saved.")?;
+            shots.insert(
+                screen.name.clone(),
+                plan::ShotData {
+                    path: format!("screenshots/{}.png", taken.stem),
+                    png,
+                    map: taken.capture.map,
+                    problems: taken.capture.problems,
+                },
             );
         }
-        write_atomic(&self.scene_path(), scene.to_json().as_bytes())?;
-        let mut answer = format!("Built the spec: {} elements.", report.elements);
-        if !database.is_empty() {
-            answer.push_str(&format!(" Screens from {database}."));
+        Ok((shots, Some(source)))
+    }
+
+    /// Where a tool's `anchor` is on its `image_id` screenshot; `None` without an anchor.
+    fn anchor_spot(
+        &self,
+        scene: &Scene,
+        image: &Option<String>,
+        anchor: &Option<String>,
+    ) -> Result<Option<excalidraw::Rect>> {
+        match (image, anchor) {
+            (Some(image), Some(anchor)) => self.anchor_area(scene, image, anchor).map(Some),
+            (None, Some(_)) => bail!("Give image_id with anchor."),
+            (_, None) => Ok(None),
         }
-        let builds = self
-            .builds
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
-        if report.warnings.is_empty() {
-            answer.push_str(" Nothing overlaps and every note found its target.");
-        } else if builds >= 2 {
-            answer.push_str("\nDone: no need to build again. Small things left, for your answer to mention if they matter:\n");
-            for w in &report.warnings {
-                answer.push_str(&format!("- {w}\n"));
-            }
-        } else {
-            answer.push_str("\nFix these, then call spec_build again with the corrected plan:\n");
-            for w in &report.warnings {
-                answer.push_str(&format!("- {w}\n"));
-            }
-            // Help with the anchor names: what each screen has.
-            for (name, shot) in &shots {
-                answer.push_str(&format!("\n{name}:\n{}\n", describe(&shot.map)));
-            }
-        }
-        Ok(answer)
     }
 
     /// Where `anchor` is on the screenshot shown by `image`, from the map saved with it.
-    fn anchor_area(&self, scene: &Scene, image: &str, anchor: &str) -> Result<anchors::Area> {
+    fn anchor_area(&self, scene: &Scene, image: &str, anchor: &str) -> Result<excalidraw::Rect> {
         let source = scene.source_of(image).with_context(|| {
             format!("Element {image} is not a screenshot placed with diagram_add_image.")
         })?;
@@ -814,7 +823,7 @@ impl DiagramServer {
             })?;
         let map: Vec<Element> = serde_json::from_str(&fs::read_to_string(map_path)?)
             .context("The screenshot's map is unreadable.")?;
-        anchors::locate(&map, anchor)
+        anchors::locate(&map, &anchor.into())
     }
 
     fn scene_path(&self) -> PathBuf {
@@ -828,13 +837,35 @@ impl DiagramServer {
     }
 
     /// Load, change and save the diagram as one step; nothing is written when the change fails.
-    async fn edit(&self, change: impl FnOnce(&mut Scene) -> Result<String>) -> CallToolResult {
-        let _guard = self.lock.lock().await;
-        reply(self.load().and_then(|mut scene| {
-            let message = change(&mut scene)?;
-            write_atomic(&self.scene_path(), scene.to_json().as_bytes())?;
-            Ok(message)
-        }))
+    async fn edit(
+        &self,
+        change: impl FnOnce(&Self, &mut Scene) -> Result<String> + Send + 'static,
+    ) -> CallToolResult {
+        reply(
+            self.locked(|this| {
+                let mut scene = this.load()?;
+                let message = change(this, &mut scene)?;
+                write_atomic(&this.scene_path(), scene.to_json().as_bytes())?;
+                Ok(message)
+            })
+            .await,
+        )
+    }
+
+    /// Run `work` on the diagram file alone (one tool at a time), on the blocking
+    /// pool: reading, laying out and writing a diagram is slow file and CPU work.
+    async fn locked<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let guard = self.lock.clone().lock_owned().await;
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            work(&this)
+        })
+        .await
+        .context("The diagram change stopped unexpectedly.")?
     }
 
     /// A file inside the session folder; anything else is refused.
@@ -860,7 +891,6 @@ impl DiagramServer {
     }
 }
 
-/// A safe file name: lowercase letters, digits and underscores only.
 /// The Odoo version the user chose for the session (in its `session.json`).
 fn session_version(session_dir: &Path) -> Option<String> {
     let text = fs::read_to_string(session_dir.join("session.json")).ok()?;
@@ -868,6 +898,7 @@ fn session_version(session_dir: &Path) -> Option<String> {
     meta["version"].as_str().map(String::from)
 }
 
+/// A safe file name: lowercase letters, digits and underscores only.
 fn file_stem(name: &str) -> Result<String> {
     let mut stem = String::new();
     for c in name.trim().to_lowercase().chars() {
@@ -885,6 +916,66 @@ fn file_stem(name: &str) -> Result<String> {
     Ok(stem)
 }
 
+/// Screenshots taken on the session's database for one call.
+struct Shooting {
+    version: String,
+    database: String,
+    /// The user chose the database (else it was picked for the version).
+    chosen: bool,
+    taken: Vec<Taken>,
+}
+
+impl Shooting {
+    /// Where the screenshots come from, for the answer.
+    fn source(&self) -> String {
+        let whose = if self.chosen {
+            "the session's database, chosen by the user"
+        } else {
+            "a database of that version, picked automatically"
+        };
+        format!("Odoo {} ({whose}: {})", self.version, self.database)
+    }
+}
+
+/// One page taken: its file stem in `screenshots/`, how it was asked and what it shows.
+struct Taken {
+    stem: String,
+    shot: Shot,
+    capture: browser::Capture,
+}
+
+/// The answer to spec_build. From the second build of the same plan, warnings are
+/// listed as done (each build re-takes every screenshot); before, they are to fix,
+/// with what each screen has to point at.
+fn build_answer(
+    report: &plan::Report,
+    source: Option<&str>,
+    builds: usize,
+    shots: &HashMap<String, plan::ShotData>,
+) -> String {
+    let mut answer = format!("Built the spec: {} elements.", report.elements);
+    if let Some(source) = source {
+        answer.push_str(&format!(" Screens from {source}."));
+    }
+    if report.warnings.is_empty() {
+        answer.push_str(" Nothing overlaps and every note found its target.");
+    } else if builds >= 2 {
+        answer.push_str("\nDone: no need to build again. Small things left, for your answer to mention if they matter:\n");
+        for w in &report.warnings {
+            answer.push_str(&format!("- {w}\n"));
+        }
+    } else {
+        answer.push_str("\nFix these, then call spec_build again with the corrected plan:\n");
+        for w in &report.warnings {
+            answer.push_str(&format!("- {w}\n"));
+        }
+        for (name, shot) in shots {
+            answer.push_str(&format!("\n{name}:\n{}\n", describe(&shot.map)));
+        }
+    }
+    answer
+}
+
 /// One line per thing on a screenshot, ready to be used as an anchor.
 fn describe(map: &[Element]) -> String {
     if map.is_empty() {
@@ -893,11 +984,7 @@ fn describe(map: &[Element]) -> String {
     map.iter()
         .take(120)
         .map(|e| {
-            let anchor = if e.name.is_empty() {
-                format!("{}:\"{}\"", e.kind, e.text)
-            } else {
-                format!("{}:{}", e.kind, e.name)
-            };
+            let anchor = e.anchor();
             let text = if e.name.is_empty() || e.text.is_empty() {
                 String::new()
             } else {
@@ -951,11 +1038,13 @@ fn reply(result: Result<String>) -> CallToolResult {
     }
 }
 
-/// Write via a temp file + rename so the app never reads a half-written diagram.
+/// Write via a temp file + rename so the app never reads a half-written file.
 fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
-    let tmp = path.with_extension("excalidraw.tmp");
-    fs::write(&tmp, contents).context("Could not write the diagram.")?;
-    fs::rename(&tmp, path).context("Could not save the diagram.")
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    fs::write(&tmp, contents).with_context(|| format!("Could not write {}.", tmp.display()))?;
+    fs::rename(&tmp, path).with_context(|| format!("Could not save {}.", path.display()))
 }
 
 #[tool_handler(

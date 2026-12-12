@@ -4,7 +4,7 @@ import { emptySessionChats, sessionChatsReducer } from "../chat/sessionChats";
 import { DEFAULT_TITLE, titleFromMessage } from "../chat/title";
 import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
-import type { Model, ProjectInfo, SessionData, SessionRef, Hosting } from "../lib/types";
+import type { Model, ProjectInfo, Provider, SessionData, SessionRef, Hosting } from "../lib/types";
 import type { Attachment } from "../lib/bindings/Attachment";
 import { useWorkspaceOrder } from "./useWorkspaceOrder";
 import { pickFile } from "../lib/pickFile";
@@ -259,7 +259,7 @@ export function useSpecsApp() {
       if (!session.meta.started && provider) {
         setSession((s) =>
           s && sameRef(selected, selectedRef.current)
-            ? { ...s, meta: { ...s.meta, started: true, provider: provider.toLowerCase() } }
+            ? { ...s, meta: { ...s.meta, started: true, provider: provider.toLowerCase() as Provider } }
             : s,
         );
       }
@@ -374,6 +374,6 @@ export function useSpecsApp() {
 }
 
 /** "antigravity" -> "Antigravity", as providers are named in the model list. */
-function displayName(providerId: string) {
+function displayName(providerId: Provider) {
   return providerId.charAt(0).toUpperCase() + providerId.slice(1);
 }

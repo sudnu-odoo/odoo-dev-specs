@@ -5,9 +5,6 @@
 //! A database is only ever made fresh or copied from another local one: there is no
 //! way in to restore a client's backup, so customer data never reaches the assistant.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use super::sources::version_from_latest;
 use super::*;
 
 const CATALOG: &str = "databases.json";
@@ -60,43 +57,36 @@ pub struct NewDatabase {
     pub enterprise: bool,
 }
 
+impl DatabaseInfo {
+    /// A database as first recorded: just made, used now.
+    fn new(name: &str, label: String, spec: DatabaseSpec, auto: bool) -> Self {
+        Self {
+            name: name.into(),
+            label,
+            version: spec.version,
+            modules: spec.modules,
+            demo_data: spec.demo_data,
+            enterprise: spec.enterprise,
+            auto,
+            extra_addons: Vec::new(),
+            created_at: now_ms(),
+            last_used: now_ms(),
+            size_bytes: 0,
+            running: false,
+        }
+    }
+
+    fn spec(&self) -> DatabaseSpec {
+        DatabaseSpec::new(
+            &self.version,
+            &self.modules,
+            self.demo_data,
+            self.enterprise,
+        )
+    }
+}
+
 type Catalog = BTreeMap<String, DatabaseInfo>;
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
-
-fn clean_modules(modules: &[String]) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for m in modules.iter().map(|m| m.trim()).filter(|m| !m.is_empty()) {
-        if !out.iter().any(|o| o == m) {
-            out.push(m.to_string());
-        }
-    }
-    out
-}
-
-/// Databases made for screenshots end in `_demo` when they have demo data; those
-/// without a suffix were made before demo data loaded on Odoo 19 and are empty.
-fn demo_from_name(name: &str) -> bool {
-    name.ends_with("_demo")
-}
-
-/// "specs_19_0_sale_demo" -> "19.0", for databases the catalog never saw.
-fn version_from_name(name: &str) -> String {
-    let mut parts = name.trim_start_matches(DB_PREFIX).split('_');
-    match (parts.next(), parts.next()) {
-        (Some(major), Some(minor))
-            if major.chars().all(|c| c.is_ascii_digit())
-                && minor.chars().all(|c| c.is_ascii_digit()) =>
-        {
-            format!("{major}.{minor}")
-        }
-        _ => String::new(),
-    }
-}
 
 /// The database a session's screenshots use; `None` means Auto.
 pub fn session_database(session_dir: &Path) -> Option<String> {
@@ -123,7 +113,8 @@ pub fn set_session_database(session_dir: &Path, database: Option<&str>) -> Resul
 
 impl Runtime {
     /// Every `specs_*` database with its details, the user's own first, then the
-    /// most recently used.
+    /// most recently used. Only reads: databases the catalog does not know are
+    /// shown as their name says until `adopt_unknown_databases` records them.
     pub fn list_databases(&self) -> Result<Vec<DatabaseInfo>> {
         let catalog = self.load_catalog();
         let mut list: Vec<DatabaseInfo> = self
@@ -133,11 +124,7 @@ impl Runtime {
                 let mut info = catalog
                     .get(&name)
                     .cloned()
-                    .unwrap_or_else(|| self.discover(&name));
-                // Older app versions wrote the demo-data flag wrong; the name says it.
-                if info.auto && !name.starts_with(&format!("{DB_PREFIX}db_")) {
-                    info.demo_data = demo_from_name(&name);
-                }
+                    .unwrap_or_else(|| self.unknown(&name));
                 info.size_bytes = size;
                 info.running = self.already_running(&name).is_some();
                 info
@@ -145,6 +132,30 @@ impl Runtime {
             .collect();
         list.sort_by(|a, b| a.auto.cmp(&b.auto).then(b.last_used.cmp(&a.last_used)));
         Ok(list)
+    }
+
+    /// Record the databases older app versions left behind: those the catalog never
+    /// saw, with the apps found in them, and automatic ones whose demo-data flag
+    /// was written wrong (their name says it). Run once when the app starts.
+    pub fn adopt_unknown_databases(&self) -> Result<()> {
+        let catalog = self.load_catalog();
+        let found: Vec<DatabaseInfo> = self
+            .databases()?
+            .into_iter()
+            .filter(|name| !catalog.contains_key(name))
+            .filter_map(|name| self.discover(&name))
+            .collect();
+        self.edit_catalog(|c| {
+            for info in found {
+                c.entry(info.name.clone()).or_insert(info);
+            }
+            for (name, info) in c.iter_mut() {
+                if info.auto && !name.starts_with(&format!("{DB_PREFIX}db_")) {
+                    info.demo_data = DbName::parse(name).demo_data.unwrap_or(false);
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Details of one database.
@@ -172,22 +183,9 @@ impl Runtime {
         );
         let _setup = self.setup_lock(&new.version)?;
         let name = self.numbered_name(&new.version)?;
-        let modules = clean_modules(&new.modules);
-        self.install(&new.version, &name, &modules, new.demo_data, new.enterprise)?;
-        let info = DatabaseInfo {
-            name: name.clone(),
-            label: label.into(),
-            version: new.version.clone(),
-            modules,
-            demo_data: new.demo_data,
-            enterprise: new.enterprise,
-            auto: false,
-            extra_addons: Vec::new(),
-            created_at: now_ms(),
-            last_used: now_ms(),
-            size_bytes: 0,
-            running: false,
-        };
+        let spec = DatabaseSpec::new(&new.version, &new.modules, new.demo_data, new.enterprise);
+        self.install(&name, &spec)?;
+        let info = DatabaseInfo::new(&name, label.into(), spec, false);
         self.edit_catalog(|c| {
             c.insert(name, info.clone());
             Ok(())
@@ -215,22 +213,11 @@ impl Runtime {
         // PostgreSQL copies only a database nobody is connected to.
         self.stop_database(name)?;
         let copy = self.numbered_name(&source.version)?;
-        self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                "postgres",
-                "-At",
-                "-c",
-                &format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""),
-            ],
+        self.psql(
+            "postgres",
+            &format!("CREATE DATABASE \"{copy}\" TEMPLATE \"{name}\""),
         )
         .context("Could not copy the database.")?;
-        let files = self.data_dir().join("filestore");
-        if files.join(name).is_dir() {
-            copy_dir(&files.join(name), &files.join(&copy))
-                .context("Could not copy the database's files.")?;
-        }
         let info = DatabaseInfo {
             name: copy.clone(),
             label: label.into(),
@@ -239,10 +226,22 @@ impl Runtime {
             last_used: now_ms(),
             ..source
         };
-        self.edit_catalog(|c| {
-            c.insert(copy, info.clone());
-            Ok(())
-        })?;
+        let finish = || -> Result<()> {
+            let files = self.data_dir().join("filestore");
+            if files.join(name).is_dir() {
+                copy_dir(&files.join(name), &files.join(&copy))
+                    .context("Could not copy the database's files.")?;
+            }
+            self.edit_catalog(|c| {
+                c.insert(copy.clone(), info.clone());
+                Ok(())
+            })
+        };
+        if let Err(e) = finish() {
+            // A half-made copy would later be listed as a database of its own.
+            let _ = self.drop_database(&copy);
+            return Err(e);
+        }
         Ok(info)
     }
 
@@ -251,14 +250,7 @@ impl Runtime {
         let info = self.database_info(name)?;
         let _setup = self.setup_lock(&info.version)?;
         self.drop_database(name)?;
-        let modules = clean_modules(&info.modules);
-        self.install(
-            &info.version,
-            name,
-            &modules,
-            info.demo_data,
-            info.enterprise,
-        )?;
+        self.install(name, &info.spec())?;
         self.edit_catalog(|c| {
             c.insert(
                 name.into(),
@@ -271,24 +263,38 @@ impl Runtime {
         })
     }
 
-    /// Stop the database's server, if it runs, and wait until it has let go.
+    /// Stop the database's server, if it runs, and wait until it has let go: asked
+    /// politely first, killed when it does not stop within `STOP_TIMEOUT`. The
+    /// entry is removed only once the server is gone.
     pub fn stop_database(&self, name: &str) -> Result<()> {
-        let mut state = self.load_state();
-        let Some(entry) = state.servers.remove(name) else {
+        let Some(entry) = self.load_state()?.servers.get(name).cloned() else {
             return Ok(());
         };
-        if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
-            // SAFETY: only sends a signal to the process group we created.
-            unsafe {
-                libc::killpg(pid, libc::SIGTERM);
+        let stopped = |timeout: Duration| {
+            let started = Instant::now();
+            while is_alive(entry.pid) || answers(entry.port) {
+                if started.elapsed() > timeout {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
+            true
+        };
+        signal_group(entry.pid, libc::SIGTERM);
+        if !stopped(STOP_TIMEOUT) {
+            signal_group(entry.pid, libc::SIGKILL);
+            ensure!(
+                stopped(STOP_TIMEOUT),
+                "The Odoo server of {name} (process {}) did not stop.",
+                entry.pid
+            );
         }
-        self.save_state(&state)?;
-        let started = Instant::now();
-        while (is_alive(entry.pid) || answers(entry.port)) && started.elapsed() < STOP_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        Ok(())
+        self.edit_state(|s| {
+            if s.servers.get(name).is_some_and(|e| e.pid == entry.pid) {
+                s.servers.remove(name);
+            }
+            Ok(())
+        })
     }
 
     /// The folders of client modules the database runs with, before Odoo's own.
@@ -414,35 +420,15 @@ impl Runtime {
     }
 
     /// Record a database made for screenshots (no-op when already known).
-    pub(super) fn remember_auto(
-        &self,
-        name: &str,
-        version: &str,
-        modules: &[String],
-        demo_data: bool,
-        enterprise: bool,
-    ) -> Result<()> {
-        let modules = clean_modules(modules);
-        let label = if modules.is_empty() {
-            format!("Auto {version}")
+    pub(super) fn remember_auto(&self, name: &str, spec: DatabaseSpec) -> Result<()> {
+        let label = if spec.modules.is_empty() {
+            format!("Auto {}", spec.version)
         } else {
-            format!("Auto {version}: {}", modules.join(", "))
+            format!("Auto {}: {}", spec.version, spec.modules.join(", "))
         };
         self.edit_catalog(|c| {
-            c.entry(name.into()).or_insert(DatabaseInfo {
-                name: name.into(),
-                label,
-                version: version.into(),
-                modules,
-                demo_data,
-                enterprise,
-                auto: true,
-                extra_addons: Vec::new(),
-                created_at: now_ms(),
-                last_used: now_ms(),
-                size_bytes: 0,
-                running: false,
-            });
+            c.entry(name.into())
+                .or_insert_with(|| DatabaseInfo::new(name, label, spec, true));
             Ok(())
         })
     }
@@ -455,23 +441,17 @@ impl Runtime {
     }
 
     /// Run `odoo-bin -i` to make the database; a half-made one is removed on failure.
-    pub(super) fn install(
-        &self,
-        version: &str,
-        name: &str,
-        modules: &[String],
-        demo_data: bool,
-        enterprise: bool,
-    ) -> Result<()> {
+    pub(super) fn install(&self, name: &str, spec: &DatabaseSpec) -> Result<()> {
+        let version = &spec.version;
         let python = self.ensure_venv(version)?;
-        let mods = if modules.is_empty() {
+        let mods = if spec.modules.is_empty() {
             "base".to_string()
         } else {
-            modules.join(",")
+            spec.modules.join(",")
         };
-        let mut args = self.odoo_args(version, name, enterprise);
+        let mut args = self.odoo_args(version, name, spec.enterprise);
         args.extend(["-i".into(), mods.clone()]);
-        args.extend(demo_flags(version, demo_data));
+        args.extend(demo_flags(version, spec.demo_data));
         args.push("--stop-after-init".into());
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let Err(e) = self.run_to_end(&python, &args) {
@@ -497,49 +477,37 @@ impl Runtime {
         Ok(())
     }
 
-    /// A database the catalog never saw (made by an older app version): its apps are
-    /// read once from the database and remembered, so it can be told apart and reset.
-    fn discover(&self, name: &str) -> DatabaseInfo {
+    /// A database the catalog never saw (made by an older app version), with the
+    /// version and apps read from the database itself; `None` when it holds no Odoo.
+    fn discover(&self, name: &str) -> Option<DatabaseInfo> {
         let mut info = self.unknown(name);
         // The database knows its version best (as odev reads it).
         if let Some(version) = self
-            .run_to_end(
-                &self.tools.psql,
-                &[
-                    "-d",
-                    name,
-                    "-At",
-                    "-c",
-                    "SELECT latest_version FROM ir_module_module WHERE name = 'base'",
-                ],
+            .psql(
+                name,
+                "SELECT latest_version FROM ir_module_module WHERE name = 'base'",
             )
             .ok()
-            .and_then(|out| version_from_latest(&out))
+            .and_then(|rows| OdooVersion::from_module_version(rows.first()?))
         {
-            info.version = version;
+            info.version = version.to_string();
         }
-        if let Ok(apps) = self.installed_apps(name) {
-            if !apps.is_empty() {
-                info.label = format!("{}: {}", info.label, apps.join(", "));
-            }
-            info.modules = apps;
-            let known = info.clone();
-            let _ = self.edit_catalog(|c| {
-                c.entry(name.into()).or_insert(known);
-                Ok(())
-            });
+        let apps = self.installed_apps(name).ok()?;
+        if !apps.is_empty() {
+            info.label = format!("{}: {}", info.label, apps.join(", "));
         }
-        info
+        info.modules = apps;
+        Some(info)
     }
 
     fn unknown(&self, name: &str) -> DatabaseInfo {
-        let version = version_from_name(name);
+        let decoded = DbName::parse(name);
         DatabaseInfo {
             name: name.into(),
-            label: format!("Auto {version}").trim().to_string(),
-            enterprise: name.contains("_ee_"),
-            demo_data: demo_from_name(name),
-            version,
+            label: format!("Auto {}", decoded.version).trim().to_string(),
+            enterprise: decoded.enterprise.unwrap_or(false),
+            demo_data: decoded.demo_data.unwrap_or(false),
+            version: decoded.version,
             modules: Vec::new(),
             auto: true,
             extra_addons: Vec::new(),
@@ -551,20 +519,14 @@ impl Runtime {
     }
 
     fn database_sizes(&self) -> Result<Vec<(String, u64)>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                "postgres",
-                "-At",
-                "-c",
-                "SELECT datname, pg_database_size(datname) FROM pg_database",
-            ],
+        let rows = self.psql(
+            "postgres",
+            "SELECT datname, pg_database_size(datname) FROM pg_database",
         )?;
-        Ok(out
-            .lines()
+        Ok(rows
+            .iter()
             .filter_map(|line| {
-                let mut cols = line.trim().split('|');
+                let mut cols = line.split('|');
                 let name = cols.next()?.trim();
                 let size = cols.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
                 name.starts_with(DB_PREFIX)
@@ -575,39 +537,17 @@ impl Runtime {
 
     /// The installed modules that are apps (Sales, Inventory…), not technical ones.
     fn installed_apps(&self, name: &str) -> Result<Vec<String>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                name,
-                "-At",
-                "-c",
-                "SELECT name FROM ir_module_module WHERE state = 'installed' AND application ORDER BY name",
-            ],
-        )?;
-        Ok(out
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect())
+        self.psql(
+            name,
+            "SELECT name FROM ir_module_module WHERE state = 'installed' AND application ORDER BY name",
+        )
     }
 
     fn installed_modules(&self, name: &str) -> Result<Vec<String>> {
-        let out = self.run_to_end(
-            &self.tools.psql,
-            &[
-                "-d",
-                name,
-                "-At",
-                "-c",
-                "SELECT name FROM ir_module_module WHERE state = 'installed'",
-            ],
-        )?;
-        Ok(out
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect())
+        self.psql(
+            name,
+            "SELECT name FROM ir_module_module WHERE state = 'installed'",
+        )
     }
 
     /// Whether this computer has the enterprise source for the version.
@@ -618,9 +558,10 @@ impl Runtime {
     /// Whether the database runs with enterprise: as recorded, or for databases the
     /// catalog never saw, as their name says.
     pub(super) fn runs_enterprise(&self, database: &str) -> bool {
-        self.load_catalog()
-            .get(database)
-            .map_or(database.contains("_ee_"), |info| info.enterprise)
+        self.load_catalog().get(database).map_or_else(
+            || DbName::parse(database).enterprise.unwrap_or(false),
+            |info| info.enterprise,
+        )
     }
 
     /// The name the "New database" form suggests: "db-19-1", "db-19-2"…
@@ -655,21 +596,12 @@ impl Runtime {
         self.state_dir().join(CATALOG)
     }
 
-    /// Database name -> its Odoo version, for every database the app knows.
-    pub(super) fn load_catalog_versions(&self) -> BTreeMap<String, String> {
+    /// The database's Odoo version: as recorded, else as its name says ("" when
+    /// neither knows).
+    pub(super) fn database_version(&self, name: &str) -> String {
         self.load_catalog()
-            .into_iter()
-            .map(|(name, info)| (name, info.version))
-            .chain(
-                self.load_state()
-                    .servers
-                    .into_keys()
-                    .map(|name| (name.clone(), version_from_name(&name))),
-            )
-            .fold(BTreeMap::new(), |mut map, (name, version)| {
-                map.entry(name).or_insert(version);
-                map
-            })
+            .get(name)
+            .map_or_else(|| DbName::parse(name).version, |info| info.version.clone())
     }
 
     pub(super) fn load_catalog(&self) -> Catalog {
@@ -681,19 +613,8 @@ impl Runtime {
 
     /// Change the catalog under a lock shared by the app and the screenshot tool.
     fn edit_catalog<T>(&self, change: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
-        fs::create_dir_all(self.state_dir())?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.state_dir().join("catalog.lock"))?;
-        lock.lock().context("waiting for the database list")?;
-        let mut catalog = self.load_catalog();
-        let out = change(&mut catalog)?;
-        let tmp = self.catalog_path().with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(&catalog)?)?;
-        fs::rename(&tmp, self.catalog_path()).context("saving the database list")?;
-        Ok(out)
+        self.edit_json(&self.catalog_path(), "catalog.lock", change)
+            .context("saving the database list")
     }
 }
 

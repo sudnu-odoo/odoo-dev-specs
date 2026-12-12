@@ -2,85 +2,125 @@
 //! Kept small and curated: the few models a business user should choose between,
 //! with the default first.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::settings::Provider;
+use crate::providers::Provider;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[derive(ts_rs::TS)]
 #[ts(export)]
 pub struct Model {
-    /// Value passed to the CLI's `--model`/`-m` flag.
+    /// Value passed to the CLI's `--model` flag.
     pub id: String,
     /// Short human label, e.g. "Sonnet (balanced)".
     pub label: String,
     /// Provider name, used to group the picker.
     pub provider: String,
+    /// The effort the model's id fixes (e.g. `gemini-3.8-flash-low`): no other
+    /// effort can be chosen with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<Effort>,
     /// The provider is not logged in, so the model cannot be chosen yet.
     pub locked: bool,
 }
 
-fn model(provider: &str, id: &str, label: &str) -> Model {
+/// Reasoning effort levels, lowest first: Claude Code takes them as `--effort`;
+/// an Antigravity model fixes its own in its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl Effort {
+    const ALL: [Effort; 5] = [
+        Effort::Low,
+        Effort::Medium,
+        Effort::High,
+        Effort::Xhigh,
+        Effort::Max,
+    ];
+
+    /// The value of the CLIs' `--effort` flag.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Effort::Low => "low",
+            Effort::Medium => "medium",
+            Effort::High => "high",
+            Effort::Xhigh => "xhigh",
+            Effort::Max => "max",
+        }
+    }
+
+    /// The level a request asked for; an unknown one (e.g. remembered by an older
+    /// app version) is left out rather than refused.
+    pub fn parse_lenient(text: &str) -> Option<Effort> {
+        Self::ALL.into_iter().find(|e| e.as_str() == text)
+    }
+}
+
+fn model(provider: &str, (id, label, effort): (&str, &str, Option<Effort>)) -> Model {
     Model {
         id: id.into(),
         label: label.into(),
         provider: provider.into(),
+        effort,
         locked: false,
-    }
-}
-
-/// Every provider, in the order the picker lists them.
-pub const PROVIDERS: [Provider; 2] = [Provider::Claude, Provider::Antigravity];
-
-impl Provider {
-    /// Stored id, as in a session's `provider` field ("claude", "antigravity").
-    pub fn id(self) -> &'static str {
-        match self {
-            Provider::Claude => "claude",
-            Provider::Antigravity => "antigravity",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Provider> {
-        PROVIDERS.into_iter().find(|p| p.id() == id)
-    }
-
-    pub fn display_name(self) -> &'static str {
-        match self {
-            Provider::Claude => "Claude",
-            Provider::Antigravity => "Antigravity",
-        }
     }
 }
 
 /// Models for a provider, default first. Antigravity ids are those of `agy models`.
 pub fn models(provider: Provider) -> Vec<Model> {
     let name = provider.display_name();
-    let list: &[(&str, &str)] = match provider {
+    let list: &[(&str, &str, Option<Effort>)] = match provider {
         Provider::Claude => &[
-            ("sonnet", "Sonnet (balanced)"),
-            ("opus", "Opus (most capable)"),
-            ("haiku", "Haiku (fastest)"),
+            ("sonnet", "Sonnet (balanced)", None),
+            ("opus", "Opus (most capable)", None),
+            ("haiku", "Haiku (fastest)", None),
         ],
         Provider::Antigravity => &[
-            ("gemini-3.8-flash-medium", "Gemini 3.8 Flash (Medium)"),
-            ("gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"),
-            ("gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"),
-            ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)"),
-            ("claude-opus-4-6-thinking", "Claude Opus 4.6 (Thinking)"),
-            ("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
+            (
+                "gemini-3.8-flash-medium",
+                "Gemini 3.8 Flash (Medium)",
+                Some(Effort::Medium),
+            ),
+            (
+                "gemini-3.8-flash-high",
+                "Gemini 3.8 Flash (High)",
+                Some(Effort::High),
+            ),
+            (
+                "gemini-3.8-flash-low",
+                "Gemini 3.8 Flash (Low)",
+                Some(Effort::Low),
+            ),
+            ("claude-sonnet-4-6", "Claude Sonnet 4.6 (Thinking)", None),
+            (
+                "claude-opus-4-6-thinking",
+                "Claude Opus 4.6 (Thinking)",
+                None,
+            ),
+            (
+                "gpt-oss-120b-medium",
+                "GPT-OSS 120B (Medium)",
+                Some(Effort::Medium),
+            ),
         ],
     };
-    list.iter()
-        .map(|(id, label)| model(name, id, label))
-        .collect()
+    list.iter().map(|entry| model(name, *entry)).collect()
 }
 
 /// The models of every provider for one picker. Providers that are not `available`
 /// (CLI missing or not logged in) are listed too, but locked.
 pub fn all_models(available: impl Fn(Provider) -> bool) -> Vec<Model> {
-    PROVIDERS
+    Provider::ALL
         .into_iter()
         .flat_map(|provider| {
             let locked = !available(provider);
@@ -91,20 +131,12 @@ pub fn all_models(available: impl Fn(Provider) -> bool) -> Vec<Model> {
         .collect()
 }
 
-/// Reasoning effort levels both CLIs accept for `--effort`, lowest first.
-pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-
-/// Keep only an effort level the CLIs understand.
-pub fn valid_effort(effort: Option<String>) -> Option<String> {
-    effort.filter(|e| EFFORTS.contains(&e.as_str()))
-}
-
 /// Which provider answers a message. A session belongs to the provider of its first
 /// message (one AI per conversation: another one could not resume it), so once it
 /// has started, a model of another provider is refused. Before that, the chosen
 /// model decides, else `fallback`.
 pub fn session_provider(
-    session_provider: &str,
+    own: Provider,
     started: bool,
     chosen: Option<Provider>,
     fallback: Provider,
@@ -112,7 +144,6 @@ pub fn session_provider(
     if !started {
         return Ok(chosen.unwrap_or(fallback));
     }
-    let own = Provider::from_id(session_provider).unwrap_or(fallback);
     match chosen {
         Some(other) if other != own => Err(format!(
             "This session uses {}. Start a new session to use {}.",
@@ -125,7 +156,7 @@ pub fn session_provider(
 
 /// Which provider offers this model id, if any.
 pub fn provider_of(id: &str) -> Option<Provider> {
-    PROVIDERS.into_iter().find(|p| is_valid(*p, id))
+    Provider::ALL.into_iter().find(|p| is_valid(*p, id))
 }
 
 pub fn default_model(provider: Provider) -> String {
@@ -134,6 +165,15 @@ pub fn default_model(provider: Provider) -> String {
         .next()
         .expect("each provider has models")
         .id
+}
+
+/// The effort a model's id fixes, if any.
+pub fn built_in_effort(id: &str) -> Option<Effort> {
+    Provider::ALL
+        .into_iter()
+        .flat_map(models)
+        .find(|m| m.id == id)
+        .and_then(|m| m.effort)
 }
 
 /// Whether `id` is one of the provider's models. Guards against a stale choice
@@ -177,22 +217,21 @@ mod tests {
 
     #[test]
     fn only_known_effort_levels_are_kept() {
-        assert_eq!(valid_effort(Some("high".into())).as_deref(), Some("high"));
-        assert_eq!(valid_effort(Some("turbo".into())), None);
-        assert_eq!(valid_effort(None), None);
+        assert_eq!(Effort::parse_lenient("high"), Some(Effort::High));
+        assert_eq!(Effort::parse_lenient("turbo"), None);
     }
 
     #[test]
     fn a_new_session_takes_the_provider_of_the_chosen_model() {
         let p = session_provider(
-            "claude",
+            Provider::Claude,
             false,
             Some(Provider::Antigravity),
             Provider::Claude,
         );
         assert_eq!(p, Ok(Provider::Antigravity));
         assert_eq!(
-            session_provider("claude", false, None, Provider::Claude),
+            session_provider(Provider::Claude, false, None, Provider::Claude),
             Ok(Provider::Claude)
         );
     }
@@ -200,12 +239,12 @@ mod tests {
     #[test]
     fn a_started_session_stays_with_its_provider() {
         assert_eq!(
-            session_provider("antigravity", true, None, Provider::Claude),
+            session_provider(Provider::Antigravity, true, None, Provider::Claude),
             Ok(Provider::Antigravity)
         );
         assert_eq!(
             session_provider(
-                "antigravity",
+                Provider::Antigravity,
                 true,
                 Some(Provider::Antigravity),
                 Provider::Claude
@@ -213,21 +252,13 @@ mod tests {
             Ok(Provider::Antigravity)
         );
         let err = session_provider(
-            "claude",
+            Provider::Claude,
             true,
             Some(Provider::Antigravity),
             Provider::Claude,
         )
         .unwrap_err();
         assert!(err.contains("This session uses Claude"), "{err}");
-    }
-
-    #[test]
-    fn provider_ids_round_trip() {
-        for p in PROVIDERS {
-            assert_eq!(Provider::from_id(p.id()), Some(p));
-        }
-        assert_eq!(Provider::from_id("nope"), None);
     }
 
     #[test]

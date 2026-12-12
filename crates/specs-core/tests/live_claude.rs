@@ -1,21 +1,22 @@
 //! End-to-end against the real, logged-in Claude Code. Costs real tokens, so it is
 //! skipped by default. Run with: `make test-live`
 
-use specs_core::chat::{send_message, ClaudeConfig};
+use specs_core::assistant::AssistantConfig;
+use specs_core::chat::send_message;
 use specs_core::events::ChatEvent;
 use specs_core::locate::{find_executable, user_bin_dirs};
 use specs_core::transcript::TranscriptEntry;
 use specs_core::workspace::Workspace;
 use tokio::sync::oneshot;
 
-fn real_claude() -> ClaudeConfig {
+fn real_claude() -> AssistantConfig {
     let home = dirs::home_dir().unwrap();
     let path = std::env::var("PATH").ok();
     let program = find_executable("claude", path.as_deref(), &user_bin_dirs(&home))
         .expect("Claude Code is not installed");
-    ClaudeConfig {
+    AssistantConfig {
         program,
-        provider: specs_core::settings::Provider::Claude,
+        provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
         model: Some("haiku".into()),
         effort: None,
@@ -25,9 +26,9 @@ fn real_claude() -> ClaudeConfig {
     }
 }
 
-async fn turn(ws: &Workspace, id: &str, claude: &ClaudeConfig, text: &str) -> ChatEvent {
+async fn turn(ws: &Workspace, id: &str, claude: &AssistantConfig, text: &str) -> ChatEvent {
     let (_tx, rx) = oneshot::channel();
-    send_message(ws, "P", id, text, claude, |_| {}, rx)
+    send_message(ws, id, text, claude, |_| {}, rx)
         .await
         .unwrap()
 }
@@ -38,7 +39,10 @@ async fn real_claude_answers_and_resumes() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let claude = real_claude();
 
     let first = turn(
@@ -55,7 +59,7 @@ async fn real_claude_answers_and_resumes() {
             message: None
         }
     );
-    assert!(ws.session("P", &id).unwrap().started);
+    assert!(ws.session(&id).unwrap().started);
 
     let second = turn(
         &ws,
@@ -71,7 +75,7 @@ async fn real_claude_answers_and_resumes() {
             message: None
         }
     );
-    let last = ws.read_transcript("P", &id).unwrap().pop();
+    let last = ws.read_transcript(&id).unwrap().pop();
     match last {
         Some(TranscriptEntry::Assistant { text }) => {
             assert!(
@@ -92,8 +96,11 @@ async fn real_claude_draws_with_the_diagram_tools() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    let claude = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         ..real_claude()
     };
@@ -114,7 +121,7 @@ async fn real_claude_draws_with_the_diagram_tools() {
         }
     );
 
-    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene("P", &id).unwrap()).unwrap();
+    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene(&id).unwrap()).unwrap();
     let live: Vec<&serde_json::Value> = scene["elements"]
         .as_array()
         .unwrap()
@@ -128,7 +135,7 @@ async fn real_claude_draws_with_the_diagram_tools() {
         assert!(texts.contains(&expected), "missing {expected}: {texts:?}");
     }
     let tools: Vec<_> = ws
-        .read_transcript("P", &id)
+        .read_transcript(&id)
         .unwrap()
         .into_iter()
         .filter_map(|e| match e {
@@ -154,8 +161,11 @@ async fn real_claude_screenshots_a_fresh_odoo_and_places_it() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    let claude = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         ..real_claude()
@@ -178,8 +188,8 @@ async fn real_claude_screenshots_a_fresh_odoo_and_places_it() {
         }
     );
 
-    let session_dir = ws.session_dir("P", &id).unwrap();
-    let transcript = ws.read_transcript("P", &id).unwrap();
+    let session_dir = ws.session_dir(&id).unwrap();
+    let transcript = ws.read_transcript(&id).unwrap();
     let png = std::fs::read(session_dir.join("screenshots/quotations.png"))
         .unwrap_or_else(|e| panic!("screenshot not saved ({e}); transcript: {transcript:#?}"));
     assert_eq!(&png[1..4], b"PNG");
@@ -188,7 +198,7 @@ async fn real_claude_screenshots_a_fresh_odoo_and_places_it() {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-fixtures");
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::write(keep.join("live_quotations.png"), &png).unwrap();
-    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene("P", &id).unwrap()).unwrap();
+    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene(&id).unwrap()).unwrap();
     assert!(
         scene["elements"]
             .as_array()
@@ -211,12 +221,16 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     // Hosting and version chosen, as the app asks before the first message.
-    ws.set_hosting("P", &id, Some("online")).unwrap();
-    ws.set_version("P", &id, Some("19.0")).unwrap();
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
+    ws.set_version(&id, Some("19.0")).unwrap();
     // The model the business team gets by default, not the cheap one.
-    let claude = ClaudeConfig {
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         // The Odoo source of the session's version, as the app passes it.
@@ -261,7 +275,7 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
     );
 
     let tools: Vec<String> = ws
-        .read_transcript("P", &id)
+        .read_transcript(&id)
         .unwrap()
         .into_iter()
         .filter_map(|e| match e {
@@ -282,7 +296,7 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
         .filter(|t| t.starts_with("mcp__specs__diagram_"))
         .count();
     assert!(drawing <= 5, "{drawing} drawing calls: {tools:?}");
-    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene("P", &id).unwrap()).unwrap();
+    let scene: serde_json::Value = serde_json::from_str(&ws.read_scene(&id).unwrap()).unwrap();
     assert!(scene["elements"]
         .as_array()
         .unwrap()
@@ -294,7 +308,7 @@ async fn real_claude_starts_a_screen_change_from_a_screenshot() {
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::write(
         keep.join("live_revise_quotation.excalidraw"),
-        ws.read_scene("P", &id).unwrap(),
+        ws.read_scene(&id).unwrap(),
     )
     .unwrap();
 }
@@ -305,12 +319,14 @@ async fn real_claude_reports_plan_usage_to_the_ui() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
     let mut events = Vec::new();
     let (_tx, rx) = oneshot::channel();
     send_message(
         &ws,
-        "P",
         &id,
         "Reply with exactly: ok",
         &real_claude(),
@@ -345,10 +361,14 @@ async fn real_claude_specs_a_report_change_over_two_flows() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting("P", &id, Some("online")).unwrap();
-    ws.set_version("P", &id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
+    ws.set_version(&id, Some("19.0")).unwrap();
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),
@@ -368,7 +388,7 @@ wants it printed on the delivery slip too.",
     )
     .await;
     let built = |ws: &Workspace| {
-        ws.read_transcript("P", &id).unwrap().iter().any(
+        ws.read_transcript(&id).unwrap().iter().any(
             |e| matches!(e, TranscriptEntry::Tool { name, .. } if name.ends_with("spec_build")),
         )
     };
@@ -397,7 +417,7 @@ All salespeople. No past task. Please draw the spec.",
         }
     );
     let tools: Vec<String> = ws
-        .read_transcript("P", &id)
+        .read_transcript(&id)
         .unwrap()
         .into_iter()
         .filter_map(|e| match e {
@@ -414,7 +434,7 @@ All salespeople. No past task. Please draw the spec.",
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::write(
         keep.join("live_po_number.excalidraw"),
-        ws.read_scene("P", &id).unwrap(),
+        ws.read_scene(&id).unwrap(),
     )
     .unwrap();
 }
@@ -433,10 +453,14 @@ async fn real_claude_maps_an_attached_client_report() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting("P", &id, Some("online")).unwrap();
-    ws.set_version("P", &id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    ws.set_hosting(&id, Some(specs_core::workspace::Hosting::Online))
+        .unwrap();
+    ws.set_version(&id, Some("19.0")).unwrap();
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),
@@ -447,7 +471,7 @@ async fn real_claude_maps_an_attached_client_report() {
     let pdf = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/client-quotation.pdf");
     let attachment = specs_core::attachments::attach_pdf(
-        &ws.session_dir("P", &id).unwrap(),
+        &ws.session_dir(&id).unwrap(),
         &pdf,
         &Default::default(),
     )
@@ -460,7 +484,7 @@ async fn real_claude_maps_an_attached_client_report() {
     let started = std::time::Instant::now();
     let done = turn(&ws, &id, &claude, &text).await;
     let built = |ws: &Workspace| {
-        ws.read_transcript("P", &id).unwrap().iter().any(
+        ws.read_transcript(&id).unwrap().iter().any(
             |e| matches!(e, TranscriptEntry::Tool { name, .. } if name.ends_with("spec_build")),
         )
     };
@@ -486,7 +510,7 @@ async fn real_claude_maps_an_attached_client_report() {
         }
     );
     let tools: Vec<String> = ws
-        .read_transcript("P", &id)
+        .read_transcript(&id)
         .unwrap()
         .into_iter()
         .filter_map(|e| match e {
@@ -503,7 +527,7 @@ async fn real_claude_maps_an_attached_client_report() {
     std::fs::create_dir_all(&keep).unwrap();
     std::fs::write(
         keep.join("live_client_report.excalidraw"),
-        ws.read_scene("P", &id).unwrap(),
+        ws.read_scene(&id).unwrap(),
     )
     .unwrap();
 }
@@ -527,10 +551,14 @@ async fn real_claude_specs_a_request_given_by_hand() {
     let dir = tempfile::tempdir().unwrap();
     let ws = Workspace::new(dir.path());
     ws.create_project("P").unwrap();
-    let id = ws.create_session("P", "live", "claude").unwrap().id;
-    ws.set_hosting("P", &id, Some(&hosting)).unwrap();
-    ws.set_version("P", &id, Some("19.0")).unwrap();
-    let claude = ClaudeConfig {
+    let id = ws
+        .create_session("P", "live", specs_core::providers::Provider::Claude)
+        .unwrap()
+        .id;
+    let hosting = serde_json::from_value(serde_json::json!(hosting)).unwrap();
+    ws.set_hosting(&id, Some(hosting)).unwrap();
+    ws.set_version(&id, Some("19.0")).unwrap();
+    let claude = AssistantConfig {
         diagram_tools: Some(mcp),
         runtime_dir: Some(odoo_runtime::runtime::Runtime::default_root()),
         read_dirs: runtime.source_dirs_for("19.0"),
@@ -539,7 +567,7 @@ async fn real_claude_specs_a_request_given_by_hand() {
         ..real_claude()
     };
     let built = |ws: &Workspace| {
-        ws.read_transcript("P", &id).unwrap().iter().any(
+        ws.read_transcript(&id).unwrap().iter().any(
             |e| matches!(e, TranscriptEntry::Tool { name, .. } if name.ends_with("spec_build")),
         )
     };
@@ -560,10 +588,10 @@ async fn real_claude_specs_a_request_given_by_hand() {
         done = turn(&ws, &id, &claude, &answer).await;
     }
     runtime.stop_all().unwrap();
-    for e in ws.read_transcript("P", &id).unwrap() {
+    for e in ws.read_transcript(&id).unwrap() {
         eprintln!("{e:?}");
     }
     eprintln!("took {:?}; finished: {done:?}", started.elapsed());
-    std::fs::write(&out, ws.read_scene("P", &id).unwrap()).unwrap();
+    std::fs::write(&out, ws.read_scene(&id).unwrap()).unwrap();
     assert!(built(&ws));
 }

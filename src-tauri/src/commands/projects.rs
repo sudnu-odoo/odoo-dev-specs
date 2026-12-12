@@ -33,14 +33,15 @@ pub async fn delete_project(state: State<'_, AppState>, project: String) -> CmdR
         .find(|p| p.name == project)
         .map(|p| p.sessions.as_slice())
         .unwrap_or_default();
-    let busy = {
-        let running = state.running.lock().unwrap();
-        sessions.iter().any(|s| running.contains_key(&s.id))
-    };
-    if busy {
+    let ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+    let Some(reservation) = state.running.reserve(&ids) else {
         return Err("Stop the assistant before deleting this project.".into());
-    }
-    with_workspace(&state, move |workspace| workspace.delete_project(&project)).await
+    };
+    with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
+        workspace.delete_project(&project)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -10,7 +10,7 @@ const mocked = vi.mocked(api);
 const meta = (id: string, title: string, hosting: "online" | "sh" | null, version: string | null) => ({
   id,
   title,
-  provider: "claude",
+  provider: "claude" as const,
   created_at: 0,
   updated_at: 0,
   started: true,

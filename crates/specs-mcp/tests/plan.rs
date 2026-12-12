@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use excalidraw::Scene;
 use serde_json::{json, Value};
-use specs_mcp::browser::Element;
+use specs_mcp::browser::{Element, ShotProblem};
 use specs_mcp::plan::{build, validate, ShotData, SpecPlan, TAG};
 
 const EMPTY: &str = r##"{"type":"excalidraw","version":2,"source":"x","elements":[],"appState":{"viewBackgroundColor":"#ffffff"},"files":{}}"##;
@@ -30,6 +30,7 @@ fn quotation() -> ShotData {
     ShotData {
         path: "screenshots/quotation.png".into(),
         png: png(1440, 900),
+        problems: Vec::new(),
         map: vec![
             el(
                 "label",
@@ -776,15 +777,10 @@ fn a_screen_can_show_an_example_record_of_a_new_model() {
 #[test]
 fn a_popup_odoo_could_not_open_is_drawn_beside_the_screen() {
     let mut shot = quotation();
-    shot.map.push(el(
-        "warning",
-        "",
-        "popup-failed: no dialog",
-        0.0,
-        0.0,
-        0.0,
-        0.0,
-    ));
+    shot.problems.push(ShotProblem::PopupFailed {
+        page: "/odoo/sales/1".into(),
+        why: "no dialog".into(),
+    });
     let p = plan(json!({
         "title": "T", "need": "N", "version": "19.0",
         "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1",
@@ -1781,4 +1777,28 @@ fn a_new_fields_unknown_place_is_dropped_not_refused() {
     }));
     specs_mcp::plan::heal(&mut p);
     assert!(validate(&p).is_ok());
+}
+
+#[test]
+fn healing_rewords_prose_but_never_anchors_pages_or_scenario_values() {
+    let mut p = plan(json!({
+        "title": "T", "need": "N", "version": "19.0",
+        "sections": [{"title": "R", "screens": [{"name": "a", "page": "/odoo/sales/1", "model": "sale.order",
+            "scenario": {"steps": [{"do": "write", "values": {"note": "Total > 5,000"}}],
+                "popup": {"title": "Limit", "message": "Amount > 5,000 needs approval"}},
+            "notes": [{"anchor": "text:Total > 5,000", "lines": ["blocked when Total > 5,000"]}]}]}]
+    }));
+    specs_mcp::plan::heal(&mut p);
+    let screen = &p.sections[0].screens[0];
+    assert_eq!(screen.notes[0].lines[0], "blocked when Total above 5,000");
+    assert_eq!(
+        screen.notes[0].anchor.as_deref(),
+        Some("text:Total > 5,000")
+    );
+    let scenario = serde_json::to_value(screen.scenario.as_ref().unwrap()).unwrap();
+    assert_eq!(scenario["steps"][0]["values"]["note"], "Total > 5,000");
+    assert_eq!(
+        scenario["popup"]["message"],
+        "Amount > 5,000 needs approval"
+    );
 }

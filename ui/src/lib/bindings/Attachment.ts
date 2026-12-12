@@ -9,9 +9,10 @@ export type Attachment = {
  */
 name: string, 
 /**
- * The text for the AI, relative to the session, e.g. "attachments/quotation.md".
+ * What is kept for the AI, relative to the session: the text of a document
+ * (e.g. "attachments/quotation.md"), or a picture or code file as it is.
  */
-textFile: string, 
+storedFile: string, 
 /**
  * The layout picture, relative to the session.
  */

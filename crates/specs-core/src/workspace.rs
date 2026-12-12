@@ -22,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use odoo_runtime::version::OdooVersion;
+
 use crate::fsutil::write_atomic;
+use crate::providers::Provider;
 use crate::transcript::TranscriptEntry;
 
 const META: &str = "session.json";
@@ -42,7 +45,7 @@ const PINNED: &str = ".pinned";
 pub struct SessionMeta {
     pub id: String,
     pub title: String,
-    pub provider: String,
+    pub provider: Provider,
     /// Unix time in milliseconds.
     pub created_at: u64,
     pub updated_at: u64,
@@ -55,11 +58,10 @@ pub struct SessionMeta {
     /// chosen yet). Kept in its own file, which the screenshot tool also writes.
     #[serde(default, skip_deserializing)]
     pub database: Option<String>,
-    /// Where the client's Odoo runs: "online" (Odoo Online) or "sh" (Odoo.sh);
-    /// `None` until chosen. The AI is told it with every message.
+    /// Where the client's Odoo runs; `None` until chosen. The AI is told it with
+    /// every message.
     #[serde(default)]
-    #[ts(type = "\"online\" | \"sh\" | null")]
-    pub hosting: Option<String>,
+    pub hosting: Option<Hosting>,
     /// The client's Odoo version: an Odoo branch, e.g. "19.0" or "saas-19.2".
     #[serde(default)]
     pub version: Option<String>,
@@ -68,7 +70,16 @@ pub struct SessionMeta {
     pub pinned: Option<bool>,
 }
 
-pub const HOSTINGS: [&str; 2] = ["online", "sh"];
+/// Where a client's Odoo runs. Stored in `session.json` as "online" or "sh".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum Hosting {
+    /// Odoo Online (SaaS).
+    Online,
+    /// Odoo.sh.
+    Sh,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export)]
@@ -81,6 +92,7 @@ pub struct ProjectInfo {
     pub sessions: Vec<SessionMeta>,
 }
 
+#[derive(Clone)]
 pub struct Workspace {
     root: PathBuf,
 }
@@ -168,7 +180,7 @@ impl Workspace {
     /// Pin a session at the top of the sidebar, or unpin it. Not a change to the
     /// session: its place among the recent ones stays.
     pub fn pin_session(&self, id: &str, pinned: bool) -> Result<()> {
-        let dir = self.session_dir("", id)?;
+        let dir = self.session_dir(id)?;
         let mut meta = read_meta(&dir)?;
         meta.pinned = pinned.then_some(true);
         write_meta(&dir, &meta)
@@ -190,7 +202,7 @@ impl Workspace {
     /// # Errors
     /// Unknown session or project.
     pub fn move_session(&self, id: &str, project: &str) -> Result<()> {
-        let dir = self.session_dir("", id)?;
+        let dir = self.session_dir(id)?;
         let project = project.trim();
         if !project.is_empty() {
             self.project_dir(project)?;
@@ -200,25 +212,40 @@ impl Workspace {
 
     /// Delete a project with its sessions. Sessions moved out of it are kept.
     ///
+    /// The project is marked removed first, so a failure part way never leaves a
+    /// half-deleted project in the list; every session that can be deleted is.
+    ///
     /// # Errors
-    /// Unknown project, or files that cannot be deleted.
+    /// Unknown project, or the files that could not be deleted.
     pub fn delete_project(&self, project: &str) -> Result<()> {
         let dir = self.project_dir(project)?;
+        write_atomic(&dir.join(REMOVED), b"")?;
+        let mut left = Vec::new();
         for (session, member) in self.session_folders()? {
             if member == project.trim() {
-                fs::remove_dir_all(&session)
-                    .with_context(|| format!("deleting {}", session.display()))?;
+                if let Err(e) = fs::remove_dir_all(&session) {
+                    left.push(format!("{}: {e}", session.display()));
+                }
             }
+        }
+        match fs::remove_file(dir.join(PINNED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                left.push(format!("{}: {e}", dir.join(PINNED).display()));
+            }
+            _ => {}
         }
         let others = fs::read_dir(&dir)?
             .filter_map(Result::ok)
             .any(|e| e.path().join(META).is_file());
-        if others {
-            let _ = fs::remove_file(dir.join(PINNED));
-            write_atomic(&dir.join(REMOVED), b"")
-        } else {
-            fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))
+        if !others {
+            fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))?;
         }
+        ensure!(
+            left.is_empty(),
+            "The project was deleted, but some files could not be: {}",
+            left.join("; ")
+        );
+        Ok(())
     }
 
     pub fn create_project(&self, name: &str) -> Result<()> {
@@ -235,7 +262,7 @@ impl Workspace {
         &self,
         project: &str,
         title: &str,
-        provider: &str,
+        provider: Provider,
     ) -> Result<SessionMeta> {
         let project_dir = if project.trim().is_empty() {
             self.root.join(LOOSE)
@@ -247,7 +274,7 @@ impl Workspace {
         let meta = SessionMeta {
             id: Uuid::new_v4().to_string(),
             title: validate_title(title)?,
-            provider: provider.to_string(),
+            provider,
             created_at: now,
             updated_at: now,
             started: false,
@@ -255,7 +282,7 @@ impl Workspace {
             database: None,
             // Like the client's latest session: a client that moved hosting moves
             // every new session with it, while older specs keep theirs.
-            hosting: latest.as_ref().and_then(|m| m.hosting.clone()),
+            hosting: latest.as_ref().and_then(|m| m.hosting),
             version: latest.and_then(|m| m.version),
             pinned: None,
         };
@@ -266,14 +293,13 @@ impl Workspace {
         Ok(meta)
     }
 
-    pub fn session(&self, project: &str, id: &str) -> Result<SessionMeta> {
-        read_meta(&self.session_dir(project, id)?)
+    pub fn session(&self, id: &str) -> Result<SessionMeta> {
+        read_meta(&self.session_dir(id)?)
     }
 
-    /// Folder of an existing session, found by its id (`_project` is not needed: a
-    /// session moved to another project keeps its folder). Rejects ids that could
-    /// escape the root.
-    pub fn session_dir(&self, _project: &str, id: &str) -> Result<PathBuf> {
+    /// Folder of an existing session, found by its id (a session moved to another
+    /// project keeps its folder). Rejects ids that could escape the root.
+    pub fn session_dir(&self, id: &str) -> Result<PathBuf> {
         let id = Uuid::parse_str(id)
             .context("Invalid session id.")?
             .to_string();
@@ -286,63 +312,53 @@ impl Workspace {
         bail!("This session no longer exists.")
     }
 
-    pub fn rename_session(&self, project: &str, id: &str, title: &str) -> Result<SessionMeta> {
-        let title = validate_title(title)?;
-        self.update_meta(project, id, |m| m.title = title)
+    /// The project a session belongs to ("" = none), wherever its folder is.
+    pub fn project_of(&self, id: &str) -> Result<String> {
+        let dir = self.session_dir(id)?;
+        let folder = dir
+            .parent()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(member_of(&dir, &folder))
     }
 
-    pub fn delete_session(&self, project: &str, id: &str) -> Result<()> {
-        let dir = self.session_dir(project, id)?;
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<SessionMeta> {
+        let title = validate_title(title)?;
+        self.update_meta(id, |m| m.title = title)
+    }
+
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        let dir = self.session_dir(id)?;
         fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))
     }
 
     /// Record that the AI conversation exists, and bump `updated_at`.
-    pub fn mark_started(&self, project: &str, id: &str) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| m.started = true)
+    pub fn mark_started(&self, id: &str) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.started = true)
     }
 
     /// Tie the session to the provider answering its first message.
-    pub fn set_provider(&self, project: &str, id: &str, provider: &str) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| m.provider = provider.to_string())
+    pub fn set_provider(&self, id: &str, provider: Provider) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.provider = provider)
     }
 
     /// Remember the provider's conversation id, so later turns can resume it.
-    pub fn set_conversation_id(
-        &self,
-        project: &str,
-        id: &str,
-        conversation_id: &str,
-    ) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| {
+    pub fn set_conversation_id(&self, id: &str, conversation_id: &str) -> Result<SessionMeta> {
+        self.update_meta(id, |m| {
             m.conversation_id = Some(conversation_id.to_string());
         })
     }
 
-    pub fn set_hosting(
-        &self,
-        project: &str,
-        id: &str,
-        hosting: Option<&str>,
-    ) -> Result<SessionMeta> {
-        if let Some(h) = hosting {
-            ensure!(HOSTINGS.contains(&h), "Unknown hosting: {h}");
-        }
-        self.update_meta(project, id, |m| m.hosting = hosting.map(String::from))
+    pub fn set_hosting(&self, id: &str, hosting: Option<Hosting>) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.hosting = hosting)
     }
 
-    pub fn set_version(
-        &self,
-        project: &str,
-        id: &str,
-        version: Option<&str>,
-    ) -> Result<SessionMeta> {
+    pub fn set_version(&self, id: &str, version: Option<&str>) -> Result<SessionMeta> {
         if let Some(v) = version {
-            ensure!(
-                valid_version(v),
-                "\"{v}\" is not an Odoo version (like 19.0 or saas-19.2)."
-            );
+            v.parse::<OdooVersion>()?;
         }
-        self.update_meta(project, id, |m| m.version = version.map(String::from))
+        self.update_meta(id, |m| m.version = version.map(String::from))
     }
 
     /// The project's most recently changed session that has a hosting: new sessions
@@ -362,45 +378,40 @@ impl Workspace {
     }
 
     /// Choose the database for the session's screenshots (`None` = Auto).
-    pub fn set_database(&self, project: &str, id: &str, database: Option<&str>) -> Result<()> {
-        odoo_runtime::runtime::set_session_database(&self.session_dir(project, id)?, database)
+    pub fn set_database(&self, id: &str, database: Option<&str>) -> Result<()> {
+        odoo_runtime::runtime::set_session_database(&self.session_dir(id)?, database)
     }
 
-    pub fn read_scene(&self, project: &str, id: &str) -> Result<String> {
-        let path = self.session_dir(project, id)?.join(SCENE);
+    pub fn read_scene(&self, id: &str) -> Result<String> {
+        let path = self.session_dir(id)?.join(SCENE);
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
     }
 
     /// Replace the diagram. Must be a valid `.excalidraw` document.
-    pub fn write_scene(&self, project: &str, id: &str, json: &str) -> Result<()> {
+    pub fn write_scene(&self, id: &str, json: &str) -> Result<()> {
         let v: Value = serde_json::from_str(json).context("The diagram is not valid JSON.")?;
         ensure!(
             v["type"] == "excalidraw",
             "The diagram is not an Excalidraw document."
         );
-        write_atomic(&self.session_dir(project, id)?.join(SCENE), json.as_bytes())
+        write_atomic(&self.session_dir(id)?.join(SCENE), json.as_bytes())
     }
 
-    pub fn append_transcript(
-        &self,
-        project: &str,
-        id: &str,
-        entries: &[TranscriptEntry],
-    ) -> Result<()> {
+    pub fn append_transcript(&self, id: &str, entries: &[TranscriptEntry]) -> Result<()> {
         let mut buf = String::new();
         for e in entries {
             buf.push_str(&serde_json::to_string(e)?);
             buf.push('\n');
         }
-        let path = self.session_dir(project, id)?.join(TRANSCRIPT);
+        let path = self.session_dir(id)?.join(TRANSCRIPT);
         let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
         file.write_all(buf.as_bytes())
             .with_context(|| format!("writing {}", path.display()))
     }
 
     /// Unreadable lines are skipped so one bad line never hides a whole chat.
-    pub fn read_transcript(&self, project: &str, id: &str) -> Result<Vec<TranscriptEntry>> {
-        let path = self.session_dir(project, id)?.join(TRANSCRIPT);
+    pub fn read_transcript(&self, id: &str) -> Result<Vec<TranscriptEntry>> {
+        let path = self.session_dir(id)?.join(TRANSCRIPT);
         if !path.exists() {
             return Ok(vec![]);
         }
@@ -418,13 +429,8 @@ impl Workspace {
         Ok(dir)
     }
 
-    fn update_meta(
-        &self,
-        project: &str,
-        id: &str,
-        change: impl FnOnce(&mut SessionMeta),
-    ) -> Result<SessionMeta> {
-        let dir = self.session_dir(project, id)?;
+    fn update_meta(&self, id: &str, change: impl FnOnce(&mut SessionMeta)) -> Result<SessionMeta> {
+        let dir = self.session_dir(id)?;
         let mut meta = read_meta(&dir)?;
         change(&mut meta);
         meta.updated_at = now_ms().max(meta.updated_at + 1);
@@ -458,17 +464,6 @@ fn validate_title(title: &str) -> Result<String> {
     let title = title.trim();
     ensure!(!title.is_empty(), "The title cannot be empty.");
     Ok(title.to_string())
-}
-
-/// "19.0" or "saas-19.2".
-fn valid_version(v: &str) -> bool {
-    let number = v.strip_prefix("saas-").unwrap_or(v);
-    number.split_once('.').is_some_and(|(major, minor)| {
-        !major.is_empty()
-            && !minor.is_empty()
-            && major.chars().all(|c| c.is_ascii_digit())
-            && minor.chars().all(|c| c.is_ascii_digit())
-    })
 }
 
 fn read_meta(dir: &Path) -> Result<SessionMeta> {

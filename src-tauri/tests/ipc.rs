@@ -8,29 +8,16 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use odoo_dev_specs_lib::{register, AppState, CHAT_EVENT, DIAGRAM_SESSION_EVENT, DIAGRAM_WINDOW};
-use odoo_dev_specs_lib::{GithubStatus, SetupHooks};
-use odoo_runtime::doctor::Probe;
+use odoo_dev_specs_lib::{GithubStatus, MachineHooks};
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use odoo_runtime::system::SystemProbe;
 use serde_json::{json, Value};
-use specs_core::chat::ClaudeConfig;
+use specs_core::assistant::AssistantConfig;
+use specs_core::providers::Provider;
 use specs_core::providers::ProviderStatus;
-use specs_core::settings::{Provider, SettingsStore};
+use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
 
-/// A fully healthy machine, so `check_environment` reports ready unless a test says otherwise.
-fn test_probe() -> Probe {
-    Probe {
-        python: Some("/bin/python3".into()),
-        git: Some("/bin/git".into()),
-        postgres_ready: true,
-        postgres_client: true,
-        odoo_sources: vec!["/src/odoo".into(), "/src/enterprise".into()],
-        chrome: Some("/bin/chrome".into()),
-        claude: Some("/bin/claude".into()),
-        antigravity: Some("/bin/agy".into()),
-    }
-}
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
     get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
@@ -126,16 +113,16 @@ fn harness_with(with_claude: bool, antigravity: Option<PathBuf>) -> Harness {
     let launched: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
     let record = launched.clone();
     // The shared assistant setup always exists; which CLI is installed is in `statuses`.
-    let claude = Some(ClaudeConfig {
+    let assistant = AssistantConfig {
         program: fake_claude(),
-        provider: specs_core::settings::Provider::Claude,
+        provider: specs_core::providers::Provider::Claude,
         read_dirs: vec![],
         model: None,
         effort: None,
         diagram_tools: None,
         runtime_dir: None,
         demo_data: true,
-    });
+    };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("OdooSpecs");
     let settings = SettingsStore::new(dir.path().join("settings.json"));
@@ -188,8 +175,16 @@ exit 0
     let fail_install = dir.path().join("fail-install");
     // A home where tests put Odoo checkouts, like odev's worktrees.
     let home = dir.path().join("home");
-    let hooks = SetupHooks {
-        probe: Arc::new(move || probe_machine.lock().unwrap().clone()),
+    let hooks = MachineHooks {
+        system: Arc::new(move || probe_machine.lock().unwrap().clone()),
+        assistants: Arc::new(move || {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            answers.lock().unwrap().clone()
+        }),
+        launch: Arc::new(move |cmd: &[String]| {
+            record.lock().unwrap().push(cmd.to_vec());
+            Ok(())
+        }),
         elevate: Arc::new(move |script: &str| {
             ran.lock().unwrap().push(script.to_string());
             if fail_install.exists() {
@@ -219,18 +214,9 @@ exit 0
         }),
         user: "ana".into(),
     };
-    let state = AppState::new(Workspace::new(&root), claude, settings)
+    let state = AppState::new(Workspace::new(&root), assistant, settings)
         .with_odoo(odoo)
-        .with_setup(hooks)
-        .with_probe(test_probe)
-        .with_providers(move || {
-            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            answers.lock().unwrap().clone()
-        })
-        .with_launcher(move |cmd| {
-            record.lock().unwrap().push(cmd.to_vec());
-            Ok(())
-        });
+        .with_machine(hooks);
     let app = register(mock_builder(), state)
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -317,24 +303,18 @@ fn project_and_session_lifecycle() {
     let renamed = h
         .call(
             "rename_session",
-            json!({"project": "Acme", "sessionId": id, "title": "Renamed"}),
+            json!({"sessionId": id, "title": "Renamed"}),
         )
         .unwrap();
     assert_eq!(renamed["title"], "Renamed");
 
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(data["meta"]["title"], "Renamed");
     assert_eq!(data["transcript"], json!([]));
     let scene: Value = serde_json::from_str(data["scene"].as_str().unwrap()).unwrap();
     assert_eq!(scene["type"], "excalidraw");
 
-    h.call(
-        "delete_session",
-        json!({"project": "Acme", "sessionId": id}),
-    )
-    .unwrap();
+    h.call("delete_session", json!({"sessionId": id})).unwrap();
     assert!(!h.root.join("Acme").join(&id).exists());
 }
 
@@ -349,10 +329,7 @@ fn errors_come_back_as_readable_messages() {
 
     let id = h.new_session_in_existing();
     let err = h
-        .call(
-            "save_scene",
-            json!({"project": "Acme", "sessionId": id, "scene": "nope"}),
-        )
+        .call("save_scene", json!({"sessionId": id, "scene": "nope"}))
         .unwrap_err();
     assert!(err.contains("not valid JSON"), "{err}");
 }
@@ -372,14 +349,9 @@ fn scene_saves_round_trip() {
     let id = h.new_session();
     let scene =
         r#"{"type":"excalidraw","version":2,"elements":[{"id":"a"}],"appState":{},"files":{}}"#;
-    h.call(
-        "save_scene",
-        json!({"project": "Acme", "sessionId": id, "scene": scene}),
-    )
-    .unwrap();
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
+    h.call("save_scene", json!({"sessionId": id, "scene": scene}))
         .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(data["scene"], scene);
 }
 
@@ -388,11 +360,8 @@ fn chat_turn_streams_events_and_persists_transcript() {
     let h = harness(true);
     let id = h.new_session();
     let events = h.events_until_finished(|| {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Spec it"}),
-        )
-        .unwrap();
+        h.call("send_message", json!({"sessionId": id, "text": "Spec it"}))
+            .unwrap();
     });
 
     assert!(events.iter().all(|e| e["sessionId"] == id.as_str()));
@@ -405,9 +374,7 @@ fn chat_turn_streams_events_and_persists_transcript() {
         ["tool_started", "tool_finished", "text_delta", "finished"]
     );
 
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     let roles: Vec<_> = data["transcript"]
         .as_array()
         .unwrap()
@@ -423,12 +390,7 @@ fn cancel_stops_the_turn_and_blocks_overlap_until_it_ends() {
     let h = harness(true);
     let id = h.new_session();
     fs::write(h.root.join("Acme").join(&id).join("slow"), "").unwrap();
-    let send = || {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x"}),
-        )
-    };
+    let send = || h.call("send_message", json!({"sessionId": id, "text": "x"}));
 
     assert_eq!(h.call("running_sessions", json!({})).unwrap(), json!([]));
     let events = h.events_until_finished(|| {
@@ -451,10 +413,7 @@ fn missing_claude_is_reported() {
     let h = harness(false);
     let id = h.new_session();
     let err = h
-        .call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x"}),
-        )
+        .call("send_message", json!({"sessionId": id, "text": "x"}))
         .unwrap_err();
     assert!(err.contains("Claude is not installed"), "{err}");
 }
@@ -464,14 +423,10 @@ fn load_scene_returns_the_stored_diagram() {
     let h = harness(true);
     let id = h.new_session();
     let scene = r#"{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}"#;
-    h.call(
-        "save_scene",
-        json!({"project": "Acme", "sessionId": id, "scene": scene}),
-    )
-    .unwrap();
+    h.call("save_scene", json!({"sessionId": id, "scene": scene}))
+        .unwrap();
     assert_eq!(
-        h.call("load_scene", json!({"project": "Acme", "sessionId": id}))
-            .unwrap(),
+        h.call("load_scene", json!({"sessionId": id})).unwrap(),
         scene
     );
 }
@@ -542,14 +497,37 @@ fn settings_default_then_round_trip() {
 #[test]
 fn check_environment_reports_each_requirement() {
     let h = harness(true);
+    // The same machine the setup screen sees: Python only, on a fresh computer.
+    let report = h.call("check_environment", json!({})).unwrap();
+    let missing: Vec<&str> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["status"] == "missing")
+        .map(|c| c["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing, ["postgresql", "python", "git", "pdf", "chrome"]);
+
+    h.call("install_tools", json!({})).unwrap();
     let report = h.call("check_environment", json!({})).unwrap();
     let checks = report["checks"].as_array().unwrap();
     let keys: Vec<&str> = checks.iter().map(|c| c["key"].as_str().unwrap()).collect();
     assert_eq!(
         keys,
-        ["python", "git", "postgresql", "odoo_source", "chrome", "ai"]
+        [
+            "postgresql",
+            "python",
+            "git",
+            "pdf",
+            "chrome",
+            "odoo_source",
+            "ai"
+        ]
     );
-    assert!(checks.iter().all(|c| c["status"] == "ok"), "{report}");
+    let not_ok: Vec<_> = checks.iter().filter(|c| c["status"] != "ok").collect();
+    // No Odoo source is downloaded in the harness: only a warning.
+    assert_eq!(not_ok.len(), 1, "{report}");
+    assert_eq!(not_ok[0]["key"], "odoo_source");
 }
 
 #[test]
@@ -588,7 +566,7 @@ fn choosing_a_locked_model_explains_how_to_unlock_it() {
     let err = h
         .call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi", "model": "claude-sonnet-4-6"}),
+            json!({"sessionId": id, "text": "hi", "model": "claude-sonnet-4-6"}),
         )
         .unwrap_err();
     assert!(err.contains("Antigravity"), "{err}");
@@ -635,7 +613,7 @@ fn a_message_can_carry_an_effort_level() {
     let events = h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Spec it", "model": "opus", "effort": "high"}),
+            json!({"sessionId": id, "text": "Spec it", "model": "opus", "effort": "high"}),
         )
         .unwrap();
     });
@@ -649,7 +627,7 @@ fn with_only_antigravity_installed_a_gemini_message_works() {
     let events = h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x", "model": "gemini-3.8-flash-low"}),
+            json!({"sessionId": id, "text": "x", "model": "gemini-3.8-flash-low"}),
         )
         .unwrap();
     });
@@ -657,9 +635,7 @@ fn with_only_antigravity_installed_a_gemini_message_works() {
         events.last().unwrap()["event"],
         json!({"kind": "finished", "is_error": false, "message": null})
     );
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(
         data["meta"]["provider"], "antigravity",
         "the session is now Antigravity's"
@@ -674,14 +650,14 @@ fn a_started_session_keeps_its_provider() {
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x", "model": "sonnet"}),
+            json!({"sessionId": id, "text": "x", "model": "sonnet"}),
         )
         .unwrap();
     });
     let err = h
         .call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "y", "model": "gemini-3.8-flash-low"}),
+            json!({"sessionId": id, "text": "y", "model": "gemini-3.8-flash-low"}),
         )
         .unwrap_err();
     assert!(err.contains("This session uses Claude"), "{err}");
@@ -704,7 +680,7 @@ fn databases_are_listed_and_a_session_keeps_its_choice() {
     let id = h.new_session();
     h.call(
         "set_session_database",
-        json!({"project": "Acme", "sessionId": id, "database": "specs_19_0_sale_demo"}),
+        json!({"sessionId": id, "database": "specs_19_0_sale_demo"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -714,7 +690,7 @@ fn databases_are_listed_and_a_session_keeps_its_choice() {
     );
     h.call(
         "set_session_database",
-        json!({"project": "Acme", "sessionId": id, "database": null}),
+        json!({"sessionId": id, "database": null}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -895,7 +871,7 @@ fn a_session_keeps_its_hosting_and_new_ones_follow_the_client() {
     let id = h.new_session();
     h.call(
         "set_session_hosting",
-        json!({"project": "Acme", "sessionId": id, "hosting": "online"}),
+        json!({"sessionId": id, "hosting": "online"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -910,10 +886,10 @@ fn a_session_keeps_its_hosting_and_new_ones_follow_the_client() {
     let err = h
         .call(
             "set_session_hosting",
-            json!({"project": "Acme", "sessionId": id, "hosting": "cloud"}),
+            json!({"sessionId": id, "hosting": "cloud"}),
         )
         .unwrap_err();
-    assert!(err.contains("Unknown hosting"), "{err}");
+    assert!(err.contains("cloud"), "{err}");
 }
 
 #[test]
@@ -922,7 +898,7 @@ fn a_session_keeps_its_odoo_version() {
     let id = h.new_session();
     h.call(
         "set_session_version",
-        json!({"project": "Acme", "sessionId": id, "version": "saas-19.2"}),
+        json!({"sessionId": id, "version": "saas-19.2"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -930,7 +906,7 @@ fn a_session_keeps_its_odoo_version() {
     assert!(h
         .call(
             "set_session_version",
-            json!({"project": "Acme", "sessionId": id, "version": "latest"}),
+            json!({"sessionId": id, "version": "latest"}),
         )
         .unwrap_err()
         .contains("is not an Odoo version"));
@@ -980,11 +956,8 @@ fn messages_reuse_a_recent_check_of_the_assistants() {
     let id = h.new_session();
     let send = |text: &str| {
         h.events_until_finished(|| {
-            h.call(
-                "send_message",
-                json!({"project": "Acme", "sessionId": id, "text": text}),
-            )
-            .unwrap();
+            h.call("send_message", json!({"sessionId": id, "text": text}))
+                .unwrap();
         });
     };
     send("first");
@@ -999,24 +972,37 @@ fn messages_reuse_a_recent_check_of_the_assistants() {
 }
 
 #[test]
+fn a_refused_message_does_not_check_the_assistants_again() {
+    let h = harness(true);
+    let id = h.new_session();
+    h.events_until_finished(|| {
+        h.call("send_message", json!({"sessionId": id, "text": "first"}))
+            .unwrap();
+    });
+    let before = h.assistant_checks.load(std::sync::atomic::Ordering::SeqCst);
+    let refused = h
+        .call("send_message", json!({"sessionId": id, "text": "  "}))
+        .unwrap_err();
+    assert_eq!(refused, "The message is empty.");
+    assert_eq!(
+        h.assistant_checks.load(std::sync::atomic::Ordering::SeqCst),
+        before
+    );
+}
+
+#[test]
 fn logging_in_meanwhile_is_seen_at_once() {
     let h = harness(false);
     let id = h.new_session();
     let refused = h
-        .call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi"}),
-        )
+        .call("send_message", json!({"sessionId": id, "text": "hi"}))
         .unwrap_err();
     assert!(refused.contains("not"), "{refused}");
     // The person logs in, in the terminal the app opened.
     h.assistants.lock().unwrap()[0] = status(Provider::Claude, Some(fake_claude()), true);
     let events = h.events_until_finished(|| {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi"}),
-        )
-        .unwrap();
+        h.call("send_message", json!({"sessionId": id, "text": "hi"}))
+            .unwrap();
     });
     assert_eq!(events.last().unwrap()["event"]["kind"], "finished");
 }
@@ -1030,26 +1016,21 @@ fn an_attached_report_is_mentioned_to_the_assistant_and_any_file_is_taken() {
     let notes = h.root.join("notes.txt");
     fs::write(&notes, "Mail anna@client.com about approvals").unwrap();
     let attached = h
-        .call(
-            "attach_file",
-            json!({"project": "Acme", "sessionId": id, "path": notes}),
-        )
+        .call("attach_file", json!({"sessionId": id, "path": notes}))
         .unwrap();
-    assert_eq!(attached["textFile"], "attachments/notes.txt");
+    assert_eq!(attached["storedFile"], "attachments/notes.txt");
 
-    let attachment = json!({"name": "quotation.pdf", "textFile": "attachments/quotation.md",
+    let attachment = json!({"name": "quotation.pdf", "storedFile": "attachments/quotation.md",
         "layoutImage": "attachments/quotation-layout.png", "pages": 2, "removed": 3, "scanned": false});
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Map this report",
+            json!({"sessionId": id, "text": "Map this report",
                    "attachments": [attachment]}),
         )
         .unwrap();
     });
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     let sent = data["transcript"][0]["text"].as_str().unwrap();
     assert!(sent.starts_with("Map this report"), "{sent}");
     assert!(sent.contains("attachments/quotation.md"), "{sent}");
@@ -1182,7 +1163,7 @@ fn sessions_are_found_by_what_was_said_in_them() {
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Show the incoterm on the quotation"}),
+            json!({"sessionId": id, "text": "Show the incoterm on the quotation"}),
         )
         .unwrap();
     });

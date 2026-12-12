@@ -89,33 +89,12 @@ pub struct VersionInfo {
     pub python_ready: bool,
 }
 
-/// A database's version from its `base` module ("19.0.1.3" -> "19.0",
-/// "saas~19.2.1.3" -> "saas-19.2"), as odev reads it.
-pub fn version_from_latest(latest: &str) -> Option<String> {
-    let latest = latest.trim().replace("saas~", "saas-");
-    let mut parts = latest.split('.');
-    let (major, minor) = (parts.next()?, parts.next()?);
-    let numeric = major.trim_start_matches("saas-");
-    (!numeric.is_empty()
-        && numeric.chars().all(|c| c.is_ascii_digit())
-        && !minor.is_empty()
-        && minor.chars().all(|c| c.is_ascii_digit()))
-    .then(|| format!("{major}.{minor}"))
-}
-
-/// Sort key of a branch: "saas-19.2" -> (19, 2), "19.0" -> (19, 0).
-fn version_key(branch: &str) -> Option<(u32, u32)> {
-    let (major, minor) = branch.trim_start_matches("saas-").split_once('.')?;
-    let key = (major.parse().ok()?, minor.parse().ok()?);
-    let stable = !branch.starts_with("saas-") && key.1 == 0;
-    let saas = branch.starts_with("saas-") && key.1 > 0;
-    (stable || saas).then_some(key)
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+/// A branch Odoo publishes ("19.0", "saas-19.2"), for sorting newest first.
+fn release_branch(branch: &str) -> Option<OdooVersion> {
+    branch
+        .parse::<OdooVersion>()
+        .ok()
+        .filter(|v| v.is_release_branch())
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -140,19 +119,31 @@ fn is_link(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// No access to the repository: GitHub refused the key, or the account cannot read it.
+/// No access to the repository: GitHub refused the key, or the account cannot read
+/// it. Matches what ssh and git print, never a local failure (a missing `ssh`, a
+/// folder that cannot be written) that happens to say "not found" or "denied".
 fn refused(log: &str) -> bool {
-    let lower = log.to_lowercase();
     [
-        "permission denied",
-        "could not read from remote",
-        "repository not found",
-        "not found",
-        "authentication failed",
+        "Permission denied (publickey",
+        "Could not read from remote repository",
+        "Repository not found",
+        "Authentication failed for",
     ]
     .iter()
-    .any(|m| lower.contains(m))
+    .any(|m| log.contains(m))
 }
+
+/// GitHub did not answer within the network time limit.
+#[derive(Debug)]
+struct GithubTimeout(Duration);
+
+impl std::fmt::Display for GithubTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GitHub did not answer within {} s.", self.0.as_secs())
+    }
+}
+
+impl std::error::Error for GithubTimeout {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +152,35 @@ fn refused(log: &str) -> bool {
 pub enum Edition {
     Community,
     Enterprise,
+}
+
+impl Edition {
+    pub const ALL: [Edition; 2] = [Edition::Community, Edition::Enterprise];
+
+    /// The edition's folder in a version folder, the downloads and the repositories.
+    pub fn dir_name(self) -> &'static str {
+        match self {
+            Edition::Community => "odoo",
+            Edition::Enterprise => "enterprise",
+        }
+    }
+
+    /// Whether `dir` holds this edition's source.
+    pub fn is_source(self, dir: &Path) -> bool {
+        match self {
+            Edition::Community => dir.join("odoo-bin").is_file(),
+            Edition::Enterprise => dir.join("web_enterprise").is_dir(),
+        }
+    }
+
+    /// The file recording the edition's last update. Fixed on disk: existing
+    /// downloads are found by it, whatever the variant is called.
+    fn stamp_name(self) -> &'static str {
+        match self {
+            Edition::Community => ".updated-community",
+            Edition::Enterprise => ".updated-enterprise",
+        }
+    }
 }
 
 /// Whether a version's source is there.
@@ -220,20 +240,15 @@ fn clone_percent(line: &str) -> Option<u8> {
 impl Runtime {
     /// Where a version's edition lives: `sources/<version>/odoo` or `/enterprise`.
     pub fn source_path(&self, version: &str, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.root.join("sources").join(version).join(name)
+        self.root
+            .join("sources")
+            .join(version)
+            .join(edition.dir_name())
     }
 
     pub fn source_state(&self, version: &str, edition: Edition) -> SourceState {
         let path = self.source_path(version, edition);
-        let complete = match edition {
-            Edition::Community => path.join("odoo-bin").is_file(),
-            Edition::Enterprise => path.join("web_enterprise").is_dir(),
-        };
-        if !complete {
+        if !edition.is_source(&path) {
             return SourceState::Missing;
         }
         SourceState::Ready {
@@ -245,15 +260,18 @@ impl Runtime {
     /// A version's size, measured again at most every 10 minutes or after it changed.
     fn remembered_size(&self, version: &str, measure: impl FnOnce() -> u64) -> u64 {
         const FRESH: Duration = Duration::from_secs(600);
-        let mut sizes = self.sizes.lock().unwrap();
-        match sizes.get(version) {
-            Some((size, at)) if at.elapsed() < FRESH => *size,
-            _ => {
-                let size = measure();
-                sizes.insert(version.to_string(), (size, Instant::now()));
-                size
+        if let Some((size, at)) = self.sizes.lock().unwrap().get(version) {
+            if at.elapsed() < FRESH {
+                return *size;
             }
         }
+        // Measuring walks gigabytes: other threads must not wait for it.
+        let size = measure();
+        self.sizes
+            .lock()
+            .unwrap()
+            .insert(version.to_string(), (size, Instant::now()));
+        size
     }
 
     /// Forget a version's size: its files changed.
@@ -272,19 +290,14 @@ impl Runtime {
 
     /// Where a download of this edition goes: `<downloads>/<version>/odoo|enterprise`.
     fn download_path(&self, version: &str, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.downloads_dir.join(version).join(name)
+        self.downloads_dir.join(version).join(edition.dir_name())
     }
 
     fn repo_dir(&self, edition: Edition) -> PathBuf {
-        let name = match edition {
-            Edition::Community => "odoo",
-            Edition::Enterprise => "enterprise",
-        };
-        self.root.join("sources").join("repos").join(name)
+        self.root
+            .join("sources")
+            .join("repos")
+            .join(edition.dir_name())
     }
 
     fn git_url(&self, edition: Edition) -> &str {
@@ -298,10 +311,11 @@ impl Runtime {
         self.root
             .join("sources")
             .join(version)
-            .join(format!(".updated-{edition:?}").to_lowercase())
+            .join(edition.stamp_name())
     }
 
-    /// Run git with progress on stderr; returns its output, or `NoAccess`.
+    /// Run git, reporting its progress from stderr; fails with `NoAccess` when GitHub
+    /// refuses the key.
     fn git_with_progress(
         &self,
         args: &[&str],
@@ -397,10 +411,7 @@ impl Runtime {
             if started.elapsed() > self.network_timeout {
                 let _ = child.kill();
                 let _ = child.wait();
-                bail!(
-                    "GitHub did not answer within {} s.",
-                    self.network_timeout.as_secs()
-                );
+                return Err(GithubTimeout(self.network_timeout).into());
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -496,22 +507,22 @@ impl Runtime {
         let out = self
             .git_timed(&["ls-remote", "--heads", self.git_url(Edition::Community)])
             .context("Could not get the list of Odoo versions from GitHub.")?;
-        let mut versions: Vec<(String, (u32, u32))> = out
+        let mut versions: Vec<OdooVersion> = out
             .lines()
             .filter_map(|l| l.split_whitespace().nth(1)?.strip_prefix("refs/heads/"))
-            .filter_map(|b| Some((b.to_string(), version_key(b)?)))
-            .filter(|(_, k)| k.0 >= OLDEST_MAJOR)
+            .filter_map(release_branch)
+            .filter(|v| v.major() >= OLDEST_MAJOR)
             .collect();
-        versions.sort_by_key(|v| std::cmp::Reverse(v.1));
+        versions.sort_by_key(|v| std::cmp::Reverse(*v));
         versions.dedup();
-        Ok(versions.into_iter().map(|(v, _)| v).collect())
+        Ok(versions.iter().map(ToString::to_string).collect())
     }
 
     /// The version Odoo Online runs: the newest SaaS release.
     pub fn latest_saas(&self) -> Result<String> {
         self.available_versions()?
             .into_iter()
-            .find(|v| v.starts_with("saas-"))
+            .find(|v| v.parse::<OdooVersion>().is_ok_and(OdooVersion::is_saas))
             .context("Odoo publishes no SaaS version right now.")
     }
 
@@ -520,9 +531,7 @@ impl Runtime {
         let check =
             |edition| self.git_timed(&["ls-remote", "--heads", self.git_url(edition), "HEAD"]);
         let community = check(Edition::Community);
-        let unreachable = community
-            .as_ref()
-            .is_err_and(|e| e.to_string().contains("did not answer"));
+        let unreachable = community.as_ref().is_err_and(|e| e.is::<GithubTimeout>());
         GithubAccess {
             community: community.is_ok(),
             // No need to wait twice for a GitHub that does not answer.
@@ -531,12 +540,18 @@ impl Runtime {
         }
     }
 
-    /// Whether an Odoo of this version is running right now.
+    /// Whether an Odoo of this version is running right now. An unreadable server
+    /// list counts as running: its sources must not change under a live server.
     fn version_running(&self, version: &str) -> bool {
-        let catalog = self.load_catalog_versions();
-        self.load_state().servers.keys().any(|db| {
-            catalog.get(db).cloned().unwrap_or_default() == version
-                && self.already_running(db).is_some()
+        let Ok(state) = self.load_state() else {
+            return true;
+        };
+        let catalog = self.load_catalog();
+        state.servers.iter().any(|(db, entry)| {
+            let db_version = catalog
+                .get(db)
+                .map_or_else(|| DbName::parse(db).version, |info| info.version.clone());
+            db_version == version && is_alive(entry.pid) && answers(entry.port)
         })
     }
 
@@ -549,7 +564,7 @@ impl Runtime {
             return Ok(false);
         }
         let mut updated = false;
-        for edition in [Edition::Community, Edition::Enterprise] {
+        for edition in Edition::ALL {
             if self.source_state(version, edition) != (SourceState::Ready { linked: false }) {
                 continue;
             }
@@ -585,9 +600,9 @@ impl Runtime {
     /// The Odoo source in a folder someone picked: an odev-style folder holding `odoo`
     /// (and `enterprise`), or the `odoo` checkout itself (Enterprise next to it).
     pub fn source_at(&self, dir: &Path) -> Option<FoundSource> {
-        let (community, enterprise) = if dir.join("odoo/odoo-bin").is_file() {
+        let (community, enterprise) = if Edition::Community.is_source(&dir.join("odoo")) {
             (dir.join("odoo"), dir.join("enterprise"))
-        } else if dir.join("odoo-bin").is_file() {
+        } else if Edition::Community.is_source(dir) {
             (dir.to_path_buf(), dir.parent()?.join("enterprise"))
         } else {
             return None;
@@ -597,9 +612,8 @@ impl Runtime {
         Some(FoundSource {
             version,
             community,
-            enterprise: enterprise
-                .join("web_enterprise")
-                .is_dir()
+            enterprise: Edition::Enterprise
+                .is_source(&enterprise)
                 .then_some(enterprise),
         })
     }
@@ -616,15 +630,14 @@ impl Runtime {
             dirs.sort();
             for dir in dirs {
                 // Only odev-style folders (holding an `odoo` checkout) count here.
-                let Some(source) = dir
-                    .join("odoo/odoo-bin")
-                    .is_file()
+                let Some(source) = Edition::Community
+                    .is_source(&dir.join("odoo"))
                     .then(|| self.source_at(&dir))
                     .flatten()
                 else {
                     continue;
                 };
-                if version_key(&source.version).is_none_or(|k| k.0 < OLDEST_MAJOR)
+                if release_branch(&source.version).is_none_or(|v| v.major() < OLDEST_MAJOR)
                     || found.iter().any(|f| f.version == source.version)
                 {
                     continue;
@@ -632,7 +645,7 @@ impl Runtime {
                 found.push(source);
             }
         }
-        found.sort_by_key(|f| std::cmp::Reverse(version_key(&f.version)));
+        found.sort_by_key(|f| std::cmp::Reverse(release_branch(&f.version)));
         found
     }
 
@@ -671,7 +684,7 @@ impl Runtime {
                 validate_version(&version).ok().map(|_| version)
             })
             .flat_map(|version| {
-                [Edition::Community, Edition::Enterprise]
+                Edition::ALL
                     .into_iter()
                     .map(move |edition| (version.clone(), edition))
             })
@@ -794,7 +807,7 @@ impl Runtime {
                 let enterprise = self.source_state(&version, Edition::Enterprise);
                 (community != SourceState::Missing || enterprise != SourceState::Missing).then(
                     || {
-                        let updated = [Edition::Community, Edition::Enterprise]
+                        let updated = Edition::ALL
                             .iter()
                             .filter_map(|ed| fs::read_to_string(self.stamp(&version, *ed)).ok())
                             .filter_map(|t| t.trim().parse().ok())
@@ -828,7 +841,7 @@ impl Runtime {
                 )
             })
             .collect();
-        list.sort_by_key(|v| std::cmp::Reverse(version_key(&v.version)));
+        list.sort_by_key(|v| std::cmp::Reverse(release_branch(&v.version)));
         list
     }
 
@@ -840,7 +853,7 @@ impl Runtime {
             !self.version_running(version),
             "Odoo {version} is running: stop its databases first."
         );
-        for edition in [Edition::Community, Edition::Enterprise] {
+        for edition in Edition::ALL {
             let path = self.source_path(version, edition);
             let downloaded = self.stamp(version, edition).exists();
             if is_link(&path) && downloaded {
@@ -889,7 +902,7 @@ impl Runtime {
             Edition::Community => {
                 let release = fs::read_to_string(folder.join("odoo/release.py")).ok();
                 ensure!(
-                    folder.join("odoo-bin").is_file() && release.is_some(),
+                    edition.is_source(folder) && release.is_some(),
                     "{} is not an Odoo source folder (it has no odoo-bin).",
                     folder.display()
                 );
@@ -902,7 +915,7 @@ impl Runtime {
                 );
             }
             Edition::Enterprise => ensure!(
-                folder.join("web_enterprise").is_dir(),
+                edition.is_source(folder),
                 "{} is not an Odoo Enterprise folder (it has no web_enterprise).",
                 folder.display()
             ),
@@ -924,6 +937,32 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_stamps_keep_their_file_names() {
+        // Existing downloads are recognised by these names: they must never change.
+        assert_eq!(Edition::Community.stamp_name(), ".updated-community");
+        assert_eq!(Edition::Enterprise.stamp_name(), ".updated-enterprise");
+    }
+
+    #[test]
+    fn only_git_refusals_count_as_no_access() {
+        for log in [
+            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            "ERROR: Repository not found.\nfatal: Could not read from remote repository.",
+            "remote: Repository not found.\nfatal: Authentication failed for 'https://github.com/odoo/enterprise.git/'",
+        ] {
+            assert!(refused(log), "{log}");
+        }
+        for log in [
+            "fatal: couldn't find remote ref refs/heads/16.5",
+            "ssh: Could not resolve hostname github.com: Name or service not known",
+            "sh: 1: ssh: not found\nfatal: unable to fork",
+            "fatal: could not create leading directories of '/x/odoo': Permission denied",
+        ] {
+            assert!(!refused(log), "{log}");
+        }
+    }
 
     #[test]
     fn progress_covers_receiving_then_resolving() {
