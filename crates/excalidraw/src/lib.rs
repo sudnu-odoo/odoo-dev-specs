@@ -234,7 +234,9 @@ impl Scene {
         Ok(id)
     }
 
-    /// Free text (titles, notes); `color` makes it e.g. a red annotation. Returns the text id.
+    /// Free text (titles, notes); `color` makes it e.g. a red annotation. A text that
+    /// would cover another free text is moved down below it, keeping its x. Returns
+    /// the text id.
     pub fn add_text(
         &mut self,
         content: &str,
@@ -531,7 +533,6 @@ impl Scene {
             .map(String::from)
     }
 
-    /// Width and height of a live element.
     pub fn size_of(&self, id: &str) -> Option<(f64, f64)> {
         self.find_live(id).map(|e| {
             let r = Rect::of(e);
@@ -688,7 +689,6 @@ impl Scene {
             .collect()
     }
 
-    /// Whether a live element is a text.
     pub fn is_text(&self, id: &str) -> bool {
         self.find_live(id).is_some_and(|e| e["type"] == "text")
     }
