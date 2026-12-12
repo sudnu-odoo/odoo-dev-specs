@@ -228,9 +228,10 @@ pub struct DiagramServer {
     lock: Arc<tokio::sync::Mutex<()>>,
     /// Parsed knowledge graphs: each is large and slow to read.
     graphs: Arc<graph::Cache>,
-    /// Builds of the spec in this turn: after the second, small issues are listed
-    /// without asking for another build (each one re-takes every screenshot).
-    builds: Arc<std::sync::atomic::AtomicUsize>,
+    /// The title of the last plan built and how many times in a row: from its
+    /// second build, small issues are listed without asking for another build
+    /// (each one re-takes every screenshot). Another plan starts again at one.
+    builds: Arc<std::sync::Mutex<(String, usize)>>,
     /// Local Odoo for screenshots; `None` when screenshots are not enabled.
     runtime: Option<Arc<Runtime>>,
     /// Create screenshot databases with Odoo demo data (realistic records).
@@ -631,10 +632,16 @@ impl DiagramServer {
         prepare: Option<&browser::Prepare>,
     ) -> Result<(String, Vec<(String, Shot, Vec<Element>)>)> {
         ensure!(!pages.is_empty(), "Give at least one page.");
-        let files: Vec<String> = pages
-            .iter()
-            .map(|page| file_stem(&page.name))
-            .collect::<Result<_>>()?;
+        let mut files: Vec<String> = Vec::new();
+        for page in pages {
+            let stem = file_stem(&page.name)?;
+            ensure!(
+                !files.contains(&stem),
+                "Screen names \"{}\" and another one give the same file name: rename one.",
+                page.name
+            );
+            files.push(stem);
+        }
         let (running, version, chosen) = self.odoo(version, modules).await?;
 
         tokio::fs::create_dir_all(self.session_dir.join("screenshots")).await?;
@@ -703,16 +710,6 @@ impl DiagramServer {
         plan::auto_prototype(&mut p);
         plan::validate(&p)?;
         let screens = plan::screens(&p);
-        let mut stems = Vec::new();
-        for s in &screens {
-            let stem = file_stem(&s.name)?;
-            ensure!(
-                !stems.contains(&stem),
-                "Screen names \"{}\" and another one give the same file name: rename one.",
-                s.name
-            );
-            stems.push(stem);
-        }
         let pages: Vec<PageShot> = screens
             .iter()
             .map(|s| PageShot {
@@ -769,6 +766,7 @@ impl DiagramServer {
                 );
             }
         }
+        let title = p.title.clone();
         let (report, shots) = self
             .locked(move |this| {
                 let mut scene = this.load()?;
@@ -790,10 +788,14 @@ impl DiagramServer {
         if !database.is_empty() {
             answer.push_str(&format!(" Screens from {database}."));
         }
-        let builds = self
-            .builds
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            + 1;
+        let builds = {
+            let mut last = self.builds.lock().unwrap();
+            if last.0 != title {
+                *last = (title, 0);
+            }
+            last.1 += 1;
+            last.1
+        };
         if report.warnings.is_empty() {
             answer.push_str(" Nothing overlaps and every note found its target.");
         } else if builds >= 2 {

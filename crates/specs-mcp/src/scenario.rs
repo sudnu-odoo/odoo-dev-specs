@@ -180,6 +180,17 @@ pub fn open_form_script(model: &str) -> String {
     )
 }
 
+/// What the undo script's answer says was left in the database, if anything.
+pub fn leftover(answer: &str, model: &str) -> Option<String> {
+    match serde_json::from_str::<Vec<String>>(answer) {
+        Ok(kept) if kept.is_empty() => None,
+        Ok(kept) => Some(kept.join("; ")),
+        Err(_) => Some(format!(
+            "a copy of {model} made for the screen may still be on the local demo database"
+        )),
+    }
+}
+
 /// Script removing the copy a scenario made (cancelling it first when needed).
 /// Answers "[]" when done, else what could not be removed.
 pub fn undo_script(model: &str, answer: &str) -> String {
@@ -223,6 +234,18 @@ const RPC: &str = "const rpc = async (model, method, args, kwargs = {}) => {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_the_undo_could_not_remove_is_reported() {
+        assert_eq!(leftover("[]", "sale.order"), None);
+        let kept = r#"["kept a copy of sale.order 7 on the local demo database"]"#;
+        assert_eq!(
+            leftover(kept, "sale.order").as_deref(),
+            Some("kept a copy of sale.order 7 on the local demo database")
+        );
+        // No answer at all (Chrome gone, the undo timed out): say it may be left.
+        assert!(leftover("", "sale.order").unwrap().contains("sale.order"));
+    }
 
     fn scenario(v: Value) -> Scenario {
         serde_json::from_value(v).unwrap()

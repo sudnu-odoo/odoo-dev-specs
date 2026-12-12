@@ -4,10 +4,13 @@
 //! read in one step instead of many searches through the source.
 
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+
+use odoo_runtime::process::run_with_timeout;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
@@ -21,26 +24,39 @@ pub fn path_for(source_dir: &Path) -> PathBuf {
     source_dir.join("graph.json")
 }
 
-/// The graph of these source folders, built first when missing.
+/// The graph of these source folders, built first when missing and again when the
+/// folders or their git revisions changed (a source update, Enterprise arriving).
 pub fn ensure(source_dir: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
     let out = path_for(source_dir);
-    if out.is_file() {
+    let stamp = source_dir.join("graph.fingerprint");
+    if roots.is_empty() {
+        ensure!(
+            out.is_file(),
+            "The Odoo source of this version is not on this computer."
+        );
         return Ok(out);
     }
-    ensure!(
-        !roots.is_empty(),
-        "The Odoo source of this version is not on this computer."
-    );
-    let script = std::env::temp_dir().join(format!("odoo_graph_build_{}.py", std::process::id()));
-    std::fs::write(&script, BUILD)?;
-    let status = Command::new("python3")
-        .arg("-I")
-        .arg(&script)
+    let fingerprint = fingerprint(roots);
+    if out.is_file() && std::fs::read_to_string(&stamp).is_ok_and(|f| f == fingerprint) {
+        return Ok(out);
+    }
+    // The script goes on stdin: a shared temp file would be deleted under a
+    // concurrent build.
+    let mut child = Command::new("python3")
+        .args(["-I", "-"])
         .arg(&out)
         .args(roots)
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .context("python3 is needed to read the Odoo source.")?;
-    let _ = std::fs::remove_file(&script);
+    child
+        .stdin
+        .take()
+        .context("python3 took no input")?
+        .write_all(BUILD.as_bytes())?;
+    let status = child.wait_with_output()?;
     if !status.status.success() {
         bail!(
             "Could not read the Odoo source: {}",
@@ -50,7 +66,30 @@ pub fn ensure(source_dir: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
                 .unwrap_or("")
         );
     }
+    std::fs::write(&stamp, fingerprint)?;
     Ok(out)
+}
+
+/// The source folders and the git revision each is at.
+fn fingerprint(roots: &[PathBuf]) -> String {
+    roots
+        .iter()
+        .map(|root| {
+            let revision = run_with_timeout(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(root)
+                    .args(["rev-parse", "HEAD"]),
+                Duration::from_secs(10),
+            )
+            .ok()
+            .flatten()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+            format!("{}\t{revision}\n", root.display())
+        })
+        .collect()
 }
 
 /// Parsed graphs by file, read again when the file changed (it was rebuilt).

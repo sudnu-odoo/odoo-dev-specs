@@ -1,6 +1,7 @@
 """Build the Odoo knowledge graph of one source tree (one Odoo version).
 
-usage: python3 -I graph_build.py OUT.json SOURCE_DIR [SOURCE_DIR ...]
+usage: python3 -I - OUT.json SOURCE_DIR [SOURCE_DIR ...] < graph_build.py
+   or: python3 -I graph_build.py OUT.json SOURCE_DIR [SOURCE_DIR ...]
 
 Reads every module (a folder with __manifest__.py): Python models (fields, methods,
 inheritance) with Python's own parser, and XML views (fields and buttons each view
@@ -163,7 +164,7 @@ def main():
         known.update(m["fields"])
         known.update(m["methods"])
     uses = {k: sorted(v)[:MAX_USES] for k, v in refs.items() if k in known}
-    tmp = out + ".tmp"
+    tmp = f"{out}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump({"models": graph, "uses": uses}, fh, separators=(",", ":"))
     os.replace(tmp, out)

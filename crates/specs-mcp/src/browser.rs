@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 const RENDER_TIMEOUT: Duration = Duration::from_secs(45);
 /// Longest time for one page from opening it to its PNG; more means it is stuck.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(90);
+/// Removing a scenario's copy after a page that hung must not hang too.
+const UNDO_TIMEOUT: Duration = Duration::from_secs(30);
 /// Extra time for animations and late images once Odoo looks ready.
 const SETTLE: Duration = Duration::from_millis(600);
 /// Submits Odoo's login form as admin when the page shows one; returns whether it did.
@@ -310,18 +312,116 @@ async fn capture_each(
 ) -> Result<Vec<Vec<Element>>> {
     let mut maps = Vec::with_capacity(shots.len());
     for shot in shots {
-        let map = tokio::time::timeout(PAGE_TIMEOUT, capture_one(tab, base_url, shot, pages))
+        let too_slow = || {
+            anyhow!(
+                "{} did not finish loading within {} s: leave it out or try another page.",
+                shot.page,
+                PAGE_TIMEOUT.as_secs()
+            )
+        };
+        let staged = tokio::time::timeout(PAGE_TIMEOUT, stage(tab, shot, pages))
             .await
-            .map_err(|_| {
-                anyhow!(
-                    "{} did not finish loading within {} s: leave it out or try another page.",
-                    shot.page,
-                    PAGE_TIMEOUT.as_secs()
-                )
-            })??;
+            .map_err(|_| too_slow())??;
+        let capture = async {
+            tokio::time::timeout(PAGE_TIMEOUT, capture_one(tab, base_url, shot, &staged))
+                .await
+                .map_err(|_| too_slow())?
+        };
+        let undo = async {
+            let (Some(answer), Some(sc)) = (&staged.made, &shot.scenario) else {
+                return None;
+            };
+            let script = crate::scenario::undo_script(&sc.model, answer);
+            let said: String = tokio::time::timeout(UNDO_TIMEOUT, evaluate_settled(tab, &script))
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .and_then(|r| r.into_value().ok())
+                .unwrap_or_default();
+            crate::scenario::leftover(&said, &sc.model)
+        };
+        let (map, leftover) = undo_after(capture, undo).await;
+        let mut map = map.map_err(|e| match &leftover {
+            Some(left) => e.context(left.clone()),
+            None => e,
+        })?;
+        if let Some(text) = leftover {
+            map.push(warning(text));
+        }
         maps.push(map);
     }
     Ok(maps)
+}
+
+/// Run `capture`, then `undo` whatever its outcome: a scenario's record copy must
+/// not stay in the database because the page failed or timed out.
+async fn undo_after<T, U>(
+    capture: impl std::future::Future<Output = Result<T>>,
+    undo: impl std::future::Future<Output = U>,
+) -> (Result<T>, U) {
+    let result = capture.await;
+    (result, undo.await)
+}
+
+fn warning(text: String) -> Element {
+    Element {
+        kind: "warning".into(),
+        name: String::new(),
+        text,
+        x: 0.0,
+        y: 0.0,
+        w: 0.0,
+        h: 0.0,
+    }
+}
+
+/// The page to open for a shot, once its scenario (if any) made its record copy.
+struct Staged {
+    page: String,
+    /// The scenario script's answer, naming the copy to remove afterwards.
+    made: Option<String>,
+    problem: Option<String>,
+}
+
+async fn stage(
+    tab: &Page,
+    shot: &Shot,
+    pages: &std::collections::HashMap<String, String>,
+) -> Result<Staged> {
+    let mut page = match pages.get(&shot.page) {
+        Some(real) => real.clone(),
+        None if shot.page.starts_with("model:") => {
+            bail!("{} is not one of the prototype's new models.", shot.page)
+        }
+        None => shot.page.clone(),
+    };
+    let mut made = None;
+    let mut problem = None;
+    if let Some(setup) = shot.scenario.as_ref().and_then(|s| s.setup.as_deref()) {
+        let answer: String = evaluate_settled(tab, setup)
+            .await
+            .context("Could not prepare the record for this screen.")?
+            .into_value()
+            .unwrap_or_default();
+        let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
+        // A scenario that cannot run does not stop the spec: the screen is taken as
+        // it is, and the answer says why.
+        if let Some(error) = parsed["error"].as_str() {
+            problem = Some(format!(
+                "{}: shown as it is, the scenario could not run ({error}). Pick a record in a state that allows it, or leave the scenario out.",
+                shot.page
+            ));
+        }
+        if let Some(copy) = parsed["page"].as_str() {
+            page = copy.to_string();
+        }
+        made = Some(answer);
+    }
+    Ok(Staged {
+        page,
+        made,
+        problem,
+    })
 }
 
 /// Open one page, wait for it, save its PNG and map what is on it.
@@ -329,16 +429,9 @@ async fn capture_one(
     tab: &Page,
     base_url: &str,
     shot: &Shot,
-    pages: &std::collections::HashMap<String, String>,
+    staged: &Staged,
 ) -> Result<Vec<Element>> {
     {
-        let page = match pages.get(&shot.page) {
-            Some(real) => real.as_str(),
-            None if shot.page.starts_with("model:") => {
-                bail!("{} is not one of the prototype's new models.", shot.page)
-            }
-            None => shot.page.as_str(),
-        };
         tab.execute(SetDeviceMetricsOverrideParams::new(
             shot.viewport.width,
             shot.viewport.height,
@@ -347,29 +440,8 @@ async fn capture_one(
         ))
         .await
         .context("Could not size the browser window.")?;
-        let mut page = page.to_string();
-        let mut made = None;
-        let mut problem: Option<String> = None;
-        if let Some(setup) = shot.scenario.as_ref().and_then(|s| s.setup.as_deref()) {
-            let answer: String = evaluate_settled(tab, setup)
-                .await
-                .context("Could not prepare the record for this screen.")?
-                .into_value()
-                .unwrap_or_default();
-            let parsed: serde_json::Value = serde_json::from_str(&answer).unwrap_or_default();
-            // A scenario that cannot run does not stop the spec: the screen is taken as
-            // it is, and the answer says why.
-            if let Some(error) = parsed["error"].as_str() {
-                problem = Some(format!(
-                    "{}: shown as it is, the scenario could not run ({error}). Pick a record in a state that allows it, or leave the scenario out.",
-                    shot.page
-                ));
-            }
-            if let Some(copy) = parsed["page"].as_str() {
-                page = copy.to_string();
-            }
-            made = Some(answer);
-        }
+        let page = &staged.page;
+        let mut problem = staged.problem.clone();
         // A page with a #part (Settings of one app) on the page already open would be
         // a jump inside it, which never "loads": start from a blank page.
         if page.contains('#') {
@@ -470,19 +542,8 @@ async fn capture_one(
             tokio::time::sleep(Duration::from_millis(700)).await;
             wait_until_drawn(tab).await;
         }
-        if let (Some(answer), Some(sc)) = (made, &shot.scenario) {
-            let _ = evaluate_settled(tab, &crate::scenario::undo_script(&sc.model, &answer)).await;
-        }
         if let Some(text) = problem {
-            found.push(Element {
-                kind: "warning".into(),
-                name: String::new(),
-                text,
-                x: 0.0,
-                y: 0.0,
-                w: 0.0,
-                h: 0.0,
-            });
+            found.push(warning(text));
         }
         Ok(found)
     }
@@ -593,6 +654,23 @@ fn percent_encode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_undo_runs_after_a_failed_or_timed_out_capture() {
+        let failed = async { Err::<(), _>(anyhow!("page did not load")) };
+        let (result, undone) = undo_after(failed, async { true }).await;
+        assert!(result.is_err());
+        assert!(undone);
+
+        let slow = async {
+            tokio::time::timeout(Duration::from_millis(10), std::future::pending::<()>())
+                .await
+                .map_err(|_| anyhow!("too slow"))
+        };
+        let (result, undone) = undo_after(slow, async { true }).await;
+        assert!(result.is_err());
+        assert!(undone);
+    }
 
     fn at(y: f64, h: f64) -> Element {
         Element {
