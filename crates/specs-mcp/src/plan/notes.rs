@@ -1,6 +1,8 @@
 //! Notes around a screenshot: which side each goes, where a crowded one fits, and
 //! what a new field or button note says.
 
+use std::collections::HashMap;
+
 use excalidraw::{Color, Rect};
 
 use crate::browser::{Element, Kind};
@@ -31,19 +33,29 @@ pub(super) struct Placed {
     pub(super) spilled: bool,
 }
 
+/// A note to place: what it says, what it points at on the screenshot (in its
+/// pixels), whether that is outlined, its colour and the side asked for.
+pub(super) struct NoteRequest {
+    pub(super) text: String,
+    pub(super) area: Option<Rect>,
+    pub(super) outline: bool,
+    pub(super) color: Color,
+    pub(super) asked: Option<NoteSide>,
+}
+
 impl Placed {
     /// The side is the one nearest to what the note points at (or the one asked
     /// for): header buttons get their note above, list columns below, fields left or
     /// right, so arrows stay short and do not cross.
-    pub(super) fn new(
-        text: String,
-        area: Option<Rect>,
-        outline: bool,
-        color: Color,
-        asked: Option<NoteSide>,
-        pw: f64,
-        ph: f64,
-    ) -> Self {
+    /// `(pw, ph)` is the screenshot's size in its pixels.
+    pub(super) fn new(note: NoteRequest, (pw, ph): (f64, f64)) -> Self {
+        let NoteRequest {
+            text,
+            area,
+            outline,
+            color,
+            asked,
+        } = note;
         let side = match (asked, area) {
             (Some(NoteSide::Left), _) => Side::Left,
             (Some(NoteSide::Right), _) => Side::Right,
@@ -100,6 +112,27 @@ pub(super) fn dialog_around(map: &[crate::browser::Element], a: Rect) -> Option<
 /// How far (canvas units) a note above the screenshot may slide sideways from the
 /// button it points at before its arrow would cut across the screen.
 pub(super) const MAX_TOP_DRIFT: f64 = 400.0;
+
+/// Where each header note moved to a side column goes (by index in `notes`): the
+/// right-most button's note lowest, each one further left above it, so their arrows
+/// do not cross. `iy` is the screenshot's top on the canvas.
+pub(super) fn spilled_note_ys(notes: &[Placed], iy: f64, scale: f64) -> HashMap<usize, f64> {
+    let mut spill_y = HashMap::new();
+    let mut spilled: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].spilled).collect();
+    spilled.sort_by(|&a, &b| {
+        let cx = |i: usize| notes[i].center().map_or(0.0, |c| c.0);
+        cx(b).total_cmp(&cx(a))
+    });
+    let mut above = f64::INFINITY;
+    for i in spilled {
+        let n = &notes[i];
+        let want = n.area.map_or(iy, |a| iy + a.y * scale) - n.height - 8.0;
+        let y = want.min(above - n.height - 12.0);
+        above = y;
+        spill_y.insert(i, y);
+    }
+    spill_y
+}
 
 /// Many header buttons with notes do not fit in one row above the screenshot: the
 /// later ones would slide far from their button and their arrows cut across the

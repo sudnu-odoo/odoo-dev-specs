@@ -6,10 +6,12 @@ use anyhow::Result;
 use excalidraw::{Color, Placement, Rect, Scene, Target};
 
 use crate::anchors::{self, Anchor};
-use crate::browser::{Kind, ShotProblem};
+use crate::browser::{Element, Kind, ShotProblem};
 
+use super::links::{Lane, Margin};
 use super::notes::{
-    button_note, dialog_around, field_note, free_spot, spill_crowded_top_notes, Placed, Side,
+    button_note, dialog_around, field_note, free_spot, spill_crowded_top_notes, spilled_note_ys,
+    NoteRequest, Placed, Side,
 };
 use super::prepare::proto_name;
 use super::schema::{FieldPlace, NewField, Screen, Section, ShotData, SpecPlan};
@@ -116,8 +118,8 @@ pub(super) struct Hints {
     pub(super) left: HashMap<String, f64>,
     /// Screen name -> (side, y on the screenshot in canvas units from its top).
     pub(super) legs: HashMap<String, Vec<(Side, f64)>>,
-    /// Link index -> (down the left margin?, in an outer lane beyond the notes?).
-    pub(super) sides: HashMap<usize, (bool, bool)>,
+    /// Link index -> the margin and lane it runs down.
+    pub(super) sides: HashMap<usize, (Margin, Lane)>,
 }
 
 pub(super) struct Builder<'a> {
@@ -242,54 +244,14 @@ impl Builder<'_> {
         screen: &Screen,
         shot: &ShotData,
         x: f64,
-        mut y: f64,
+        y: f64,
         width: f64,
     ) -> Result<(f64, f64)> {
         let first = self.made.len();
         let (pw, ph) = excalidraw::png_size(&shot.png)?;
         let (pw, ph) = (f64::from(pw), f64::from(ph));
         let scale = width / pw;
-        // What each note says and points at, in screenshot pixels.
-        let mut notes: Vec<Placed> = Vec::new();
-        for f in &screen.new_fields {
-            let (text, area) = self.field_spot(screen, shot, f);
-            let color = self.next_color();
-            notes.push(Placed::new(text, area, true, color, None, pw, ph));
-        }
-        for nb in &screen.new_buttons {
-            let area = anchors::locate(&shot.map, &Anchor::Of(Kind::Button, nb.label.clone())).ok();
-            if area.is_none() {
-                self.missing.push(format!(
-                    "{}: the new button \"{}\" is not on the screenshot (check its `after` button and the screen's `model`).",
-                    screen.name, nb.label
-                ));
-            }
-            let text = button_note(nb);
-            let color = self.next_color();
-            notes.push(Placed::new(text, area, true, color, None, pw, ph));
-        }
-        for n in &screen.notes {
-            let area = match &n.anchor {
-                Some(anchor) => match anchors::locate(&shot.map, &anchor.as_str().into()) {
-                    Ok(a) => Some(a),
-                    Err(e) => {
-                        self.warnings.push(format!("{}: {e:#}", screen.name));
-                        None
-                    }
-                },
-                None => None,
-            };
-            let color = self.next_color();
-            notes.push(Placed::new(
-                n.lines.join("\n"),
-                area,
-                n.outline.unwrap_or(true),
-                color,
-                n.side,
-                pw,
-                ph,
-            ));
-        }
+        let mut notes = self.screen_notes(screen, shot, (pw, ph));
         spill_crowded_top_notes(&mut notes, scale);
         let on = |side: Side| notes.iter().filter(move |n| n.side == side);
         let own_left = on(Side::Left).map(|n| n.width).fold(0.0, f64::max);
@@ -302,20 +264,7 @@ impl Builder<'_> {
         } else {
             x
         };
-        if let Some(condition) = &screen.condition {
-            y = self.text(condition, ix, y, BODY, Some(Color::Yellow)) + 6.0;
-        }
-        if let Some(caption) = &screen.caption {
-            y = self.text(caption, ix, y, BODY, None) + 4.0;
-        }
-        if let Some(model) = &screen.model {
-            let label = self
-                .new_models
-                .get(model)
-                .cloned()
-                .unwrap_or_else(|| format!("Model: {model}"));
-            y = self.text(&label, ix, y, SMALL, Some(Color::Blue)) + 6.0;
-        }
+        let y = self.screen_heading(screen, ix, y);
         // Notes about the top of the screen (header buttons, status bar) sit in a row
         // above it, each over what it points at; the screenshot goes below them.
         let top_h = on(Side::Top).map(|n| n.height).fold(0.0, f64::max);
@@ -338,36 +287,27 @@ impl Builder<'_> {
         self.scene.set_source(&image, &shot.path)?;
         self.made.push(image.clone());
         self.images.insert(screen.name.clone(), image.clone());
+        let rect = self
+            .scene
+            .bounds(std::slice::from_ref(&image))
+            .expect("just added");
         let Rect {
             y: iy,
             w: iw,
             h: ih,
             ..
-        } = self
-            .scene
-            .bounds(std::slice::from_ref(&image))
-            .expect("just added");
+        } = rect;
+        let shown = Shown {
+            image,
+            rect,
+            map: &shot.map,
+        };
         // Where each note goes: rows above and below, columns left and right, each
         // in the order of what it points at so arrows do not cross.
         notes.sort_by(|a, b| a.order().total_cmp(&b.order()));
         let mut next_x = [x, x]; // [top row, bottom row]
         let mut free = [iy, iy]; // [right column, left column]
-                                 // Header notes moved to the right side: the right-most button's note lowest,
-                                 // each one further left above it, so their arrows do not cross.
-        let mut spill_y: HashMap<usize, f64> = HashMap::new();
-        let mut spilled: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].spilled).collect();
-        spilled.sort_by(|&a, &b| {
-            let cx = |i: usize| notes[i].center().map_or(0.0, |c| c.0);
-            cx(b).total_cmp(&cx(a))
-        });
-        let mut above = f64::INFINITY;
-        for i in spilled {
-            let n = &notes[i];
-            let want = n.area.map_or(iy, |a| iy + a.y * scale) - n.height - 8.0;
-            let y = want.min(above - n.height - 12.0);
-            above = y;
-            spill_y.insert(i, y);
-        }
+        let spill_y = spilled_note_ys(&notes, iy, scale);
         let mut bends = [0usize; 2];
         let legs = self
             .hints
@@ -375,43 +315,8 @@ impl Builder<'_> {
             .get(&screen.name)
             .cloned()
             .unwrap_or_default();
-        // A pop-up Odoo could not open is drawn beside the screenshot instead, at the
-        // top of the right column.
-        let failed = shot
-            .problems
-            .iter()
-            .any(|p| matches!(p, ShotProblem::PopupFailed { .. }));
-        if let Some(popup) = screen
-            .scenario
-            .as_ref()
-            .and_then(|sc| sc.popup.as_ref())
-            .filter(|_| failed)
-        {
-            let buttons = if popup.buttons.is_empty() {
-                "[ Ok ]".to_string()
-            } else {
-                popup
-                    .buttons
-                    .iter()
-                    .map(|b| format!("[ {b} ]"))
-                    .collect::<Vec<_>>()
-                    .join("   ")
-            };
-            let content = format!("{}\n\n{}\n\n{buttons}", popup.title, popup.message);
-            let (px, py) = (ix + iw + NOTES_GAP, iy);
-            let id = self
-                .scene
-                .add_text(&content, at(px + 20.0, py + 20.0), Some(BODY), None);
-            self.made.push(id.clone());
-            let Rect { w, h, .. } = self
-                .scene
-                .bounds(std::slice::from_ref(&id))
-                .unwrap_or_default();
-            let frame = self
-                .scene
-                .add_outline(Rect::new(px, py, w + 40.0, h + 40.0));
-            self.made.push(frame);
-            free[0] = py + h + 40.0 + 24.0;
+        if let Some(below) = self.failed_popup(screen, shot, (ix + iw + NOTES_GAP, iy)) {
+            free[0] = below;
         }
         let mut bottom = iy + ih;
         let bottom_y = iy + ih + NOTES_GAP;
@@ -549,70 +454,216 @@ impl Builder<'_> {
                 self.placed_inside.push(id.clone());
             }
             bottom = bottom.max(self.bottom(&id));
-            let Some(a) = n.area else { continue };
-            // Something on a pop-up: the arrow stops at the pop-up's border, level
-            // with it, instead of crossing the pop-up (it is outlined anyway).
-            let edge = dialog_around(&shot.map, a).unwrap_or(a);
-            let (tx, ty) = match side {
-                _ if n.spilled => (a.x + a.w / 2.0, a.y),
-                Side::Top => (a.x + a.w / 2.0, edge.y),
-                Side::Bottom => (a.x + a.w / 2.0, edge.y + edge.h),
-                Side::Left => (edge.x, a.y + a.h / 2.0),
-                Side::Right => (edge.x + edge.w, a.y + a.h / 2.0),
-            };
-            let tip = Target::OnImage {
-                image: image.clone(),
-                x: tx,
-                y: ty,
-            };
-            // A note in a side column pushed below its element (others took the
-            // spot level with it): out level with its first line, along its own
-            // lane in the gap, then in level with the element. The first pushed
-            // note's lane is nearest the notes, so the arrows never cross.
-            let (_, tip_y) = self.on_image(&image, tx, ty)?;
-            let first_line = ny + LINE / 2.0;
-            let pushed = inside.is_none()
-                && !n.spilled
-                && matches!(side, Side::Left | Side::Right)
-                && (first_line - tip_y).abs() > 12.0;
-            let via = if pushed {
-                let col = usize::from(side == Side::Left);
-                let k = bends[col] as f64;
-                bends[col] += 1;
-                let step = (NOTES_GAP - 16.0) / 6.0;
-                let lane = if side == Side::Right {
-                    (nx - 8.0 - k * step).max(ix + iw + 6.0)
-                } else {
-                    (nx + n.width + 8.0 + k * step).min(ix - 6.0)
-                };
-                vec![(lane, first_line), (lane, tip_y)]
-            } else {
-                Vec::new()
-            };
-            self.made
-                .push(self.scene.add_pointer_via(&id, &via, &tip, Some(n.color))?);
-            // Links ending on the same element keep off this arrow's height.
-            let (tip_x, _) = self.on_image(&image, tx, ty)?;
-            let turn = via.first().map_or(tip_y, |v| v.1);
-            self.rows.push((tip_x, tip_y.min(turn), tip_y.max(turn)));
-            if n.outline {
-                let corner = Target::OnImage {
-                    image: image.clone(),
-                    x: a.x - 4.0,
-                    y: a.y - 4.0,
-                };
-                self.made.push(self.scene.add_highlight(
-                    &corner,
-                    (a.w + 8.0, a.h + 8.0),
-                    Some(n.color),
-                )?);
-            }
+            self.note_pointer(n, &id, side, (nx, ny), inside.is_some(), &shown, &mut bends)?;
         }
         let right = self
             .scene
             .bounds(&self.made[first..])
             .map_or(0.0, |r| r.x + r.w);
         Ok((right, bottom))
+    }
+
+    /// What each note of a screen says and points at, in screenshot pixels: its new
+    /// fields, its new buttons, then its own notes.
+    fn screen_notes(&mut self, screen: &Screen, shot: &ShotData, size: (f64, f64)) -> Vec<Placed> {
+        let mut notes: Vec<Placed> = Vec::new();
+        for f in &screen.new_fields {
+            let (text, area) = self.field_spot(screen, shot, f);
+            let color = self.next_color();
+            let request = NoteRequest {
+                text,
+                area,
+                outline: true,
+                color,
+                asked: None,
+            };
+            notes.push(Placed::new(request, size));
+        }
+        for nb in &screen.new_buttons {
+            let area = anchors::locate(&shot.map, &Anchor::Of(Kind::Button, nb.label.clone())).ok();
+            if area.is_none() {
+                self.missing.push(format!(
+                    "{}: the new button \"{}\" is not on the screenshot (check its `after` button and the screen's `model`).",
+                    screen.name, nb.label
+                ));
+            }
+            let text = button_note(nb);
+            let color = self.next_color();
+            let request = NoteRequest {
+                text,
+                area,
+                outline: true,
+                color,
+                asked: None,
+            };
+            notes.push(Placed::new(request, size));
+        }
+        for n in &screen.notes {
+            let area = match &n.anchor {
+                Some(anchor) => match anchors::locate(&shot.map, &anchor.as_str().into()) {
+                    Ok(a) => Some(a),
+                    Err(e) => {
+                        self.warnings.push(format!("{}: {e:#}", screen.name));
+                        None
+                    }
+                },
+                None => None,
+            };
+            let color = self.next_color();
+            let request = NoteRequest {
+                text: n.lines.join("\n"),
+                area,
+                outline: n.outline.unwrap_or(true),
+                color,
+                asked: n.side,
+            };
+            notes.push(Placed::new(request, size));
+        }
+        notes
+    }
+
+    /// The case, caption and model above a screenshot; returns the y below them.
+    fn screen_heading(&mut self, screen: &Screen, ix: f64, mut y: f64) -> f64 {
+        if let Some(condition) = &screen.condition {
+            y = self.text(condition, ix, y, BODY, Some(Color::Yellow)) + 6.0;
+        }
+        if let Some(caption) = &screen.caption {
+            y = self.text(caption, ix, y, BODY, None) + 4.0;
+        }
+        if let Some(model) = &screen.model {
+            let label = self
+                .new_models
+                .get(model)
+                .cloned()
+                .unwrap_or_else(|| format!("Model: {model}"));
+            y = self.text(&label, ix, y, SMALL, Some(Color::Blue)) + 6.0;
+        }
+        y
+    }
+
+    /// A pop-up Odoo could not open, drawn at `(px, py)` beside the screenshot
+    /// instead (the top of the right column); returns the y below it.
+    fn failed_popup(
+        &mut self,
+        screen: &Screen,
+        shot: &ShotData,
+        (px, py): (f64, f64),
+    ) -> Option<f64> {
+        let failed = shot
+            .problems
+            .iter()
+            .any(|p| matches!(p, ShotProblem::PopupFailed { .. }));
+        let popup = screen
+            .scenario
+            .as_ref()
+            .and_then(|sc| sc.popup.as_ref())
+            .filter(|_| failed)?;
+        {
+            let buttons = if popup.buttons.is_empty() {
+                "[ Ok ]".to_string()
+            } else {
+                popup
+                    .buttons
+                    .iter()
+                    .map(|b| format!("[ {b} ]"))
+                    .collect::<Vec<_>>()
+                    .join("   ")
+            };
+            let content = format!("{}\n\n{}\n\n{buttons}", popup.title, popup.message);
+            let id = self
+                .scene
+                .add_text(&content, at(px + 20.0, py + 20.0), Some(BODY), None);
+            self.made.push(id.clone());
+            let Rect { w, h, .. } = self
+                .scene
+                .bounds(std::slice::from_ref(&id))
+                .unwrap_or_default();
+            let frame = self
+                .scene
+                .add_outline(Rect::new(px, py, w + 40.0, h + 40.0));
+            self.made.push(frame);
+            Some(py + h + 40.0 + 24.0)
+        }
+    }
+
+    /// The arrow from note `id`, placed at `(nx, ny)` on `side`, to what it points
+    /// at, and its outline. `bends` counts the arrows already bent in each side
+    /// column ([right, left]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one note's placement, decided by the caller"
+    )]
+    fn note_pointer(
+        &mut self,
+        n: &Placed,
+        id: &str,
+        side: Side,
+        (nx, ny): (f64, f64),
+        inside: bool,
+        shown: &Shown,
+        bends: &mut [usize; 2],
+    ) -> Result<()> {
+        let Some(a) = n.area else { return Ok(()) };
+        let image = &shown.image;
+        let Rect { x: ix, w: iw, .. } = shown.rect;
+        // Something on a pop-up: the arrow stops at the pop-up's border, level
+        // with it, instead of crossing the pop-up (it is outlined anyway).
+        let edge = dialog_around(shown.map, a).unwrap_or(a);
+        let (tx, ty) = match side {
+            _ if n.spilled => (a.x + a.w / 2.0, a.y),
+            Side::Top => (a.x + a.w / 2.0, edge.y),
+            Side::Bottom => (a.x + a.w / 2.0, edge.y + edge.h),
+            Side::Left => (edge.x, a.y + a.h / 2.0),
+            Side::Right => (edge.x + edge.w, a.y + a.h / 2.0),
+        };
+        let tip = Target::OnImage {
+            image: image.clone(),
+            x: tx,
+            y: ty,
+        };
+        // A note in a side column pushed below its element (others took the
+        // spot level with it): out level with its first line, along its own
+        // lane in the gap, then in level with the element. The first pushed
+        // note's lane is nearest the notes, so the arrows never cross.
+        let (_, tip_y) = self.on_image(image, tx, ty)?;
+        let first_line = ny + LINE / 2.0;
+        let pushed = !inside
+            && !n.spilled
+            && matches!(side, Side::Left | Side::Right)
+            && (first_line - tip_y).abs() > 12.0;
+        let via = if pushed {
+            let col = usize::from(side == Side::Left);
+            let k = bends[col] as f64;
+            bends[col] += 1;
+            let step = (NOTES_GAP - 16.0) / 6.0;
+            let lane = if side == Side::Right {
+                (nx - 8.0 - k * step).max(ix + iw + 6.0)
+            } else {
+                (nx + n.width + 8.0 + k * step).min(ix - 6.0)
+            };
+            vec![(lane, first_line), (lane, tip_y)]
+        } else {
+            Vec::new()
+        };
+        self.made
+            .push(self.scene.add_pointer_via(id, &via, &tip, Some(n.color))?);
+        // Links ending on the same element keep off this arrow's height.
+        let (tip_x, _) = self.on_image(image, tx, ty)?;
+        let turn = via.first().map_or(tip_y, |v| v.1);
+        self.rows.push((tip_x, tip_y.min(turn), tip_y.max(turn)));
+        if n.outline {
+            let corner = Target::OnImage {
+                image: image.clone(),
+                x: a.x - 4.0,
+                y: a.y - 4.0,
+            };
+            self.made.push(self.scene.add_highlight(
+                &corner,
+                (a.w + 8.0, a.h + 8.0),
+                Some(n.color),
+            )?);
+        }
+        Ok(())
     }
 
     /// Where a new field is on the screenshot (its real place once prototyped, else
@@ -683,4 +734,11 @@ pub(super) fn at(x: f64, y: f64) -> Placement {
         x: Some(x),
         y: Some(y),
     }
+}
+
+/// A screenshot as placed: its image element, where it is on the canvas, and its map.
+struct Shown<'m> {
+    image: String,
+    rect: Rect,
+    map: &'m [Element],
 }
