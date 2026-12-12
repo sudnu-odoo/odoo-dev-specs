@@ -5,5 +5,6 @@ pub mod doctor;
 pub mod process;
 pub mod runtime;
 pub mod setup;
+pub mod support;
 pub mod system;
 pub mod version;

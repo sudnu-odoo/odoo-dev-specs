@@ -14,6 +14,35 @@ impl Runtime {
         self.ssh_dir().join("id_ed25519")
     }
 
+    /// The command, for a terminal window, that signs in to GitHub once (allowing
+    /// keys to be added) and adds the app's public key to the person's account
+    /// ("already in use" just means it was added before).
+    pub fn github_connect_command(&self) -> Vec<String> {
+        let script = r#"echo "GitHub shows a one-time code below (like ABCD-1234)."
+echo "Type it on the GitHub page that opens (github.com/login/device)."
+echo "It is not sent by email: it is only shown here."
+echo
+if gh auth status --hostname github.com >/dev/null 2>&1; then
+  gh auth refresh --hostname github.com --scopes admin:public_key
+else
+  gh auth login --hostname github.com --web --scopes admin:public_key
+fi
+gh ssh-key add "$1" --title "Odoo Dev Specs ($(hostname))" 2>&1 | grep -v "already in use" || true"#;
+        [
+            "sh",
+            "-c",
+            script,
+            "sh",
+            &self
+                .ssh_key_path()
+                .with_extension("pub")
+                .display()
+                .to_string(),
+        ]
+        .map(String::from)
+        .into()
+    }
+
     /// Make the key unless it exists; returns the public key ("ssh-ed25519 ...").
     pub fn ensure_ssh_key(&self) -> Result<String> {
         let key = self.ssh_key_path();

@@ -349,10 +349,12 @@ const FIND_HBA: &str = r#"find_hba() {
 /// Reinstall PostgreSQL's programs and set it up again, for a damaged install the
 /// usual fixes did not cure. Databases are kept: nothing is dropped or purged.
 pub fn repair_script(user: &str) -> String {
-    script(
-        &[Fix::RepairPostgres, Fix::StartPostgres, Fix::CreateUser],
-        user,
-    )
+    script(&repair_fixes(), user)
+}
+
+/// The steps of [`repair_script`].
+pub fn repair_fixes() -> Vec<Fix> {
+    vec![Fix::RepairPostgres, Fix::StartPostgres, Fix::CreateUser]
 }
 
 /// A user name safe to put in the script (Linux user names are like this).
@@ -477,6 +479,52 @@ fn create_user(user: &str) -> String {
          \x20 runuser -u postgres -- createuser --superuser '{user}'\nfi\n"
     );
     format!("{FIND_HBA}{access}{role}")
+}
+
+/// Run the fix `script` with `elevate`, then check the machine again with
+/// `probe`: only a working machine counts as fixed.
+///
+/// # Errors
+/// What `elevate` said, or the first requirement still not met.
+pub fn apply_and_verify(
+    script: &str,
+    elevate: impl FnOnce(&str) -> Result<String, String>,
+    probe: impl FnOnce() -> SystemProbe,
+) -> Result<(), String> {
+    elevate(script)?;
+    match report(&probe()).requirements.into_iter().find(|r| !r.ok) {
+        None => Ok(()),
+        Some(r) => Err(r.problem),
+    }
+}
+
+/// Ubuntu's password window (`pkexec`) running the script as root; returns its
+/// output, or a sentence for the person.
+pub fn run_as_root(script: &str) -> Result<String, String> {
+    let out = Command::new("pkexec")
+        .args(["/bin/bash", "-c", script])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|_| {
+            "The password window (pkexec) is not available on this computer.".to_string()
+        })?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    match out.status.code() {
+        Some(0) => Ok(text),
+        // pkexec: the window was closed or the password was wrong three times.
+        Some(126) | Some(127) => {
+            Err("The password was not given, so nothing was installed.".into())
+        }
+        _ => {
+            let mut last: Vec<&str> = text.lines().rev().take(6).collect();
+            last.reverse();
+            Err(format!("Installing failed:\n{}", last.join("\n")))
+        }
+    }
 }
 
 // --- Probing the real machine ---------------------------------------------------
@@ -722,6 +770,25 @@ mod tests {
         });
         assert_eq!(no_access.cause, Some(Cause::PostgresNoAccess));
         assert!(!no_access.help.is_empty());
+    }
+
+    #[test]
+    fn a_fix_counts_only_when_the_machine_works_afterwards() {
+        let still_stopped = SystemProbe {
+            postgres_running: false,
+            postgres_user: false,
+            ..all_good()
+        };
+        let err = apply_and_verify("x", |_| Ok(String::new()), || still_stopped).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert_eq!(
+            apply_and_verify("x", |_| Ok(String::new()), all_good),
+            Ok(())
+        );
+        assert_eq!(
+            apply_and_verify("x", |_| Err("no password".into()), all_good),
+            Err("no password".into())
+        );
     }
 
     #[test]

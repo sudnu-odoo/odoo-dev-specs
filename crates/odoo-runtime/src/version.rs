@@ -46,6 +46,17 @@ impl OdooVersion {
     }
 }
 
+/// The newest Odoo Online (SaaS) version among `versions`; names that are not
+/// versions are skipped.
+pub fn latest_saas(versions: &[String]) -> Option<&String> {
+    versions
+        .iter()
+        .filter_map(|v| Some((v.parse::<OdooVersion>().ok()?, v)))
+        .filter(|(parsed, _)| parsed.is_saas())
+        .max_by_key(|(parsed, _)| *parsed)
+        .map(|(_, v)| v)
+}
+
 impl FromStr for OdooVersion {
     type Err = anyhow::Error;
 
@@ -78,6 +89,15 @@ impl fmt::Display for OdooVersion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_latest_saas_is_the_newest_online_version() {
+        let list: Vec<String> = ["19.0", "saas-18.4", "master", "saas-19.2", "saas-19.1"]
+            .map(String::from)
+            .into();
+        assert_eq!(latest_saas(&list).map(String::as_str), Some("saas-19.2"));
+        assert_eq!(latest_saas(&["19.0".to_string()]), None);
+    }
 
     fn v(text: &str) -> OdooVersion {
         text.parse().unwrap()

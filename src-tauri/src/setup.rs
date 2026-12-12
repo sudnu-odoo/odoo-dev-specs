@@ -4,15 +4,15 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
 use odoo_runtime::runtime::{
     BrokenSource, Edition, FoundSource, NoAccess, Runtime as OdooRuntime, SourceState, VersionInfo,
 };
+use odoo_runtime::support::{AssistantLine, SupportReport};
 use odoo_runtime::system::{self, SystemProbe, SystemReport};
-use odoo_runtime::version::OdooVersion;
+use odoo_runtime::version::latest_saas;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
@@ -59,7 +59,7 @@ impl Default for SetupHooks {
     fn default() -> Self {
         Self {
             probe: Arc::new(system::probe),
-            elevate: Arc::new(run_as_root),
+            elevate: Arc::new(system::run_as_root),
             github: Arc::new(github_status),
             user: std::env::var("USER").unwrap_or_default(),
             home: dirs::home_dir().unwrap_or_default(),
@@ -241,64 +241,17 @@ pub async fn install_tools<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
-    let setup = state.setup.clone();
-    let user = setup.hooks.user.clone();
-    if !system::valid_user(&user) {
-        return Err(format!("Cannot set up a database user for \"{user}\"."));
-    }
-    if !start_task(
+    run_tools_task(
         &app,
-        &setup,
-        &TaskKey::Tools,
-        running(None, "Installing… (type your password in the window)"),
-    ) {
-        return Err("The tools are already being installed.".into());
-    }
-    let probe = setup.clone();
-    let fixes = blocking(move || system::plan(&(probe.hooks.probe)())).await?;
-    if fixes.is_empty() {
-        update(
-            &app,
-            &setup,
-            &TaskKey::Tools,
-            finished(TaskState::Done, "Everything is installed."),
-        );
-        return Ok(());
-    }
-    let script = system::script(&fixes, &user);
-    let result = blocking(move || {
-        (setup.hooks.elevate)(&script).and_then(|_| {
-            // Check again: the script ran, but only a working machine counts.
-            let report = system::report(&(setup.hooks.probe)());
-            match report.requirements.iter().find(|r| !r.ok) {
-                None => Ok(()),
-                Some(r) => Err(r.problem.clone()),
-            }
-        })
-    })
+        &state,
+        "Installing… (type your password in the window)",
+        "Everything is installed.",
+        |probe| {
+            let fixes = system::plan(&probe());
+            (!fixes.is_empty()).then_some(fixes)
+        },
+    )
     .await
-    .and_then(|r| r);
-    let setup = &state.setup;
-    match result {
-        Ok(()) => {
-            update(
-                &app,
-                setup,
-                &TaskKey::Tools,
-                finished(TaskState::Done, "Everything is installed."),
-            );
-            Ok(())
-        }
-        Err(e) => {
-            update(
-                &app,
-                setup,
-                &TaskKey::Tools,
-                finished(TaskState::Failed, e.clone()),
-            );
-            Err(e)
-        }
-    }
 }
 
 /// Reinstall PostgreSQL's programs and set it up again, when the usual fixes did not
@@ -308,55 +261,52 @@ pub async fn repair_postgres<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    run_tools_task(
+        &app,
+        &state,
+        "Repairing PostgreSQL… (type your password in the window)",
+        "PostgreSQL is repaired.",
+        |_| Some(system::repair_fixes()),
+    )
+    .await
+}
+
+/// The "tools" task: run the fixes `choose` picks, given the machine's probe (none:
+/// nothing to do), with one password prompt, then check the machine again.
+async fn run_tools_task<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    running_message: &str,
+    done_message: &str,
+    choose: impl FnOnce(&dyn Fn() -> SystemProbe) -> Option<Vec<system::Fix>> + Send + 'static,
+) -> Result<(), String> {
     let setup = state.setup.clone();
     let user = setup.hooks.user.clone();
     if !system::valid_user(&user) {
         return Err(format!("Cannot set up a database user for \"{user}\"."));
     }
-    if !start_task(
-        &app,
-        &setup,
-        &TaskKey::Tools,
-        running(
-            None,
-            "Repairing PostgreSQL… (type your password in the window)",
-        ),
-    ) {
+    if !start_task(app, &setup, &TaskKey::Tools, running(None, running_message)) {
         return Err("The tools are already being installed.".into());
     }
-    let script = system::repair_script(&user);
-    let check = setup.clone();
+    let hooks = setup.clone();
     let result = blocking(move || {
-        (check.hooks.elevate)(&script).and_then(|_| {
-            let report = system::report(&(check.hooks.probe)());
-            match report.requirements.iter().find(|r| !r.ok) {
-                None => Ok(()),
-                Some(r) => Err(r.problem.clone()),
-            }
-        })
+        let Some(fixes) = choose(&*hooks.hooks.probe) else {
+            return Ok(());
+        };
+        system::apply_and_verify(
+            &system::script(&fixes, &user),
+            |script| (hooks.hooks.elevate)(script),
+            || (hooks.hooks.probe)(),
+        )
     })
     .await
     .and_then(|r| r);
-    match result {
-        Ok(()) => {
-            update(
-                &app,
-                &setup,
-                &TaskKey::Tools,
-                finished(TaskState::Done, "PostgreSQL is repaired."),
-            );
-            Ok(())
-        }
-        Err(e) => {
-            update(
-                &app,
-                &setup,
-                &TaskKey::Tools,
-                finished(TaskState::Failed, e.clone()),
-            );
-            Err(e)
-        }
-    }
+    let task = match &result {
+        Ok(()) => finished(TaskState::Done, done_message),
+        Err(e) => finished(TaskState::Failed, e.clone()),
+    };
+    update(app, &setup, &TaskKey::Tools, task);
+    result
 }
 
 /// Stop using a folder for a version (e.g. one that was moved); its files stay.
@@ -422,79 +372,34 @@ pub async fn setup_report(state: State<'_, AppState>) -> Result<String, String> 
         state.providers.clone(),
     );
     blocking(move || {
-        let mut lines = vec![
-            format!("Odoo Dev Specs {}", env!("CARGO_PKG_VERSION")),
-            String::new(),
-            "Tools".into(),
-        ];
-        for r in system::report(&(setup.hooks.probe)()).requirements {
-            lines.push(match r.cause {
-                None => format!("  ok    {}", r.label),
-                Some(cause) => format!("  FAIL  {}: {} ({cause:?})", r.label, r.problem),
-            });
-        }
-        lines.push("Odoo source".into());
-        let shown = |p: &Option<PathBuf>| {
-            p.as_ref()
-                .map_or_else(|| "-".to_string(), |p| p.display().to_string())
-        };
-        for v in odoo.downloaded_versions() {
-            lines.push(format!(
-                "  {}  community {}  enterprise {}  python {}",
-                v.version,
-                shown(&v.community_path),
-                shown(&v.enterprise_path),
-                if v.python_ready { "ready" } else { "not ready" }
-            ));
-        }
-        for b in odoo.broken_sources() {
-            lines.push(format!(
-                "  MISSING {} {:?}: {}",
-                b.version,
-                b.edition,
-                b.path.display()
-            ));
-        }
-        lines.push("AI assistants".into());
-        for p in providers() {
-            let state = match (p.installed, p.logged_in) {
-                (false, _) => "not installed",
-                (true, false) => "not logged in",
-                (true, true) => "ready",
-            };
-            lines.push(format!("  {}: {state}", p.name));
-        }
-        let failed: Vec<String> = setup
+        let assistants: Vec<AssistantLine> = providers()
+            .into_iter()
+            .map(|p| AssistantLine {
+                name: p.name,
+                installed: p.installed,
+                logged_in: p.logged_in,
+            })
+            .collect();
+        let failed_steps: Vec<(String, String)> = setup
             .tasks
             .snapshot()
-            .iter()
+            .into_iter()
             .filter(|(_, t)| t.state == TaskState::Failed)
-            .map(|(k, t)| format!("  {k}: {}", t.message))
+            .map(|(k, t)| (k, t.message))
             .collect();
-        if !failed.is_empty() {
-            lines.push("Failed steps".into());
-            lines.extend(failed);
+        SupportReport {
+            app_version: env!("CARGO_PKG_VERSION"),
+            system: &system::report(&(setup.hooks.probe)()),
+            versions: &odoo.downloaded_versions(),
+            broken: &odoo.broken_sources(),
+            assistants: &assistants,
+            failed_steps: &failed_steps,
+            home: &setup.hooks.home,
+            user: &setup.hooks.user,
         }
-        redact(&lines.join("\n"), &setup.hooks.home, &setup.hooks.user)
+        .render()
     })
     .await
-}
-
-/// Hide the home folder (shown as ~) and the user name.
-fn redact(text: &str, home: &std::path::Path, user: &str) -> String {
-    let home = home.display().to_string();
-    let text = if home.len() > 1 {
-        text.replace(&home, "~")
-    } else {
-        text.to_string()
-    };
-    // A short name ("ana") would also match inside ordinary words.
-    if user.len() > 2 {
-        text.replace(&format!("/{user}/"), "/<user>/")
-            .replace(&format!("\"{user}\""), "\"<user>\"")
-    } else {
-        text
-    }
 }
 
 /// Start downloading a version's Community or Enterprise source in the background.
@@ -538,26 +443,7 @@ pub async fn github_connect(state: State<'_, AppState>) -> Result<(), String> {
     blocking(move || odoo.ensure_ssh_key())
         .await?
         .map_err(user_error)?;
-    let public = state.odoo.ssh_key_path().with_extension("pub");
-    // Already signed in: only ask for the extra permission; then add the key
-    // ("already in use" just means it was added before).
-    let script = r#"echo "GitHub shows a one-time code below (like ABCD-1234)."
-echo "Type it on the GitHub page that opens (github.com/login/device)."
-echo "It is not sent by email: it is only shown here."
-echo
-if gh auth status --hostname github.com >/dev/null 2>&1; then
-  gh auth refresh --hostname github.com --scopes admin:public_key
-else
-  gh auth login --hostname github.com --web --scopes admin:public_key
-fi
-gh ssh-key add "$1" --title "Odoo Dev Specs ($(hostname))" 2>&1 | grep -v "already in use" || true"#;
-    (state.launch)(&[
-        "sh".into(),
-        "-c".into(),
-        script.into(),
-        "sh".into(),
-        public.display().to_string(),
-    ])
+    (state.launch)(&state.odoo.github_connect_command())
 }
 
 /// The Odoo versions on this computer, and where downloads go. Local only, so it
@@ -600,10 +486,7 @@ pub async fn odoo_published_versions(
     blocking(move || {
         let available = odoo.available_versions().map_err(user_error)?;
         Ok(PublishedVersions {
-            latest_saas: available
-                .iter()
-                .find(|v| v.parse::<OdooVersion>().is_ok_and(OdooVersion::is_saas))
-                .cloned(),
+            latest_saas: latest_saas(&available).cloned(),
             available,
         })
     })
@@ -662,34 +545,6 @@ pub async fn use_odoo_folder(
 }
 
 // --- The real machine --------------------------------------------------------------
-
-/// Ubuntu's password window (`pkexec`) running the script as root.
-fn run_as_root(script: &str) -> Result<String, String> {
-    let out = Command::new("pkexec")
-        .args(["/bin/bash", "-c", script])
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|_| {
-            "The password window (pkexec) is not available on this computer.".to_string()
-        })?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    match out.status.code() {
-        Some(0) => Ok(text),
-        // pkexec: the window was closed or the password was wrong three times.
-        Some(126) | Some(127) => {
-            Err("The password was not given, so nothing was installed.".into())
-        }
-        _ => {
-            let mut last: Vec<&str> = text.lines().rev().take(6).collect();
-            last.reverse();
-            Err(format!("Installing failed:\n{}", last.join("\n")))
-        }
-    }
-}
 
 fn github_status(odoo: &OdooRuntime) -> GithubStatus {
     let installed = specs_core::locate::locate("gh").is_some();
