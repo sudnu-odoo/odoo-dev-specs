@@ -765,10 +765,16 @@ impl Scene {
             .as_deref()
             .and_then(|c| self.find(c))
             .map(Rect::of);
+        // An arrow's bounding box is no width to wrap to: a vertical one is a few
+        // pixels wide, which would put every word on its own line.
+        let is_box = container
+            .as_deref()
+            .and_then(|c| self.find(c))
+            .is_some_and(|c| c["type"] != "arrow");
         let e = self.find_mut(text_id).expect("caller checked");
         let size = e["fontSize"].as_f64().unwrap_or(text::FONT_SIZE);
         let wrapped = match container_rect {
-            Some(r) if container.is_some() => text::wrap(content, r.w - 2.0 * BOX_PADDING, size),
+            Some(r) if is_box => text::wrap(content, r.w - 2.0 * BOX_PADDING, size),
             _ => content.to_string(),
         };
         let (w, h) = text::measure(&wrapped, size);
@@ -778,10 +784,6 @@ impl Scene {
         e["height"] = json!(h);
         bump(e);
         let Some(mut r) = container_rect else { return };
-        let is_box = container
-            .as_deref()
-            .and_then(|c| self.find(c))
-            .is_some_and(|c| c["type"] != "arrow");
         if is_box && r.h < h + 2.0 * LABEL_PADDING_Y {
             r.h = h + 2.0 * LABEL_PADDING_Y;
             let c = self
@@ -796,11 +798,16 @@ impl Scene {
         e["y"] = json!(cy - h / 2.0);
     }
 
-    /// Straight arrow between the facing edges of its two bound elements.
+    /// Straight arrow between the facing edges of its two bound elements; a pointer
+    /// (bound at its start only) leaves its note's edge and keeps its tip.
     fn route_arrow(&mut self, arrow_id: &str) {
         let Some(arrow) = self.find(arrow_id) else {
             return;
         };
+        if arrow["endBinding"].is_null() {
+            self.route_pointer(arrow_id);
+            return;
+        }
         let end = |key: &str| {
             arrow[key]["elementId"]
                 .as_str()
@@ -843,6 +850,54 @@ impl Scene {
             l["y"] = json!(start.1 + dy / 2.0 - lh / 2.0);
             bump(l);
         }
+    }
+
+    fn route_pointer(&mut self, arrow_id: &str) {
+        let Some(arrow) = self.find(arrow_id) else {
+            return;
+        };
+        let Some(from) = arrow["startBinding"]["elementId"]
+            .as_str()
+            .and_then(|id| self.find(id))
+            .map(Rect::of)
+        else {
+            return;
+        };
+        let (x, y) = (
+            arrow["x"].as_f64().unwrap_or(0.0),
+            arrow["y"].as_f64().unwrap_or(0.0),
+        );
+        let rest: Vec<(f64, f64)> = arrow["points"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .skip(1)
+            .map(|p| {
+                (
+                    x + p[0].as_f64().unwrap_or(0.0),
+                    y + p[1].as_f64().unwrap_or(0.0),
+                )
+            })
+            .collect();
+        let Some(&next) = rest.first() else { return };
+        let start = edge_towards(from, next);
+        let path: Vec<(f64, f64)> = std::iter::once(start).chain(rest).collect();
+        let (minx, maxx) = path
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let (miny, maxy) = path
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+        let e = self.find_mut(arrow_id).expect("found above");
+        e["x"] = json!(start.0);
+        e["y"] = json!(start.1);
+        e["points"] = json!(path
+            .iter()
+            .map(|(px, py)| [px - start.0, py - start.1])
+            .collect::<Vec<_>>());
+        e["width"] = json!(maxx - minx);
+        e["height"] = json!(maxy - miny);
+        bump(e);
     }
 }
 
