@@ -23,7 +23,7 @@ pub fn wanted_fields(screen: &Screen) -> Vec<String> {
     let new_fields = screen.new_fields.iter().map(|f| f.technical.clone());
     for name in anchored.chain(new_fields) {
         if crate::proto::is_field_name(&name) && !want.contains(&name) {
-            want.push(name.to_string());
+            want.push(name);
         }
     }
     want
