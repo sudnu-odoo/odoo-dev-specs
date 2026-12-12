@@ -53,11 +53,18 @@ fn unknown_fields_are_ignored_and_missing_ones_default() {
 }
 
 #[test]
-fn a_corrupt_file_falls_back_to_defaults() {
+fn a_corrupt_file_falls_back_to_defaults_and_is_kept_aside() {
     let (store, _d) = store();
     fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     fs::write(store.path(), "not json").unwrap();
     assert_eq!(store.load(), Settings::default());
+    store.save(&Settings::default()).unwrap();
+    let aside = store.path().with_extension("json.bad");
+    assert_eq!(
+        fs::read_to_string(aside).unwrap(),
+        "not json",
+        "saving does not lose it"
+    );
 }
 
 #[test]

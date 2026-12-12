@@ -200,30 +200,40 @@ impl Workspace {
 
     /// Delete a project with its sessions. Sessions moved out of it are kept.
     ///
+    /// The project is marked removed first, so a failure part way never leaves a
+    /// half-deleted project in the list; every session that can be deleted is.
+    ///
     /// # Errors
-    /// Unknown project, or files that cannot be deleted.
+    /// Unknown project, or the files that could not be deleted.
     pub fn delete_project(&self, project: &str) -> Result<()> {
         let dir = self.project_dir(project)?;
+        write_atomic(&dir.join(REMOVED), b"")?;
+        let mut left = Vec::new();
         for (session, member) in self.session_folders()? {
             if member == project.trim() {
-                fs::remove_dir_all(&session)
-                    .with_context(|| format!("deleting {}", session.display()))?;
+                if let Err(e) = fs::remove_dir_all(&session) {
+                    left.push(format!("{}: {e}", session.display()));
+                }
             }
+        }
+        match fs::remove_file(dir.join(PINNED)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                left.push(format!("{}: {e}", dir.join(PINNED).display()));
+            }
+            _ => {}
         }
         let others = fs::read_dir(&dir)?
             .filter_map(Result::ok)
             .any(|e| e.path().join(META).is_file());
-        if others {
-            match fs::remove_file(dir.join(PINNED)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(e).context("unpinning the project");
-                }
-                _ => {}
-            }
-            write_atomic(&dir.join(REMOVED), b"")
-        } else {
-            fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))
+        if !others {
+            fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))?;
         }
+        ensure!(
+            left.is_empty(),
+            "The project was deleted, but some files could not be: {}",
+            left.join("; ")
+        );
+        Ok(())
     }
 
     pub fn create_project(&self, name: &str) -> Result<()> {

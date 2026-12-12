@@ -384,3 +384,24 @@ fn a_session_belongs_to_the_project_it_was_moved_to() {
     let loose = ws.create_session("", "l", "claude").unwrap();
     assert_eq!(ws.project_of(&loose.id).unwrap(), "");
 }
+
+#[test]
+fn a_project_that_cannot_be_fully_deleted_is_gone_and_says_what_is_left() {
+    use std::os::unix::fs::PermissionsExt;
+    let (ws, _d) = workspace();
+    ws.create_project("P").unwrap();
+    let stuck = ws.create_session("P", "stuck", "claude").unwrap();
+    let gone = ws.create_session("P", "gone", "claude").unwrap();
+    let locked = ws.session_dir(&stuck.id).unwrap().join("screenshots");
+    fs::write(locked.join("a.png"), "x").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+
+    let err = ws.delete_project("P").unwrap_err();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(format!("{err:#}").contains(&stuck.id), "{err:#}");
+    assert!(ws.session(&gone.id).is_err(), "the others are deleted");
+    assert!(
+        ws.list().unwrap().iter().all(|p| p.name != "P"),
+        "no half-deleted project in the list"
+    );
+}
