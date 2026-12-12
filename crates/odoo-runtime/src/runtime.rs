@@ -448,7 +448,8 @@ impl Runtime {
         if let Some(running) = self.already_running(database) {
             return Ok(running);
         }
-        let mut state = self.load_state();
+        // Fail before starting anything when the server list cannot be read.
+        self.load_state()?;
         let python = self.ensure_venv(version)?;
         let port = free_port()?;
         let mut args = self.odoo_args(version, database, self.runs_enterprise(database));
@@ -465,14 +466,11 @@ impl Runtime {
             .process_group(0)
             .spawn()
             .with_context(|| format!("Could not start Odoo {version}."))?;
-        state.servers.insert(
-            database.into(),
-            ServerEntry {
-                port,
-                pid: child.id(),
-            },
-        );
-        self.save_state(&state)?;
+        let pid = child.id();
+        self.edit_state(|s| {
+            s.servers.insert(database.into(), ServerEntry { port, pid });
+            Ok(())
+        })?;
 
         let started = Instant::now();
         while !answers(port) {
@@ -499,15 +497,17 @@ impl Runtime {
 
     /// Stop every server started from this runtime folder.
     pub fn stop_all(&self) -> Result<()> {
-        for entry in self.load_state().servers.values() {
-            if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
-                // SAFETY: only sends a signal to the process group we created.
-                unsafe {
-                    libc::killpg(pid, libc::SIGTERM);
+        self.edit_state(|state| {
+            for entry in std::mem::take(&mut state.servers).values() {
+                if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
+                    // SAFETY: only sends a signal to the process group we created.
+                    unsafe {
+                        libc::killpg(pid, libc::SIGTERM);
+                    }
                 }
             }
-        }
-        self.save_state(&State::default())
+            Ok(())
+        })
     }
 
     /// Common `odoo-bin` arguments: program, database, addons path, data dir.
@@ -538,7 +538,7 @@ impl Runtime {
 
     /// The database's server, if it is recorded, alive and answering.
     fn already_running(&self, database: &str) -> Option<Running> {
-        let state = self.load_state();
+        let state = self.load_state().ok()?;
         let entry = state.servers.get(database)?;
         (is_alive(entry.pid) && answers(entry.port)).then(|| Running {
             database: database.into(),
@@ -566,18 +566,44 @@ impl Runtime {
         self.state_dir().join("servers.json")
     }
 
-    fn load_state(&self) -> State {
-        fs::read_to_string(self.state_file())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+    /// The recorded servers. A missing file is an empty list; an unreadable one is
+    /// an error, so it is never overwritten by an empty list (orphaning servers).
+    fn load_state(&self) -> Result<State> {
+        read_json(&self.state_file()).context("reading the server list")
     }
 
-    fn save_state(&self, state: &State) -> Result<()> {
+    /// Change the recorded servers under a lock shared by every process using
+    /// this runtime folder (the app, the MCP server, the screenshot tool).
+    fn edit_state<T>(&self, change: impl FnOnce(&mut State) -> Result<T>) -> Result<T> {
+        self.edit_json(&self.state_file(), "servers.lock", change)
+            .context("saving the server list")
+    }
+
+    /// Read-modify-write of a JSON file in the state folder, holding the
+    /// `lock_name` file lock throughout. Keep `change` quick: other processes wait.
+    fn edit_json<S, T>(
+        &self,
+        path: &Path,
+        lock_name: &str,
+        change: impl FnOnce(&mut S) -> Result<T>,
+    ) -> Result<T>
+    where
+        S: Default + Serialize + serde::de::DeserializeOwned,
+    {
         fs::create_dir_all(self.state_dir())?;
-        let tmp = self.state_file().with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(state)?)?;
-        fs::rename(&tmp, self.state_file()).context("saving the server list")
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.state_dir().join(lock_name))?;
+        lock.lock()
+            .with_context(|| format!("waiting for {lock_name}"))?;
+        let mut value: S = read_json(path)?;
+        let out = change(&mut value)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_string_pretty(&value)?)?;
+        fs::rename(&tmp, path)?;
+        Ok(out)
     }
 
     fn log_tail(&self, database: &str) -> String {
@@ -601,6 +627,17 @@ impl Runtime {
             );
         }
         Ok(stdout)
+    }
+}
+
+/// A JSON file's value; the default when the file does not exist.
+fn read_json<S: Default + serde::de::DeserializeOwned>(path: &Path) -> Result<S> {
+    match fs::read_to_string(path) {
+        Ok(text) => {
+            serde_json::from_str(&text).with_context(|| format!("{} is damaged", path.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(S::default()),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
     }
 }
 

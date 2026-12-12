@@ -534,10 +534,14 @@ impl Runtime {
     /// Whether an Odoo of this version is running right now.
     fn version_running(&self, version: &str) -> bool {
         let catalog = self.load_catalog_versions();
-        self.load_state().servers.keys().any(|db| {
-            catalog.get(db).cloned().unwrap_or_default() == version
-                && self.already_running(db).is_some()
-        })
+        self.load_state()
+            .unwrap_or_default()
+            .servers
+            .keys()
+            .any(|db| {
+                catalog.get(db).cloned().unwrap_or_default() == version
+                    && self.already_running(db).is_some()
+            })
     }
 
     /// Update the version's source when its last update is older than `max_age`

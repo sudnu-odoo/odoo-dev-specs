@@ -273,8 +273,7 @@ impl Runtime {
 
     /// Stop the database's server, if it runs, and wait until it has let go.
     pub fn stop_database(&self, name: &str) -> Result<()> {
-        let mut state = self.load_state();
-        let Some(entry) = state.servers.remove(name) else {
+        let Some(entry) = self.edit_state(|s| Ok(s.servers.remove(name)))? else {
             return Ok(());
         };
         if let Ok(pid) = libc::pid_t::try_from(entry.pid) {
@@ -283,7 +282,6 @@ impl Runtime {
                 libc::killpg(pid, libc::SIGTERM);
             }
         }
-        self.save_state(&state)?;
         let started = Instant::now();
         while (is_alive(entry.pid) || answers(entry.port)) && started.elapsed() < STOP_TIMEOUT {
             std::thread::sleep(Duration::from_millis(100));
@@ -662,6 +660,7 @@ impl Runtime {
             .map(|(name, info)| (name, info.version))
             .chain(
                 self.load_state()
+                    .unwrap_or_default()
                     .servers
                     .into_keys()
                     .map(|name| (name.clone(), version_from_name(&name))),
@@ -681,19 +680,8 @@ impl Runtime {
 
     /// Change the catalog under a lock shared by the app and the screenshot tool.
     fn edit_catalog<T>(&self, change: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T> {
-        fs::create_dir_all(self.state_dir())?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.state_dir().join("catalog.lock"))?;
-        lock.lock().context("waiting for the database list")?;
-        let mut catalog = self.load_catalog();
-        let out = change(&mut catalog)?;
-        let tmp = self.catalog_path().with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_string_pretty(&catalog)?)?;
-        fs::rename(&tmp, self.catalog_path()).context("saving the database list")?;
-        Ok(out)
+        self.edit_json(&self.catalog_path(), "catalog.lock", change)
+            .context("saving the database list")
     }
 }
 

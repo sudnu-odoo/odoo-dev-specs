@@ -479,6 +479,52 @@ fn two_callers_starting_the_same_server_share_one() {
 }
 
 #[test]
+fn servers_of_two_versions_started_together_are_both_tracked() {
+    let env = Env::new(&["specs_19_0_base_demo", "specs_18_0_base_demo"], false);
+    let rt = &env.rt;
+    let ports: Vec<u16> = std::thread::scope(|s| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "Start every worker before joining to exercise concurrent startup"
+        )]
+        let handles: Vec<_> = [
+            ("19.0", "specs_19_0_base_demo"),
+            ("18.0", "specs_18_0_base_demo"),
+        ]
+        .into_iter()
+        .map(|(version, db)| s.spawn(move || rt.ensure_running(version, db).unwrap().port))
+        .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    env.rt.stop_all().unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    for port in ports {
+        assert!(
+            TcpStream::connect(("127.0.0.1", port)).is_err(),
+            "the server on {port} was forgotten and still runs"
+        );
+    }
+}
+
+#[test]
+fn an_unreadable_server_list_is_reported_not_overwritten() {
+    let env = Env::new(&["specs_19_0_base_demo"], false);
+    let state = env.dir.path().join("runtime/state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("servers.json"), "{ not json").unwrap();
+    assert!(env
+        .rt
+        .ensure_running("19.0", "specs_19_0_base_demo")
+        .is_err());
+    assert!(env.rt.stop_all().is_err());
+    assert_eq!(
+        fs::read_to_string(state.join("servers.json")).unwrap(),
+        "{ not json"
+    );
+    fs::remove_file(state.join("servers.json")).unwrap();
+}
+
+#[test]
 fn python_runs_clean_of_the_launchers_python_settings() {
     let env = Env::new(&[], false);
     // A launcher's PYTHONPATH (e.g. /usr/lib/python3/dist-packages) once made pip skip
