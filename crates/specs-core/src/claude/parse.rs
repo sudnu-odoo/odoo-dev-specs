@@ -82,15 +82,11 @@ fn tool_finished(block: &Value) -> Option<ChatEvent> {
 
 fn finished(v: &Value) -> ChatEvent {
     let is_error = v["is_error"].as_bool().unwrap_or(false) || v["subtype"] != "success";
-    let message = is_error.then(|| {
-        v["result"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .or_else(|| v["subtype"].as_str())
-            .unwrap_or("Unknown error")
-            .to_string()
-    });
-    ChatEvent::Finished { is_error, message }
+    let message = v["result"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| v["subtype"].as_str());
+    crate::assistant::finished(is_error, message)
 }
 
 fn str_field(v: &Value, key: &str) -> String {
@@ -120,6 +116,18 @@ mod tests {
                 id: "t1".into(),
                 name: "Read".into(),
                 input: json!({"file_path": "/a"})
+            }]
+        );
+    }
+
+    #[test]
+    fn a_failure_without_a_message_says_so_like_antigravity() {
+        let line = r#"{"type":"result","is_error":true}"#;
+        assert_eq!(
+            parse_line(line),
+            vec![ChatEvent::Finished {
+                is_error: true,
+                message: Some("Something went wrong.".into())
             }]
         );
     }

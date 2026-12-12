@@ -692,8 +692,7 @@ fn run_as_root(script: &str) -> Result<String, String> {
 }
 
 fn github_status(odoo: &OdooRuntime) -> GithubStatus {
-    let installed = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("gh").is_file()));
+    let installed = specs_core::locate::locate("gh").is_some();
     // Without the app's key there is nothing to test yet.
     let access = if odoo.ssh_key_path().is_file() {
         odoo.github_access()
