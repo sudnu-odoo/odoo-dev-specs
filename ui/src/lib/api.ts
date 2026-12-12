@@ -39,8 +39,9 @@ export const api = {
   createProject: (name: string) => invoke<void>("create_project", { name }),
   createSession: (project: string, title: string) =>
     invoke<SessionMeta>("create_session", { project, title }),
-  renameSession: (ref: SessionRef, title: string) => invoke<SessionMeta>("rename_session", { ...ref, title }),
-  deleteSession: (ref: SessionRef) => invoke<void>("delete_session", { ...ref }),
+  renameSession: (ref: SessionRef, title: string) =>
+    invoke<SessionMeta>("rename_session", { sessionId: ref.sessionId, title }),
+  deleteSession: (ref: SessionRef) => invoke<void>("delete_session", { sessionId: ref.sessionId }),
   deleteProject: (project: string) => invoke<void>("delete_project", { project }),
   /** Put a session in a project ("" = none). */
   moveSession: (sessionId: string, project: string) => invoke<void>("move_session", { sessionId, project }),
@@ -81,20 +82,29 @@ export const api = {
     invoke<void>("leave_out_project_module", { project, path, module }),
   /** Install the project's modules into each of its databases (can take minutes). */
   installProjectModules: (project: string) => invoke<void>("install_project_modules", { project }),
-  loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { ...ref }),
-  loadScene: (ref: SessionRef) => invoke<string>("load_scene", { ...ref }),
-  saveScene: (ref: SessionRef, scene: string) => invoke<void>("save_scene", { ...ref, scene }),
+  loadSession: (ref: SessionRef) => invoke<SessionData>("load_session", { sessionId: ref.sessionId }),
+  loadScene: (ref: SessionRef) => invoke<string>("load_scene", { sessionId: ref.sessionId }),
+  saveScene: (ref: SessionRef, scene: string) =>
+    invoke<void>("save_scene", { sessionId: ref.sessionId, scene }),
   sendMessage: (
     ref: SessionRef,
     text: string,
     model: string | null,
     effort: string | null,
     attachments?: Attachment[],
-  ) => invoke<void>("send_message", { ...ref, text, model, effort, attachments: attachments ?? null }),
+  ) =>
+    invoke<void>("send_message", {
+      sessionId: ref.sessionId,
+      text,
+      model,
+      effort,
+      attachments: attachments ?? null,
+    }),
   /** Sessions matching a search, by title and by what was said in them (Ctrl+K). */
   searchSessions: (query: string) => invoke<SearchHit[]>("search_sessions", { query }),
   /** Prepare a PDF for the AI: its text (personal data removed) and a layout picture. */
-  attachFile: (ref: SessionRef, path: string) => invoke<Attachment>("attach_file", { ...ref, path }),
+  attachFile: (ref: SessionRef, path: string) =>
+    invoke<Attachment>("attach_file", { sessionId: ref.sessionId, path }),
   cancelTurn: (sessionId: string) => invoke<void>("cancel_turn", { sessionId }),
   /** Ids of the sessions whose assistant is answering right now. */
   runningSessions: () => invoke<string[]>("running_sessions"),
@@ -126,7 +136,7 @@ export const api = {
   stopDatabase: (name: string) => invoke<void>("stop_database", { name }),
   /** The database a session's screenshots use; null = Auto. */
   setSessionDatabase: (ref: SessionRef, database: string | null) =>
-    invoke<void>("set_session_database", { ...ref, database }),
+    invoke<void>("set_session_database", { sessionId: ref.sessionId, database }),
   /** A newer version on GitHub, or null (always null in development builds). */
   checkUpdate: () => invoke<AppRelease | null>("check_update"),
   /** Install it with the password window; the app restarts when done. */
@@ -157,13 +167,13 @@ export const api = {
   removeOdooVersion: (version: string) => invoke<void>("remove_odoo_version", { version }),
   updateOdooVersion: (version: string) => invoke<void>("update_odoo_version", { version }),
   setSessionVersion: (ref: SessionRef, version: string | null) =>
-    invoke<void>("set_session_version", { ...ref, version }),
+    invoke<void>("set_session_version", { sessionId: ref.sessionId, version }),
   useOdooFolder: (version: string, edition: Edition, path: string) =>
     invoke<void>("use_odoo_folder", { version, edition, path }),
   onSetupProgress: (handler: (update: { key: string; task: SetupTask }) => void): Promise<UnlistenFn> =>
     listen<{ key: string; task: SetupTask }>("setup-progress", (e) => handler(e.payload)),
   setSessionHosting: (ref: SessionRef, hosting: Hosting | null) =>
-    invoke<void>("set_session_hosting", { ...ref, hosting }),
+    invoke<void>("set_session_hosting", { sessionId: ref.sessionId, hosting }),
   /** In the diagram window: the main window selected another session. */
   onDiagramSession: (handler: (target: DiagramTarget) => void): Promise<UnlistenFn> =>
     listen<DiagramTarget>("diagram-session", (e) => handler(e.payload)),

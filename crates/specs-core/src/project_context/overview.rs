@@ -71,11 +71,11 @@ pub fn overview(ws: &Workspace, project: &str) -> Result<ProjectOverview> {
         })
         .collect();
     for s in &sessions {
-        let Ok(dir) = ws.session_dir(project, &s.id) else {
+        let Ok(dir) = ws.session_dir(&s.id) else {
             continue;
         };
         let elements = ws
-            .read_scene(project, &s.id)
+            .read_scene(&s.id)
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|scene| {
@@ -149,9 +149,7 @@ pub fn open_file(
 ) -> Result<FileContent> {
     let name = plain_name(name)?;
     let folder = match session {
-        Some(id) => ws
-            .session_dir(project, id)?
-            .join(crate::attachments::FOLDER),
+        Some(id) => ws.session_dir(id)?.join(crate::attachments::FOLDER),
         None => files_dir(ws, project)?,
     };
     let path = folder.join(name);

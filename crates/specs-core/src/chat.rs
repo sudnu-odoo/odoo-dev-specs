@@ -70,21 +70,19 @@ pub fn with_project(text: &str, context: Option<&str>) -> String {
 /// come back as a failed `Finished` and are saved in the transcript.
 pub async fn send_message(
     workspace: &Workspace,
-    project: &str,
     session_id: &str,
     text: &str,
     claude: &ClaudeConfig,
     mut on_event: impl FnMut(ChatEvent) + Send,
     cancel: oneshot::Receiver<()>,
 ) -> Result<ChatEvent> {
-    let meta = workspace.session(project, session_id)?;
-    let cwd = workspace.session_dir(project, session_id)?;
+    let meta = workspace.session(session_id)?;
+    let cwd = workspace.session_dir(session_id)?;
+    // Where the session is now, not where the caller last saw it: the project
+    // decides which context and memory the AI may read and write.
+    let project = &workspace.project_of(session_id)?;
     claude::guides::install(&cwd)?;
-    workspace.append_transcript(
-        project,
-        session_id,
-        &[TranscriptEntry::User { text: text.into() }],
-    )?;
+    workspace.append_transcript(session_id, &[TranscriptEntry::User { text: text.into() }])?;
 
     // The AI is told where the client's Odoo runs with every message, so a change
     // of hosting during a session reaches it; the chat keeps only what was typed.
@@ -197,12 +195,12 @@ pub async fn send_message(
     )
     .await;
 
-    workspace.append_transcript(project, session_id, &recorder.finish())?;
+    workspace.append_transcript(session_id, &recorder.finish())?;
     if let Some(id) = conversation_id {
-        workspace.set_conversation_id(project, session_id, &id)?;
+        workspace.set_conversation_id(session_id, &id)?;
     }
     if conversation_exists && !meta.started {
-        workspace.mark_started(project, session_id)?;
+        workspace.mark_started(session_id)?;
     }
     // run_turn guarantees a Finished; the fallback only guards against a broken invariant.
     Ok(finished.unwrap_or(ChatEvent::Finished {

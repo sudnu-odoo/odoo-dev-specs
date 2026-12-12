@@ -187,12 +187,11 @@ fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
     let b = ws.create_session("Acme", "Empty one", "claude").unwrap();
     let _ = b;
     ws.write_scene(
-        "Acme",
         &a.id,
         r#"{"type":"excalidraw","version":2,"elements":[{"id":"1","type":"rectangle","isDeleted":false},{"id":"2","type":"text","isDeleted":true}],"appState":{},"files":{}}"#,
     )
     .unwrap();
-    let att = ws.session_dir("Acme", &a.id).unwrap().join("attachments");
+    let att = ws.session_dir(&a.id).unwrap().join("attachments");
     fs::create_dir_all(&att).unwrap();
     fs::write(att.join("quotation.md"), "# quotation.pdf\n\nA report…").unwrap();
     fs::write(att.join("quotation-layout.png"), b"png").unwrap();

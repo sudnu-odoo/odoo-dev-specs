@@ -317,24 +317,18 @@ fn project_and_session_lifecycle() {
     let renamed = h
         .call(
             "rename_session",
-            json!({"project": "Acme", "sessionId": id, "title": "Renamed"}),
+            json!({"sessionId": id, "title": "Renamed"}),
         )
         .unwrap();
     assert_eq!(renamed["title"], "Renamed");
 
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(data["meta"]["title"], "Renamed");
     assert_eq!(data["transcript"], json!([]));
     let scene: Value = serde_json::from_str(data["scene"].as_str().unwrap()).unwrap();
     assert_eq!(scene["type"], "excalidraw");
 
-    h.call(
-        "delete_session",
-        json!({"project": "Acme", "sessionId": id}),
-    )
-    .unwrap();
+    h.call("delete_session", json!({"sessionId": id})).unwrap();
     assert!(!h.root.join("Acme").join(&id).exists());
 }
 
@@ -349,10 +343,7 @@ fn errors_come_back_as_readable_messages() {
 
     let id = h.new_session_in_existing();
     let err = h
-        .call(
-            "save_scene",
-            json!({"project": "Acme", "sessionId": id, "scene": "nope"}),
-        )
+        .call("save_scene", json!({"sessionId": id, "scene": "nope"}))
         .unwrap_err();
     assert!(err.contains("not valid JSON"), "{err}");
 }
@@ -372,14 +363,9 @@ fn scene_saves_round_trip() {
     let id = h.new_session();
     let scene =
         r#"{"type":"excalidraw","version":2,"elements":[{"id":"a"}],"appState":{},"files":{}}"#;
-    h.call(
-        "save_scene",
-        json!({"project": "Acme", "sessionId": id, "scene": scene}),
-    )
-    .unwrap();
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
+    h.call("save_scene", json!({"sessionId": id, "scene": scene}))
         .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(data["scene"], scene);
 }
 
@@ -388,11 +374,8 @@ fn chat_turn_streams_events_and_persists_transcript() {
     let h = harness(true);
     let id = h.new_session();
     let events = h.events_until_finished(|| {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Spec it"}),
-        )
-        .unwrap();
+        h.call("send_message", json!({"sessionId": id, "text": "Spec it"}))
+            .unwrap();
     });
 
     assert!(events.iter().all(|e| e["sessionId"] == id.as_str()));
@@ -405,9 +388,7 @@ fn chat_turn_streams_events_and_persists_transcript() {
         ["tool_started", "tool_finished", "text_delta", "finished"]
     );
 
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     let roles: Vec<_> = data["transcript"]
         .as_array()
         .unwrap()
@@ -423,12 +404,7 @@ fn cancel_stops_the_turn_and_blocks_overlap_until_it_ends() {
     let h = harness(true);
     let id = h.new_session();
     fs::write(h.root.join("Acme").join(&id).join("slow"), "").unwrap();
-    let send = || {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x"}),
-        )
-    };
+    let send = || h.call("send_message", json!({"sessionId": id, "text": "x"}));
 
     assert_eq!(h.call("running_sessions", json!({})).unwrap(), json!([]));
     let events = h.events_until_finished(|| {
@@ -451,10 +427,7 @@ fn missing_claude_is_reported() {
     let h = harness(false);
     let id = h.new_session();
     let err = h
-        .call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x"}),
-        )
+        .call("send_message", json!({"sessionId": id, "text": "x"}))
         .unwrap_err();
     assert!(err.contains("Claude is not installed"), "{err}");
 }
@@ -464,14 +437,10 @@ fn load_scene_returns_the_stored_diagram() {
     let h = harness(true);
     let id = h.new_session();
     let scene = r#"{"type":"excalidraw","version":2,"elements":[],"appState":{},"files":{}}"#;
-    h.call(
-        "save_scene",
-        json!({"project": "Acme", "sessionId": id, "scene": scene}),
-    )
-    .unwrap();
+    h.call("save_scene", json!({"sessionId": id, "scene": scene}))
+        .unwrap();
     assert_eq!(
-        h.call("load_scene", json!({"project": "Acme", "sessionId": id}))
-            .unwrap(),
+        h.call("load_scene", json!({"sessionId": id})).unwrap(),
         scene
     );
 }
@@ -588,7 +557,7 @@ fn choosing_a_locked_model_explains_how_to_unlock_it() {
     let err = h
         .call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi", "model": "claude-sonnet-4-6"}),
+            json!({"sessionId": id, "text": "hi", "model": "claude-sonnet-4-6"}),
         )
         .unwrap_err();
     assert!(err.contains("Antigravity"), "{err}");
@@ -635,7 +604,7 @@ fn a_message_can_carry_an_effort_level() {
     let events = h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Spec it", "model": "opus", "effort": "high"}),
+            json!({"sessionId": id, "text": "Spec it", "model": "opus", "effort": "high"}),
         )
         .unwrap();
     });
@@ -649,7 +618,7 @@ fn with_only_antigravity_installed_a_gemini_message_works() {
     let events = h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x", "model": "gemini-3.8-flash-low"}),
+            json!({"sessionId": id, "text": "x", "model": "gemini-3.8-flash-low"}),
         )
         .unwrap();
     });
@@ -657,9 +626,7 @@ fn with_only_antigravity_installed_a_gemini_message_works() {
         events.last().unwrap()["event"],
         json!({"kind": "finished", "is_error": false, "message": null})
     );
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     assert_eq!(
         data["meta"]["provider"], "antigravity",
         "the session is now Antigravity's"
@@ -674,14 +641,14 @@ fn a_started_session_keeps_its_provider() {
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "x", "model": "sonnet"}),
+            json!({"sessionId": id, "text": "x", "model": "sonnet"}),
         )
         .unwrap();
     });
     let err = h
         .call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "y", "model": "gemini-3.8-flash-low"}),
+            json!({"sessionId": id, "text": "y", "model": "gemini-3.8-flash-low"}),
         )
         .unwrap_err();
     assert!(err.contains("This session uses Claude"), "{err}");
@@ -704,7 +671,7 @@ fn databases_are_listed_and_a_session_keeps_its_choice() {
     let id = h.new_session();
     h.call(
         "set_session_database",
-        json!({"project": "Acme", "sessionId": id, "database": "specs_19_0_sale_demo"}),
+        json!({"sessionId": id, "database": "specs_19_0_sale_demo"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -714,7 +681,7 @@ fn databases_are_listed_and_a_session_keeps_its_choice() {
     );
     h.call(
         "set_session_database",
-        json!({"project": "Acme", "sessionId": id, "database": null}),
+        json!({"sessionId": id, "database": null}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -895,7 +862,7 @@ fn a_session_keeps_its_hosting_and_new_ones_follow_the_client() {
     let id = h.new_session();
     h.call(
         "set_session_hosting",
-        json!({"project": "Acme", "sessionId": id, "hosting": "online"}),
+        json!({"sessionId": id, "hosting": "online"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -910,7 +877,7 @@ fn a_session_keeps_its_hosting_and_new_ones_follow_the_client() {
     let err = h
         .call(
             "set_session_hosting",
-            json!({"project": "Acme", "sessionId": id, "hosting": "cloud"}),
+            json!({"sessionId": id, "hosting": "cloud"}),
         )
         .unwrap_err();
     assert!(err.contains("Unknown hosting"), "{err}");
@@ -922,7 +889,7 @@ fn a_session_keeps_its_odoo_version() {
     let id = h.new_session();
     h.call(
         "set_session_version",
-        json!({"project": "Acme", "sessionId": id, "version": "saas-19.2"}),
+        json!({"sessionId": id, "version": "saas-19.2"}),
     )
     .unwrap();
     let projects = h.call("list_projects", json!({})).unwrap();
@@ -930,7 +897,7 @@ fn a_session_keeps_its_odoo_version() {
     assert!(h
         .call(
             "set_session_version",
-            json!({"project": "Acme", "sessionId": id, "version": "latest"}),
+            json!({"sessionId": id, "version": "latest"}),
         )
         .unwrap_err()
         .contains("is not an Odoo version"));
@@ -980,11 +947,8 @@ fn messages_reuse_a_recent_check_of_the_assistants() {
     let id = h.new_session();
     let send = |text: &str| {
         h.events_until_finished(|| {
-            h.call(
-                "send_message",
-                json!({"project": "Acme", "sessionId": id, "text": text}),
-            )
-            .unwrap();
+            h.call("send_message", json!({"sessionId": id, "text": text}))
+                .unwrap();
         });
     };
     send("first");
@@ -1003,20 +967,14 @@ fn logging_in_meanwhile_is_seen_at_once() {
     let h = harness(false);
     let id = h.new_session();
     let refused = h
-        .call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi"}),
-        )
+        .call("send_message", json!({"sessionId": id, "text": "hi"}))
         .unwrap_err();
     assert!(refused.contains("not"), "{refused}");
     // The person logs in, in the terminal the app opened.
     h.assistants.lock().unwrap()[0] = status(Provider::Claude, Some(fake_claude()), true);
     let events = h.events_until_finished(|| {
-        h.call(
-            "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "hi"}),
-        )
-        .unwrap();
+        h.call("send_message", json!({"sessionId": id, "text": "hi"}))
+            .unwrap();
     });
     assert_eq!(events.last().unwrap()["event"]["kind"], "finished");
 }
@@ -1030,10 +988,7 @@ fn an_attached_report_is_mentioned_to_the_assistant_and_any_file_is_taken() {
     let notes = h.root.join("notes.txt");
     fs::write(&notes, "Mail anna@client.com about approvals").unwrap();
     let attached = h
-        .call(
-            "attach_file",
-            json!({"project": "Acme", "sessionId": id, "path": notes}),
-        )
+        .call("attach_file", json!({"sessionId": id, "path": notes}))
         .unwrap();
     assert_eq!(attached["textFile"], "attachments/notes.txt");
 
@@ -1042,14 +997,12 @@ fn an_attached_report_is_mentioned_to_the_assistant_and_any_file_is_taken() {
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Map this report",
+            json!({"sessionId": id, "text": "Map this report",
                    "attachments": [attachment]}),
         )
         .unwrap();
     });
-    let data = h
-        .call("load_session", json!({"project": "Acme", "sessionId": id}))
-        .unwrap();
+    let data = h.call("load_session", json!({"sessionId": id})).unwrap();
     let sent = data["transcript"][0]["text"].as_str().unwrap();
     assert!(sent.starts_with("Map this report"), "{sent}");
     assert!(sent.contains("attachments/quotation.md"), "{sent}");
@@ -1182,7 +1135,7 @@ fn sessions_are_found_by_what_was_said_in_them() {
     h.events_until_finished(|| {
         h.call(
             "send_message",
-            json!({"project": "Acme", "sessionId": id, "text": "Show the incoterm on the quotation"}),
+            json!({"sessionId": id, "text": "Show the incoterm on the quotation"}),
         )
         .unwrap();
     });

@@ -387,7 +387,7 @@ pub fn use_project_database(
     if databases.is_empty() {
         return Ok(());
     }
-    let meta = ws.session(project, session_id)?;
+    let meta = ws.session(session_id)?;
     let linked: Vec<(String, String)> = databases
         .iter()
         .filter_map(|d| {
@@ -402,7 +402,7 @@ pub fn use_project_database(
         (name, auto)
     });
     if let Some(db) = pick_database(current, &linked, meta.version.as_deref()) {
-        ws.set_database(project, session_id, Some(&db))?;
+        ws.set_database(session_id, Some(&db))?;
     }
     Ok(())
 }

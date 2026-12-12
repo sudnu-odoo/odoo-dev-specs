@@ -42,7 +42,7 @@ pub fn search(workspace: &Workspace, query: &str, limit: usize) -> Result<Vec<Se
                 continue;
             }
             let said: Vec<String> = workspace
-                .read_transcript(&project.name, &session.id)
+                .read_transcript(&session.id)
                 .unwrap_or_default()
                 .into_iter()
                 .filter_map(|e| match e {
@@ -115,9 +115,8 @@ fn snippet(text: &str, terms: &[String]) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn said(ws: &Workspace, project: &str, id: &str, user: &str, assistant: &str) {
+    fn said(ws: &Workspace, id: &str, user: &str, assistant: &str) {
         ws.append_transcript(
-            project,
             id,
             &[
                 TranscriptEntry::User { text: user.into() },
@@ -148,21 +147,18 @@ mod tests {
             .id;
         said(
             &ws,
-            "Acme",
             &a,
             "Add a Revise Quotation button",
             "The original quotation is cancelled.",
         );
         said(
             &ws,
-            "Acme",
             &b,
             "Show the expiration date on the stock report",
             "The lot's expiration_date is already printed under the barcode when it is set.",
         );
         said(
             &ws,
-            "Globex",
             &c,
             "A delivery window on orders",
             "Use the commitment date field.",

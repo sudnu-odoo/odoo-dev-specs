@@ -168,7 +168,7 @@ impl Workspace {
     /// Pin a session at the top of the sidebar, or unpin it. Not a change to the
     /// session: its place among the recent ones stays.
     pub fn pin_session(&self, id: &str, pinned: bool) -> Result<()> {
-        let dir = self.session_dir("", id)?;
+        let dir = self.session_dir(id)?;
         let mut meta = read_meta(&dir)?;
         meta.pinned = pinned.then_some(true);
         write_meta(&dir, &meta)
@@ -190,7 +190,7 @@ impl Workspace {
     /// # Errors
     /// Unknown session or project.
     pub fn move_session(&self, id: &str, project: &str) -> Result<()> {
-        let dir = self.session_dir("", id)?;
+        let dir = self.session_dir(id)?;
         let project = project.trim();
         if !project.is_empty() {
             self.project_dir(project)?;
@@ -266,14 +266,13 @@ impl Workspace {
         Ok(meta)
     }
 
-    pub fn session(&self, project: &str, id: &str) -> Result<SessionMeta> {
-        read_meta(&self.session_dir(project, id)?)
+    pub fn session(&self, id: &str) -> Result<SessionMeta> {
+        read_meta(&self.session_dir(id)?)
     }
 
-    /// Folder of an existing session, found by its id (`_project` is not needed: a
-    /// session moved to another project keeps its folder). Rejects ids that could
-    /// escape the root.
-    pub fn session_dir(&self, _project: &str, id: &str) -> Result<PathBuf> {
+    /// Folder of an existing session, found by its id (a session moved to another
+    /// project keeps its folder). Rejects ids that could escape the root.
+    pub fn session_dir(&self, id: &str) -> Result<PathBuf> {
         let id = Uuid::parse_str(id)
             .context("Invalid session id.")?
             .to_string();
@@ -286,63 +285,59 @@ impl Workspace {
         bail!("This session no longer exists.")
     }
 
-    pub fn rename_session(&self, project: &str, id: &str, title: &str) -> Result<SessionMeta> {
-        let title = validate_title(title)?;
-        self.update_meta(project, id, |m| m.title = title)
+    /// The project a session belongs to ("" = none), wherever its folder is.
+    pub fn project_of(&self, id: &str) -> Result<String> {
+        let dir = self.session_dir(id)?;
+        let folder = dir
+            .parent()
+            .and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Ok(member_of(&dir, &folder))
     }
 
-    pub fn delete_session(&self, project: &str, id: &str) -> Result<()> {
-        let dir = self.session_dir(project, id)?;
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<SessionMeta> {
+        let title = validate_title(title)?;
+        self.update_meta(id, |m| m.title = title)
+    }
+
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        let dir = self.session_dir(id)?;
         fs::remove_dir_all(&dir).with_context(|| format!("deleting {}", dir.display()))
     }
 
     /// Record that the AI conversation exists, and bump `updated_at`.
-    pub fn mark_started(&self, project: &str, id: &str) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| m.started = true)
+    pub fn mark_started(&self, id: &str) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.started = true)
     }
 
     /// Tie the session to the provider answering its first message.
-    pub fn set_provider(&self, project: &str, id: &str, provider: &str) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| m.provider = provider.to_string())
+    pub fn set_provider(&self, id: &str, provider: &str) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.provider = provider.to_string())
     }
 
     /// Remember the provider's conversation id, so later turns can resume it.
-    pub fn set_conversation_id(
-        &self,
-        project: &str,
-        id: &str,
-        conversation_id: &str,
-    ) -> Result<SessionMeta> {
-        self.update_meta(project, id, |m| {
+    pub fn set_conversation_id(&self, id: &str, conversation_id: &str) -> Result<SessionMeta> {
+        self.update_meta(id, |m| {
             m.conversation_id = Some(conversation_id.to_string());
         })
     }
 
-    pub fn set_hosting(
-        &self,
-        project: &str,
-        id: &str,
-        hosting: Option<&str>,
-    ) -> Result<SessionMeta> {
+    pub fn set_hosting(&self, id: &str, hosting: Option<&str>) -> Result<SessionMeta> {
         if let Some(h) = hosting {
             ensure!(HOSTINGS.contains(&h), "Unknown hosting: {h}");
         }
-        self.update_meta(project, id, |m| m.hosting = hosting.map(String::from))
+        self.update_meta(id, |m| m.hosting = hosting.map(String::from))
     }
 
-    pub fn set_version(
-        &self,
-        project: &str,
-        id: &str,
-        version: Option<&str>,
-    ) -> Result<SessionMeta> {
+    pub fn set_version(&self, id: &str, version: Option<&str>) -> Result<SessionMeta> {
         if let Some(v) = version {
             ensure!(
                 valid_version(v),
                 "\"{v}\" is not an Odoo version (like 19.0 or saas-19.2)."
             );
         }
-        self.update_meta(project, id, |m| m.version = version.map(String::from))
+        self.update_meta(id, |m| m.version = version.map(String::from))
     }
 
     /// The project's most recently changed session that has a hosting: new sessions
@@ -362,45 +357,40 @@ impl Workspace {
     }
 
     /// Choose the database for the session's screenshots (`None` = Auto).
-    pub fn set_database(&self, project: &str, id: &str, database: Option<&str>) -> Result<()> {
-        odoo_runtime::runtime::set_session_database(&self.session_dir(project, id)?, database)
+    pub fn set_database(&self, id: &str, database: Option<&str>) -> Result<()> {
+        odoo_runtime::runtime::set_session_database(&self.session_dir(id)?, database)
     }
 
-    pub fn read_scene(&self, project: &str, id: &str) -> Result<String> {
-        let path = self.session_dir(project, id)?.join(SCENE);
+    pub fn read_scene(&self, id: &str) -> Result<String> {
+        let path = self.session_dir(id)?.join(SCENE);
         fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))
     }
 
     /// Replace the diagram. Must be a valid `.excalidraw` document.
-    pub fn write_scene(&self, project: &str, id: &str, json: &str) -> Result<()> {
+    pub fn write_scene(&self, id: &str, json: &str) -> Result<()> {
         let v: Value = serde_json::from_str(json).context("The diagram is not valid JSON.")?;
         ensure!(
             v["type"] == "excalidraw",
             "The diagram is not an Excalidraw document."
         );
-        write_atomic(&self.session_dir(project, id)?.join(SCENE), json.as_bytes())
+        write_atomic(&self.session_dir(id)?.join(SCENE), json.as_bytes())
     }
 
-    pub fn append_transcript(
-        &self,
-        project: &str,
-        id: &str,
-        entries: &[TranscriptEntry],
-    ) -> Result<()> {
+    pub fn append_transcript(&self, id: &str, entries: &[TranscriptEntry]) -> Result<()> {
         let mut buf = String::new();
         for e in entries {
             buf.push_str(&serde_json::to_string(e)?);
             buf.push('\n');
         }
-        let path = self.session_dir(project, id)?.join(TRANSCRIPT);
+        let path = self.session_dir(id)?.join(TRANSCRIPT);
         let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
         file.write_all(buf.as_bytes())
             .with_context(|| format!("writing {}", path.display()))
     }
 
     /// Unreadable lines are skipped so one bad line never hides a whole chat.
-    pub fn read_transcript(&self, project: &str, id: &str) -> Result<Vec<TranscriptEntry>> {
-        let path = self.session_dir(project, id)?.join(TRANSCRIPT);
+    pub fn read_transcript(&self, id: &str) -> Result<Vec<TranscriptEntry>> {
+        let path = self.session_dir(id)?.join(TRANSCRIPT);
         if !path.exists() {
             return Ok(vec![]);
         }
@@ -418,13 +408,8 @@ impl Workspace {
         Ok(dir)
     }
 
-    fn update_meta(
-        &self,
-        project: &str,
-        id: &str,
-        change: impl FnOnce(&mut SessionMeta),
-    ) -> Result<SessionMeta> {
-        let dir = self.session_dir(project, id)?;
+    fn update_meta(&self, id: &str, change: impl FnOnce(&mut SessionMeta)) -> Result<SessionMeta> {
+        let dir = self.session_dir(id)?;
         let mut meta = read_meta(&dir)?;
         change(&mut meta);
         meta.updated_at = now_ms().max(meta.updated_at + 1);

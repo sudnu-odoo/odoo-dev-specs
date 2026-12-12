@@ -23,14 +23,9 @@ pub struct ChatEventPayload {
 /// Async so the window never waits: on Linux a plain command runs on the thread
 /// that draws the window.
 #[tauri::command]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Preserve the named top-level fields of the Tauri IPC request"
-)]
 pub async fn send_message<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
-    project: String,
     session_id: String,
     text: String,
     model: Option<String>,
@@ -50,10 +45,7 @@ pub async fn send_message<R: Runtime>(
     let Some((reservation, cancel_rx)) = state.running.reserve_turn(&session_id) else {
         return Err("The assistant is still answering in this session.".into());
     };
-    let meta = state
-        .workspace
-        .session(&project, &session_id)
-        .map_err(user_error)?;
+    let meta = state.workspace.session(&session_id).map_err(user_error)?;
     let settings = state.settings.load();
     let prepare = |assistants: &[ProviderStatus]| {
         specs_core::turn::prepare_turn(
@@ -81,7 +73,7 @@ pub async fn send_message<R: Runtime>(
     if let Some(provider) = turn.new_provider {
         state
             .workspace
-            .set_provider(&project, &session_id, provider.id())
+            .set_provider(&session_id, provider.id())
             .map_err(user_error)?;
     }
     let claude = turn.config;
@@ -102,7 +94,6 @@ pub async fn send_message<R: Runtime>(
         let turn = tauri::async_runtime::spawn(async move {
             chat::send_message(
                 &workspace,
-                &project,
                 &turn_session,
                 &text,
                 &claude,
@@ -129,13 +120,12 @@ pub async fn send_message<R: Runtime>(
 #[tauri::command]
 pub async fn attach_file(
     state: State<'_, AppState>,
-    project: String,
     session_id: String,
     path: std::path::PathBuf,
 ) -> CmdResult<specs_core::attachments::Attachment> {
     let dir = state
         .workspace
-        .session_dir(&project, &session_id)
+        .session_dir(&session_id)
         .map_err(user_error)?;
     tauri::async_runtime::spawn_blocking(move || {
         specs_core::attachments::attach(&dir, &path, &Default::default())
