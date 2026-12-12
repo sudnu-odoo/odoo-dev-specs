@@ -1,6 +1,5 @@
 use std::sync::{Arc, Mutex};
 
-use odoo_runtime::doctor::Probe;
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use specs_core::assistant::AssistantConfig;
 use specs_core::providers::ProviderStatus;
@@ -17,7 +16,6 @@ pub struct AppState {
     pub providers: Arc<dyn Fn() -> Vec<ProviderStatus> + Send + Sync>,
     pub launch: Arc<Launcher>,
     pub settings: Arc<SettingsStore>,
-    pub probe: Arc<dyn Fn() -> Probe + Send + Sync>,
     pub odoo: Arc<OdooRuntime>,
     pub setup: Arc<crate::setup::SetupState>,
     /// The last check of the assistants and when: checking runs their CLIs (over a
@@ -36,7 +34,6 @@ impl AppState {
             providers: Arc::new(crate::environment::provider_status),
             launch: Arc::new(crate::environment::open_in_terminal),
             settings: Arc::new(settings),
-            probe: Arc::new(crate::environment::probe),
             odoo: Arc::new(OdooRuntime::for_app(
                 OdooRuntime::default_root(),
                 Tools::default(),
@@ -82,11 +79,6 @@ impl AppState {
         launch: impl Fn(&[String]) -> Result<(), String> + Send + Sync + 'static,
     ) -> Self {
         self.launch = Arc::new(launch);
-        self
-    }
-
-    pub fn with_probe(mut self, probe: impl Fn() -> Probe + Send + Sync + 'static) -> Self {
-        self.probe = Arc::new(probe);
         self
     }
 }

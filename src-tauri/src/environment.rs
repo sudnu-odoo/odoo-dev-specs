@@ -1,48 +1,13 @@
-//! Gathers what the machine looks like into a [`Probe`], so `odoo_runtime::doctor`
-//! can turn it into the environment report shown on first run and in Settings.
+//! The AI assistants on this machine, and opening a terminal for their login.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use odoo_runtime::doctor::Probe;
 use odoo_runtime::process::run_with_timeout;
-use odoo_runtime::runtime::{Runtime, Tools};
 use specs_core::locate::locate;
 use specs_core::providers::Provider;
 use specs_core::providers::{self, ProviderStatus};
-
-/// Chrome/Chromium executable names, in the order we prefer them.
-const CHROME_NAMES: [&str; 4] = [
-    "google-chrome",
-    "google-chrome-stable",
-    "chromium",
-    "chromium-browser",
-];
-
-/// Inspect the real machine.
-pub fn probe() -> Probe {
-    Probe {
-        python: locate("python3"),
-        git: locate("git"),
-        postgres_ready: postgres_ready(),
-        postgres_client: locate("pg_isready").is_some() || locate("psql").is_some(),
-        odoo_sources: Runtime::new(Runtime::default_root(), Tools::default()).source_dirs(),
-        chrome: CHROME_NAMES.iter().find_map(|name| locate(name)),
-        claude: locate("claude"),
-        antigravity: locate("agy"),
-    }
-}
-
-/// `pg_isready` exits 0 when PostgreSQL is accepting connections.
-fn postgres_ready() -> bool {
-    run_ok("pg_isready", &["-q"])
-}
-
-fn run_ok(program: &str, args: &[&str]) -> bool {
-    run_with_timeout(Command::new(program).args(args), Duration::from_secs(10))
-        .is_ok_and(|out| out.is_some_and(|out| out.status.success()))
-}
 
 /// Is each AI provider installed and logged in? Asks the CLIs themselves.
 pub fn provider_status() -> Vec<ProviderStatus> {

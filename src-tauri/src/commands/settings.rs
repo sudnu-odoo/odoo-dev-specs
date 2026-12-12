@@ -27,9 +27,26 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Cm
         .map_err(user_error)
 }
 
-/// The first-run / Settings environment report (Python, git, PostgreSQL, source, Chrome, AI).
+/// The first-run / Settings environment report: the system's programs as the
+/// setup screen sees them, the Odoo source and the AI assistants.
 #[tauri::command]
 pub async fn check_environment(state: State<'_, AppState>) -> CmdResult<Report> {
-    let probe = state.probe.clone();
-    blocking(move || doctor::check(&probe())).await
+    let (setup, odoo, providers) = (
+        state.setup.clone(),
+        state.odoo.clone(),
+        state.providers.clone(),
+    );
+    blocking(move || {
+        let system = odoo_runtime::system::report(&(setup.hooks.probe)());
+        let probe = doctor::Probe {
+            odoo_sources: odoo.source_dirs(),
+            assistants: providers()
+                .into_iter()
+                .filter(|p| p.installed)
+                .map(|p| p.name)
+                .collect(),
+        };
+        doctor::check(&system, &probe)
+    })
+    .await
 }

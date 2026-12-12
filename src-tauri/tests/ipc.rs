@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use odoo_dev_specs_lib::{register, AppState, CHAT_EVENT, DIAGRAM_SESSION_EVENT, DIAGRAM_WINDOW};
 use odoo_dev_specs_lib::{GithubStatus, SetupHooks};
-use odoo_runtime::doctor::Probe;
 use odoo_runtime::runtime::{Runtime as OdooRuntime, Tools};
 use odoo_runtime::system::SystemProbe;
 use serde_json::{json, Value};
@@ -19,19 +18,6 @@ use specs_core::providers::ProviderStatus;
 use specs_core::settings::SettingsStore;
 use specs_core::workspace::Workspace;
 
-/// A fully healthy machine, so `check_environment` reports ready unless a test says otherwise.
-fn test_probe() -> Probe {
-    Probe {
-        python: Some("/bin/python3".into()),
-        git: Some("/bin/git".into()),
-        postgres_ready: true,
-        postgres_client: true,
-        odoo_sources: vec!["/src/odoo".into(), "/src/enterprise".into()],
-        chrome: Some("/bin/chrome".into()),
-        claude: Some("/bin/claude".into()),
-        antigravity: Some("/bin/agy".into()),
-    }
-}
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
     get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
@@ -223,7 +209,6 @@ exit 0
     let state = AppState::new(Workspace::new(&root), assistant, settings)
         .with_odoo(odoo)
         .with_setup(hooks)
-        .with_probe(test_probe)
         .with_providers(move || {
             counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             answers.lock().unwrap().clone()
@@ -512,14 +497,37 @@ fn settings_default_then_round_trip() {
 #[test]
 fn check_environment_reports_each_requirement() {
     let h = harness(true);
+    // The same machine the setup screen sees: Python only, on a fresh computer.
+    let report = h.call("check_environment", json!({})).unwrap();
+    let missing: Vec<&str> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["status"] == "missing")
+        .map(|c| c["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(missing, ["postgresql", "python", "git", "pdf", "chrome"]);
+
+    h.call("install_tools", json!({})).unwrap();
     let report = h.call("check_environment", json!({})).unwrap();
     let checks = report["checks"].as_array().unwrap();
     let keys: Vec<&str> = checks.iter().map(|c| c["key"].as_str().unwrap()).collect();
     assert_eq!(
         keys,
-        ["python", "git", "postgresql", "odoo_source", "chrome", "ai"]
+        [
+            "postgresql",
+            "python",
+            "git",
+            "pdf",
+            "chrome",
+            "odoo_source",
+            "ai"
+        ]
     );
-    assert!(checks.iter().all(|c| c["status"] == "ok"), "{report}");
+    let not_ok: Vec<_> = checks.iter().filter(|c| c["status"] != "ok").collect();
+    // No Odoo source is downloaded in the harness: only a warning.
+    assert_eq!(not_ok.len(), 1, "{report}");
+    assert_eq!(not_ok[0]["key"], "odoo_source");
 }
 
 #[test]
