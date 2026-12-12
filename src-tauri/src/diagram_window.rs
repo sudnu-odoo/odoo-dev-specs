@@ -9,7 +9,7 @@ use tauri::{
 
 pub const MAIN_WINDOW: &str = "main";
 pub const DIAGRAM_WINDOW: &str = "diagram";
-/// Sent to the diagram window: show this session (payload: [`DiagramTarget`]).
+/// Sent to the diagram window: show this session (payload: `DiagramTarget`).
 pub const DIAGRAM_SESSION_EVENT: &str = "diagram-session";
 /// Sent when the diagram window is gone, so the main window shows the diagram again.
 pub const DIAGRAM_DOCKED_EVENT: &str = "diagram-docked";

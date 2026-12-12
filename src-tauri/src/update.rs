@@ -1,4 +1,4 @@
-//! Updates from the project's GitHub Releases (like Atoll): is there a newer
+//! Updates from the project's GitHub Releases: is there a newer
 //! version, what changed, and installing its .deb with Ubuntu's password window,
 //! then restarting into it. Development builds never offer updates.
 

@@ -118,8 +118,8 @@ pub async fn send_message<R: Runtime>(
     Ok(())
 }
 
-/// Attach a file (a PDF report) to the session: its text, with personal data
-/// removed, and a small layout picture are kept for the AI; the file itself is not.
+/// Attach any file to the session; what is kept for the AI is decided by
+/// [`specs_core::attachments::attach`].
 #[tauri::command]
 pub async fn attach_file(
     state: State<'_, AppState>,

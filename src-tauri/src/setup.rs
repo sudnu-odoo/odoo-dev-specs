@@ -25,7 +25,7 @@ pub use tasks::{Task, TaskState};
 
 const WEEK: Duration = Duration::from_secs(7 * 24 * 3600);
 
-/// Name of the event carrying a [`TaskUpdate`] to the UI.
+/// Name of the event carrying a `TaskUpdate` to the UI.
 pub const SETUP_EVENT: &str = "setup-progress";
 
 /// Runs the fix script as root; returns its output, or a sentence for the user.
@@ -545,8 +545,6 @@ pub async fn use_odoo_folder(
         .await?
         .map_err(user_error)
 }
-
-// --- The real machine --------------------------------------------------------------
 
 fn github_status(odoo: &OdooRuntime) -> GithubStatus {
     let installed = specs_core::locate::locate("gh").is_some();
