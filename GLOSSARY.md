@@ -10,16 +10,24 @@ A desktop app where functional consultants write Odoo specs with an AI that can 
 The workspace for one client, holding its chats, files, client modules, Studio customizations and project databases.
 _Avoid_: Workspace, client folder
 
-**Chat**:
-One conversation with the AI, inside a project or on its own.
-_Avoid_: Session, conversation, thread
+**Session**:
+One conversation with the AI, inside a project or on its own. A session uses at most one database, and that database's Odoo version is the session's version.
+_Avoid_: Chat, conversation, thread
+
+**Database access**:
+What the AI may do on a session's database: Ask first (installs apps, asks before changing records), Auto (may make sample records) or Read only (never sets up or changes a database).
+_Avoid_: Permission level, mode
+
+**Version token**:
+A `/version-sh-19.0` or `/version-saas-19.3` word in a message, asking the AI to compare that version's source code. It needs no database.
+_Avoid_: Version tag
 
 **Project database**:
 A local Odoo database that belongs to exactly one project and can only be used by that project's chats.
 _Avoid_: Linked database, shared database
 
 **Default database**:
-The project database a chat in the project uses when the AI first needs Odoo.
+The project database a session in the project uses when the AI first needs Odoo. When the project has none, the person picks a version and one is made.
 _Avoid_: Main database, primary database
 
 **Database outside projects**:
