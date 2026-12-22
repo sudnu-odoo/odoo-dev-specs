@@ -59,6 +59,7 @@ export default function DatabaseCustomizations({ database, actions, onClose }: D
   return (
     <Modal label="Client modules and Studio" onClose={onClose} width="720px">
       <div className="dialog database-customizations">
+        <h2>Client modules and Studio</h2>
         {owner && (
           <ProjectContextDialog
             project={owner}

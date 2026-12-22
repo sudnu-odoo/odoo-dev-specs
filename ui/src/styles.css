@@ -3591,7 +3591,7 @@ p {
 }
 .module-state-row {
   display: grid;
-  grid-template-columns: minmax(140px, 200px) 170px 1fr auto;
+  grid-template-columns: minmax(120px, 200px) 150px minmax(0, 1fr) auto;
   gap: 12px;
   align-items: center;
   padding: 10px 14px;
@@ -3617,4 +3617,9 @@ p {
   align-items: center;
   gap: 8px;
   padding: 4px 0;
+}
+.database-customizations .database-details {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }

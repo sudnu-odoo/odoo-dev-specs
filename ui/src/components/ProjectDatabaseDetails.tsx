@@ -168,7 +168,7 @@ function ModuleRow({
       <code>{m.name}</code>
       <span className={`state state-${stateTone(s)}`}>{stateLabel(s)}</span>
       <span className="context-hint">
-        {s.kind === "updateReady" && "Files changed. Update when you are ready."}
+        {s.kind === "updateReady" && "Files changed."}
         {s.kind === "cantInstall" && reasonText(s.reason)}
         {s.kind === "removedFromFolder" && "Still installed on this database."}
       </span>
