@@ -211,6 +211,47 @@ fn spreadsheet_text(path: &Path, name: &str) -> Result<(String, u32)> {
     Ok((md, removed))
 }
 
+/// A spreadsheet for the person to read: each sheet as a Markdown table.
+/// Nothing is removed: it is shown on this computer only, never sent to the AI.
+///
+/// # Errors
+/// The file is not a spreadsheet calamine can read.
+pub fn spreadsheet_tables(path: &Path) -> Result<String> {
+    use calamine::{open_workbook_auto, Data, Reader};
+    let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
+    let cell = |c: &Data| match c {
+        Data::Empty => String::new(),
+        other => other.to_string().replace('|', "\\|").replace('\n', " "),
+    };
+    let sheets = book.sheet_names();
+    let mut md = String::new();
+    for sheet in &sheets {
+        let Ok(range) = book.worksheet_range(sheet) else {
+            continue;
+        };
+        let mut rows = range.rows();
+        let Some(head) = rows.next() else {
+            continue;
+        };
+        if sheets.len() > 1 {
+            md.push_str(&format!("## {sheet}\n\n"));
+        }
+        let line = |row: &[Data]| {
+            format!(
+                "| {} |\n",
+                row.iter().map(cell).collect::<Vec<_>>().join(" | ")
+            )
+        };
+        md.push_str(&line(head));
+        md.push_str(&format!("|{}\n", " --- |".repeat(head.len())));
+        for row in rows {
+            md.push_str(&line(row));
+        }
+        md.push('\n');
+    }
+    Ok(md)
+}
+
 /// Files kept as they are: source code (no personal data to look for, and
 /// redacting numbers would change the code). Formats that often carry exported
 /// records (xml, html, sql, yml, po) are not here: they are redacted like text.

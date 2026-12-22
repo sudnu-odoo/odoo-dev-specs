@@ -36,6 +36,8 @@ pub struct ProjectFile {
     pub shown: String,
     /// The session it was attached in; `None` for the project's own files.
     pub session_id: Option<String>,
+    /// Made by the AI in that session (its `outputs/` folder), not attached.
+    pub output: bool,
     pub session_title: Option<String>,
     #[ts(type = "number")]
     pub bytes: u64,
@@ -66,6 +68,7 @@ pub fn overview(ws: &Workspace, project: &str) -> Result<ProjectOverview> {
             shown: shown_name(&project_files.join(&f.name), &f.name),
             name: f.name,
             session_id: None,
+            output: false,
             session_title: None,
             bytes: f.bytes,
         })
@@ -95,30 +98,37 @@ pub fn overview(ws: &Workspace, project: &str) -> Result<ProjectOverview> {
                 elements,
             });
         }
-        let Ok(entries) = fs::read_dir(dir.join(crate::attachments::FOLDER)) else {
-            continue;
-        };
-        let mut own: Vec<ProjectFile> = entries
-            .flatten()
-            .filter(|e| e.path().is_file())
-            .filter(|e| {
-                !e.file_name()
-                    .to_string_lossy()
-                    .ends_with(crate::attachments::LAYOUT_SUFFIX)
-            })
-            .map(|e| {
-                let name = e.file_name().to_string_lossy().into_owned();
-                ProjectFile {
-                    shown: shown_name(&e.path(), &name),
-                    name,
-                    session_id: Some(s.id.clone()),
-                    session_title: Some(s.title.clone()),
-                    bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
-                }
-            })
-            .collect();
-        own.sort_by(|a, b| a.name.cmp(&b.name));
-        files.extend(own);
+        for (folder, output) in [(crate::attachments::FOLDER, false), (OUTPUTS, true)] {
+            let Ok(entries) = fs::read_dir(dir.join(folder)) else {
+                continue;
+            };
+            let mut own: Vec<ProjectFile> = entries
+                .flatten()
+                .filter(|e| e.path().is_file())
+                .filter(|e| {
+                    !e.file_name()
+                        .to_string_lossy()
+                        .ends_with(crate::attachments::LAYOUT_SUFFIX)
+                })
+                .map(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    ProjectFile {
+                        shown: if output {
+                            name.clone()
+                        } else {
+                            shown_name(&e.path(), &name)
+                        },
+                        name,
+                        session_id: Some(s.id.clone()),
+                        session_title: Some(s.title.clone()),
+                        output,
+                        bytes: e.metadata().map(|m| m.len()).unwrap_or(0),
+                    }
+                })
+                .collect();
+            own.sort_by(|a, b| a.name.cmp(&b.name));
+            files.extend(own);
+        }
     }
     Ok(ProjectOverview { drawings, files })
 }
@@ -144,20 +154,41 @@ fn shown_name(path: &Path, name: &str) -> String {
     name.to_string()
 }
 
-/// Open a project file, or a session's when `session` is given.
-pub fn open_file(
+/// The folder of a session where the AI saves the files it makes.
+pub const OUTPUTS: &str = "outputs";
+
+/// Where a project file is, or a session's when `session` is given (one the AI
+/// made when `output`).
+///
+/// # Errors
+/// The name is not a plain file name, or the file is not there.
+pub fn file_path(
     ws: &Workspace,
     project: &str,
     session: Option<&str>,
+    output: bool,
     name: &str,
-) -> Result<FileContent> {
+) -> Result<std::path::PathBuf> {
     let name = plain_name(name)?;
     let folder = match session {
+        Some(id) if output => ws.session_dir(id)?.join(OUTPUTS),
         Some(id) => ws.session_dir(id)?.join(crate::attachments::FOLDER),
         None => files_dir(ws, project)?,
     };
     let path = folder.join(name);
     ensure!(path.is_file(), "That file is not there any more.");
+    Ok(path)
+}
+
+/// Open a project file, or a session's when `session` is given.
+pub fn open_file(
+    ws: &Workspace,
+    project: &str,
+    session: Option<&str>,
+    output: bool,
+    name: &str,
+) -> Result<FileContent> {
+    let path = file_path(ws, project, session, output, name)?;
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
@@ -169,6 +200,22 @@ pub fn open_file(
         "webp" => Some("image/webp"),
         _ => None,
     };
+    if matches!(ext.as_str(), "xlsx" | "xls" | "xlsm" | "ods") {
+        return Ok(FileContent {
+            text: Some(crate::attachments::spreadsheet_tables(&path)?),
+            image: None,
+        });
+    }
+    if ext == "pdf" {
+        use base64::Engine;
+        // The first page, wide enough to read; the whole file opens in its own app.
+        let png = crate::attachments::pdf_thumbnail(&path, &Default::default(), 1400)?;
+        let data = base64::engine::general_purpose::STANDARD.encode(png);
+        return Ok(FileContent {
+            text: None,
+            image: Some(format!("data:image/png;base64,{data}")),
+        });
+    }
     Ok(match mime {
         Some(mime) => {
             use base64::Engine;

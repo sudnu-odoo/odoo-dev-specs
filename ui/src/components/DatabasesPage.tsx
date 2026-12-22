@@ -149,14 +149,14 @@ export default function DatabasesPage({
             setPage(0);
           }}
         />
-        {filtered.length > PAGE_SIZE && (
+        {filtered.length > 0 && (
           <nav className="database-pager" aria-label="Database pages">
             <span>
               {start + 1}–{Math.min(start + PAGE_SIZE, filtered.length)} / {filtered.length}
             </span>
             <button
               type="button"
-              className="icon-btn"
+              className="pager-btn"
               aria-label="Previous"
               disabled={currentPage === 0}
               onClick={() => goTo(currentPage - 1)}
@@ -165,7 +165,7 @@ export default function DatabasesPage({
             </button>
             <button
               type="button"
-              className="icon-btn"
+              className="pager-btn"
               aria-label="Next"
               disabled={start + PAGE_SIZE >= filtered.length}
               onClick={() => goTo(currentPage + 1)}

@@ -228,11 +228,11 @@ fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
         [("kickoff.md", None), ("quotation.pdf", Some("Approvals"))]
     );
 
-    let text = project_context::open_file(&ws, "Acme", Some(&a.id), "quotation.md").unwrap();
+    let text = project_context::open_file(&ws, "Acme", Some(&a.id), false, "quotation.md").unwrap();
     assert!(text.text.unwrap().contains("A report"));
-    let own = project_context::open_file(&ws, "Acme", None, "kickoff.md").unwrap();
+    let own = project_context::open_file(&ws, "Acme", None, false, "kickoff.md").unwrap();
     assert_eq!(own.text.as_deref(), Some("Kickoff"));
-    assert!(project_context::open_file(&ws, "Acme", None, "../../etc/passwd").is_err());
+    assert!(project_context::open_file(&ws, "Acme", None, false, "../../etc/passwd").is_err());
 }
 
 #[test]
@@ -436,7 +436,7 @@ fn a_file_opens_from_the_project_and_pictures_have_a_preview() {
     project_context::add_file(&ws, "Acme", &notes).unwrap();
     let tools = specs_core::attachments::PdfTools::default();
 
-    let path = project_context::file_path(&ws, "Acme", "floor.png").unwrap();
+    let path = project_context::file_path(&ws, "Acme", None, false, "floor.png").unwrap();
     assert_eq!(fs::read(path).unwrap(), b"\x89PNG fake");
     let preview = project_context::file_preview(&ws, "Acme", "floor.png", &tools).unwrap();
     assert!(preview.unwrap().starts_with("data:image/png;base64,"));
@@ -446,7 +446,55 @@ fn a_file_opens_from_the_project_and_pictures_have_a_preview() {
     );
 
     // Only files of the project, never a path out of it.
-    assert!(project_context::file_path(&ws, "Acme", "missing.pdf").is_err());
-    assert!(project_context::file_path(&ws, "Acme", "../project.json").is_err());
+    assert!(project_context::file_path(&ws, "Acme", None, false, "missing.pdf").is_err());
+    assert!(project_context::file_path(&ws, "Acme", None, false, "../project.json").is_err());
     assert!(project_context::file_preview(&ws, "Acme", "..", &tools).is_err());
+}
+
+#[test]
+fn files_the_ai_makes_in_a_session_are_listed_as_its_outputs() {
+    let (_d, ws) = workspace();
+    let s = ws
+        .create_session("Acme", "Valuation", specs_core::providers::Provider::Claude)
+        .unwrap();
+    let out = ws
+        .session_dir(&s.id)
+        .unwrap()
+        .join(project_context::OUTPUTS);
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("check.md"), "Totals match").unwrap();
+
+    let o = project_context::overview(&ws, "Acme").unwrap();
+    let made: Vec<_> = o.files.iter().filter(|f| f.output).collect();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].session_id.as_deref(), Some(s.id.as_str()));
+    let text = project_context::open_file(&ws, "Acme", Some(&s.id), true, "check.md").unwrap();
+    assert_eq!(text.text.as_deref(), Some("Totals match"));
+    // The same name is not looked for among the attachments.
+    assert!(project_context::open_file(&ws, "Acme", Some(&s.id), false, "check.md").is_err());
+}
+
+#[test]
+fn a_spreadsheet_the_ai_made_reads_as_a_table() {
+    let (_d, ws) = workspace();
+    let s = ws
+        .create_session("Acme", "Prices", specs_core::providers::Provider::Claude)
+        .unwrap();
+    let out = ws
+        .session_dir(&s.id)
+        .unwrap()
+        .join(project_context::OUTPUTS);
+    fs::create_dir_all(&out).unwrap();
+    fs::copy(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/prices.xlsx"),
+        out.join("prices.xlsx"),
+    )
+    .unwrap();
+    let text = project_context::open_file(&ws, "Acme", Some(&s.id), true, "prices.xlsx")
+        .unwrap()
+        .text
+        .unwrap();
+    let lines: Vec<_> = text.lines().filter(|l| l.starts_with('|')).collect();
+    assert!(lines.len() >= 3, "{text}");
+    assert!(lines[1].contains("---"), "{text}");
 }

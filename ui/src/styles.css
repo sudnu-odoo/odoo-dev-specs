@@ -4887,3 +4887,364 @@ p {
   align-items: flex-start;
   gap: 0;
 }
+
+/* Toggle and primary action share one row height, whatever the font renders. */
+.sheet-actions-end {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  height: 34px;
+}
+.sheet-actions .sheet-actions-end > .btn,
+.sheet-actions .sheet-actions-end > .view-toggle {
+  height: 100%;
+}
+.sheet-actions .view-toggle {
+  position: relative;
+  align-items: stretch;
+  padding: 3px;
+}
+.sheet-actions .view-toggle button {
+  width: 32px;
+  height: auto;
+}
+
+/* Blocks/list: a thumb slides under the picked icon, and the new view slides in from its side. */
+.view-toggle {
+  position: relative;
+}
+.view-toggle button {
+  position: relative;
+  z-index: 1;
+}
+.view-toggle button[aria-checked="true"] {
+  background: none;
+  box-shadow: none;
+}
+.view-toggle-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 3px;
+  width: 32px;
+  border-radius: calc(var(--r-md) - 3px);
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+  transition: transform 200ms ease;
+}
+.view-toggle[data-layout="list"] .view-toggle-thumb {
+  /* One button plus the 2px gap. */
+  transform: translateX(34px);
+}
+.layout-swap-grid {
+  animation: tab-in-left 200ms ease;
+}
+.layout-swap-list {
+  animation: tab-in-right 200ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-toggle-thumb,
+  .layout-swap-grid,
+  .layout-swap-list {
+    transition: none;
+    animation: none;
+  }
+}
+
+.file-opening {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.file-card-open .file-opening {
+  position: absolute;
+  top: 18px;
+  left: 18px;
+  margin: 0;
+  padding: 3px 8px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+}
+.file-card-open[aria-busy="true"],
+.sheet-item-open[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* The count leads the row, like Odoo's record count. */
+.sheet-actions-start .list-count {
+  margin-left: 0;
+  font-size: var(--fs-sm);
+}
+.sheet-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 200px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* Odoo's control panel: a rounded search, the pager right beside it, options as wide as the search. */
+.databases .facet-search {
+  border-radius: 999px;
+  padding-left: 14px;
+}
+.facet-options {
+  right: 0;
+  min-width: 0;
+}
+.database-pager {
+  gap: 0;
+}
+.database-pager span {
+  margin-right: 10px;
+  color: var(--text);
+  font-weight: 600;
+}
+.pager-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--input-border, var(--border));
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.pager-btn:first-of-type {
+  border-radius: var(--r-md) 0 0 var(--r-md);
+}
+.pager-btn:last-of-type {
+  margin-left: -1px;
+  border-radius: 0 var(--r-md) var(--r-md) 0;
+}
+.pager-btn:hover:not(:disabled) {
+  background: var(--bg);
+}
+.pager-btn:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.database-pager .pager-btn:first-of-type svg {
+  transform: rotate(90deg);
+}
+.database-pager .pager-btn:last-of-type svg {
+  transform: rotate(-90deg);
+}
+.databases .list-control .list-count {
+  margin-left: 0;
+  font-size: var(--fs-sm);
+}
+
+/* Breadcrumb: the project leads to its page, the title renames in place. */
+.session-crumb-link {
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.session-crumb-link:hover {
+  background: var(--hover, color-mix(in srgb, var(--text) 8%, transparent));
+  color: var(--text);
+}
+.session-crumb-title.session-crumb-link {
+  cursor: text;
+}
+.session-crumb-input {
+  min-width: 0;
+  padding: 1px 6px;
+  margin: -2px -6px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.menu-item-2line > .icon {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.menu-item-2line[aria-checked="true"] > .icon {
+  color: var(--text);
+}
+
+/* Side panel: the session's artifacts as a list, as in Orca; a file opens in place. */
+.artifact-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.artifact-pane-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.artifact-pane-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.artifact-back svg {
+  transform: rotate(90deg);
+}
+.artifact-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.artifact-panel-home {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.artifact-panel-list {
+  width: min(400px, 100%);
+}
+.artifact-section h3 {
+  margin: 16px 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+.artifact-section ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.artifact-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.artifact-item:hover {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+.artifact-item:focus-visible {
+  outline: 2px solid var(--accent);
+}
+.artifact-item-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-item-meta {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.artifact-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-md);
+}
+.artifact-tile.tone-pink {
+  color: #f472b6;
+  background: color-mix(in srgb, #f472b6 16%, transparent);
+}
+.artifact-tile.tone-orange {
+  color: #fb923c;
+  background: color-mix(in srgb, #fb923c 16%, transparent);
+}
+.artifact-tile.tone-purple {
+  color: #c084fc;
+  background: color-mix(in srgb, #c084fc 16%, transparent);
+}
+.artifact-tile.tone-red {
+  color: #f87171;
+  background: color-mix(in srgb, #f87171 16%, transparent);
+}
+.artifact-tile.tone-green {
+  color: #4ade80;
+  background: color-mix(in srgb, #4ade80 16%, transparent);
+}
+.artifact-tile.tone-blue {
+  color: #60a5fa;
+  background: color-mix(in srgb, #60a5fa 16%, transparent);
+}
+.artifact-tile.tone-grey {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.artifact-panel-hint {
+  margin: 20px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.artifact-file {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+.artifact-file img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+  background: #fff;
+}
+.artifact-file-text {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: var(--fs-sm);
+}
+
+/* The chip sits at the composer's left edge: open towards the right. */
+.model-menu .menu.permission-menu {
+  left: 0;
+  right: auto;
+}
+.view-toggle .view-toggle-thumb {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+.view-toggle button[aria-checked="true"] {
+  color: var(--text);
+}
+
+/* A spreadsheet in the side panel: a plain grid that scrolls sideways. */
+.artifact-file-text table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.artifact-file-text th,
+.artifact-file-text td {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}

@@ -28,7 +28,7 @@ export default function ArtifactsDialog({ drawings, loadScene, onOpen, onClose }
           hint="Drawings and files the AI makes in this project's sessions appear here."
         />
       ) : layout === "list" ? (
-        <ul className="artifact-list" aria-label="Artifacts">
+        <ul className="artifact-list layout-swap-list" aria-label="Artifacts">
           {drawings.map((d) => (
             <li key={d.sessionId}>
               <button type="button" className="artifact-row" onClick={() => onOpen(d)}>
@@ -41,7 +41,7 @@ export default function ArtifactsDialog({ drawings, loadScene, onOpen, onClose }
           ))}
         </ul>
       ) : (
-        <div className="drawing-grid" aria-label="Artifacts">
+        <div className="drawing-grid layout-swap-grid" aria-label="Artifacts">
           {drawings.map((d) => (
             <button key={d.sessionId} type="button" className="drawing-card" onClick={() => onOpen(d)}>
               <DrawingThumb title={d.title} load={() => loadScene(d.sessionId)} />

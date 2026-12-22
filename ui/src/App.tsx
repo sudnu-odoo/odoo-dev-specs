@@ -16,6 +16,7 @@ import NewDatabaseDialog from "./components/NewDatabaseDialog";
 import SetupScreen from "./components/SetupScreen";
 import UpdateBanner from "./components/UpdateBanner";
 import type { SessionRef } from "./lib/types";
+import { Icon } from "./components/Icon";
 
 const sameSession = (a: SessionRef | null, b: SessionRef | null) =>
   !!a && !!b && a.project === b.project && a.sessionId === b.sessionId;
@@ -28,6 +29,7 @@ import Sidebar from "./components/Sidebar";
 import { useAssistants } from "./app/useAssistants";
 import { useSpecPanel } from "./app/useSpecPanel";
 import SessionHeader from "./components/SessionHeader";
+import { ArtifactFile, ArtifactList, type ArtifactSource } from "./components/SessionArtifacts";
 import NewProjectDialog from "./components/NewProjectDialog";
 import ProjectContextDialog from "./components/ProjectContextDialog";
 import ProjectPage, { type ProjectPageActions } from "./components/ProjectPage";
@@ -92,6 +94,12 @@ function chatDatabases(
   return all.filter((d) => !owners[d.name] && (!version || d.version === version));
 }
 
+const ARTIFACTS: ArtifactSource = {
+  overview: api.projectOverview,
+  openFile: api.openProjectFile,
+  launchFile: api.launchProjectFile,
+};
+
 export default function App() {
   useAppTheme();
   useAppTextSize();
@@ -101,6 +109,9 @@ export default function App() {
   useShortcut("0", () => setTextSize(1));
   const app = useSpecsApp();
   const spec = useSpecPanel();
+  const shownSession = app.selected?.sessionId;
+  const backToList = spec.back;
+  useEffect(() => backToList(), [shownSession, backToList]);
   const [dialog, setDialog] = useState<"search" | "project" | null>(null);
   const [contextProject, setContextProject] = useState<string | null>(null);
   useShortcut("k", () => setDialog("search"));
@@ -215,7 +226,16 @@ export default function App() {
           : (odooProgress ?? undefined)
       }
       onAttach={app.attach}
-      onOpenSpec={() => (app.diagramDetached ? app.dockDiagram() : spec.setOpen(true))}
+      onOpenSpec={() =>
+        app.diagramDetached
+          ? app.dockDiagram()
+          : app.selected &&
+            spec.show({
+              kind: "drawing",
+              sessionId: app.selected.sessionId,
+              title: app.session?.meta.title ?? "",
+            })
+      }
       onStop={app.stop}
       models={app.models}
       selectedModel={app.selectedModel}
@@ -274,6 +294,75 @@ export default function App() {
       }
     />
   );
+
+  // The side panel: the session's artifacts, or one of them.
+  const artifactPane = (ref: SessionRef, title: string) => {
+    const item = spec.item;
+    const backButton = (
+      <button type="button" className="btn artifact-back" onClick={spec.back}>
+        <Icon name="chevron" size={14} /> Artifacts
+      </button>
+    );
+    if (item.kind === "drawing") {
+      const own = item.sessionId === ref.sessionId;
+      return (
+        <SessionDiagram
+          key={item.sessionId}
+          sessionRef={{ project: ref.project, sessionId: item.sessionId }}
+          title={own ? title : item.title}
+          actions={
+            <>
+              {backButton}
+              {own && (
+                <button
+                  className="btn"
+                  title="Edit the diagram in a separate window"
+                  onClick={app.detachDiagram}
+                >
+                  Open in new window
+                </button>
+              )}
+            </>
+          }
+        />
+      );
+    }
+    return (
+      <div className="artifact-pane">
+        <div className="artifact-pane-bar">
+          {item.kind === "file" ? (
+            <>
+              {backButton}
+              <span className="artifact-pane-title" title={item.shown}>
+                {item.shown}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void ARTIFACTS.launchFile(ref.project, item.name, item.sessionId, item.output)}
+              >
+                <Icon name="external" size={14} /> Open in its app
+              </button>
+            </>
+          ) : (
+            <span className="artifact-pane-title">Artifacts</span>
+          )}
+        </div>
+        {item.kind === "file" ? (
+          <ArtifactFile project={ref.project} item={item} source={ARTIFACTS} />
+        ) : (
+          <ArtifactList
+            project={ref.project}
+            sessionId={ref.sessionId}
+            title={title}
+            refreshKey={app.chat.running}
+            source={ARTIFACTS}
+            onShow={spec.show}
+          />
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="app">
@@ -375,6 +464,11 @@ export default function App() {
                 title={app.session.meta.title}
                 specOpen={spec.open && !app.diagramDetached}
                 onToggleSpec={() => (app.diagramDetached ? app.dockDiagram() : spec.toggle())}
+                onOpenProject={() => {
+                  setPageProject(app.selected!.project);
+                  setView("project");
+                }}
+                onRename={(title) => void app.renameSession(app.selected!, title)}
               />
             )}
             {app.diagramDetached ? (
@@ -395,19 +489,7 @@ export default function App() {
                 </Panel>
                 <PanelResizeHandle className="resize-handle" />
                 <Panel defaultSize={58} minSize={30}>
-                  <SessionDiagram
-                    sessionRef={app.selected}
-                    title={app.session.meta.title}
-                    actions={
-                      <button
-                        className="btn"
-                        title="Edit the diagram in a separate window"
-                        onClick={app.detachDiagram}
-                      >
-                        Open in new window
-                      </button>
-                    }
-                  />
+                  {artifactPane(app.selected, app.session.meta.title)}
                 </Panel>
               </PanelGroup>
             ) : (

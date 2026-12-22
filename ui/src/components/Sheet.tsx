@@ -94,8 +94,12 @@ export function SheetContent({
       {(bar || tools || action) && (
         <div className="sheet-actions">
           <div className="sheet-actions-start">{bar}</div>
-          {tools}
-          {action}
+          {(tools || action) && (
+            <div className="sheet-actions-end">
+              {tools}
+              {action}
+            </div>
+          )}
         </div>
       )}
       <div className={`sheet-body ${bodyClassName}`}>{children}</div>

@@ -204,7 +204,8 @@ async function openSession(title: string) {
 const message = () => screen.getByRole("textbox", { name: "Message" });
 /** The spec panel starts hidden: open it like a person would. */
 async function showSpec() {
-  await userEvent.click(await screen.findByRole("button", { name: /^Spec/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /^Artifacts/ }));
+  await userEvent.click(await screen.findByRole("button", { name: /Spec drawing/ }));
 }
 
 /** Pick an action from a row's ⋯ menu. */
@@ -214,18 +215,33 @@ async function rowAction(row: string, action: string | RegExp) {
 }
 
 describe("App", () => {
-  it("hides the spec until asked: the Spec button and Ctrl+B show and hide it", async () => {
+  it("hides the side panel until asked; Ctrl+B shows the session's artifacts, one opens in place", async () => {
     await openSession("Delivery window");
     await screen.findByText("Earlier question");
-    const spec = screen.getByRole("button", { name: /^Spec/ });
-    expect(spec).toHaveAttribute("aria-pressed", "false");
-    await userEvent.click(spec);
-    expect(spec).toHaveAttribute("aria-pressed", "true");
+    const panel = screen.getByRole("button", { name: /^Artifacts/ });
+    expect(panel).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(panel);
+    expect(panel).toHaveAttribute("aria-pressed", "true");
+    const list = await screen.findByRole("region", { name: "This session" });
+    expect(screen.queryByTestId("diagram")).not.toBeInTheDocument();
+    await userEvent.click(within(list).getByRole("button", { name: /Spec drawing/ }));
     expect(screen.getByTestId("diagram")).toBeInTheDocument();
     await userEvent.keyboard("{Control>}b{/Control}");
     expect(screen.queryByTestId("diagram")).not.toBeInTheDocument();
     await userEvent.keyboard("{Control>}b{/Control}");
-    expect(screen.getByTestId("diagram")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "This session" })).toBeInTheDocument();
+  });
+
+  it("goes to the project or renames the session from the breadcrumb", async () => {
+    await openSession("Delivery window");
+    await userEvent.click(await screen.findByRole("button", { name: "Rename Delivery window" }));
+    await userEvent.type(screen.getAllByRole("textbox", { name: "Session name" })[0], " v2{Enter}");
+    expect(mocked.renameSession).toHaveBeenCalledWith(
+      { project: "Acme", sessionId: "s1" },
+      "Delivery window v2",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open project Acme" }));
+    expect(await screen.findByRole("navigation", { name: "Breadcrumb" })).toHaveTextContent("Acme");
   });
 
   it("opens a session with its history; the spec shows on demand", async () => {

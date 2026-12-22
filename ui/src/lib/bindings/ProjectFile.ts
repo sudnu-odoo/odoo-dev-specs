@@ -12,4 +12,8 @@ shown: string,
 /**
  * The session it was attached in; `None` for the project's own files.
  */
-sessionId: string | null, sessionTitle: string | null, bytes: number, };
+sessionId: string | null, 
+/**
+ * Made by the AI in that session (its `outputs/` folder), not attached.
+ */
+output: boolean, sessionTitle: string | null, bytes: number, };

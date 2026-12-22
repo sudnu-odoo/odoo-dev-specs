@@ -20,7 +20,8 @@ export function useLayout(key: string): [Layout, (next: Layout) => void] {
 /** Blocks or list, as two icon buttons. */
 export default function ViewToggle({ layout, onChange }: { layout: Layout; onChange: (l: Layout) => void }) {
   return (
-    <div className="view-toggle" role="radiogroup" aria-label="Show as">
+    <div className="view-toggle" role="radiogroup" aria-label="Show as" data-layout={layout}>
+      <span className="view-toggle-thumb" aria-hidden="true" />
       {(["grid", "list"] as const).map((l) => (
         <button
           key={l}

@@ -61,8 +61,8 @@ export const api = {
   removeProjectFile: (project: string, name: string) =>
     invoke<void>("remove_project_file", { project, name }),
   /** Open a project file in the computer's default app. */
-  launchProjectFile: (project: string, name: string) =>
-    invoke<void>("launch_project_file", { project, name }),
+  launchProjectFile: (project: string, name: string, sessionId: string | null = null, output = false) =>
+    invoke<void>("launch_project_file", { project, sessionId, output, name }),
   /** A thumbnail data URL for a picture or PDF; null for other kinds. */
   projectFilePreview: (project: string, name: string) =>
     invoke<string | null>("project_file_preview", { project, name }),
@@ -74,8 +74,8 @@ export const api = {
     invoke<ContextModule[]>("import_project_modules", { project, path }),
   /** A project's page: every session's drawing and every file. */
   projectOverview: (project: string) => invoke<ProjectOverview>("project_overview", { project }),
-  openProjectFile: (project: string, sessionId: string | null, name: string) =>
-    invoke<FileContent>("open_project_file", { project, sessionId, name }),
+  openProjectFile: (project: string, sessionId: string | null, name: string, output = false) =>
+    invoke<FileContent>("open_project_file", { project, sessionId, output, name }),
   removeProjectModule: (project: string, name: string) =>
     invoke<void>("remove_project_module", { project, name }),
   forgetProjectMemory: (project: string, line: string) =>

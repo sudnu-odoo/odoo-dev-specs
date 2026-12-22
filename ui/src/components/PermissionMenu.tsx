@@ -1,18 +1,27 @@
 import type { Access } from "../lib/bindings/Access";
 import { usePopover } from "../app/usePopover";
+import { Icon, type IconName } from "./Icon";
 
-const MODES: { value: Access; title: string; detail: string }[] = [
+// The icons Orca gives its permission modes (Lucide): a hand asks, a checked shield acts.
+const MODES: { value: Access; title: string; detail: string; icon: IconName }[] = [
   {
     value: "askFirst",
     title: "Ask first",
     detail: "Installs the apps it needs; asks before making or changing records",
+    icon: "hand",
   },
   {
     value: "auto",
     title: "Auto",
     detail: "May make sample records for screens; asks before anything destructive",
+    icon: "shieldCheck",
   },
-  { value: "readOnly", title: "Read only", detail: "Reads screens and source; never touches a database" },
+  {
+    value: "readOnly",
+    title: "Read only",
+    detail: "Reads screens and source; never touches a database",
+    icon: "eye",
+  },
 ];
 
 export interface PermissionMenuProps {
@@ -37,22 +46,14 @@ export default function PermissionMenu({ access, disabled, onChange }: Permissio
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <path
-            d="M8 1.8 3 3.7v4c0 3 2.1 5.4 5 6.5 2.9-1.1 5-3.5 5-6.5v-4L8 1.8Z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinejoin="round"
-          />
-        </svg>
+        <Icon name={current.icon} size={13} />
         {current.title}
         <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
           <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
         </svg>
       </button>
       {open && (
-        <div className="menu menu-up db-menu" role="menu" aria-label="Permissions">
+        <div className="menu menu-up db-menu permission-menu" role="menu" aria-label="Permissions">
           <div className="menu-head" aria-hidden="true">
             On the database, the AI may
           </div>
@@ -76,6 +77,7 @@ export default function PermissionMenu({ access, disabled, onChange }: Permissio
                 }
               }}
             >
+              <Icon name={m.icon} size={16} />
               <span className="menu-item-text">
                 <span>{m.title}</span>
                 <small>{m.detail}</small>

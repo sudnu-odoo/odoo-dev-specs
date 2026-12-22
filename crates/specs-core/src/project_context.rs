@@ -23,7 +23,9 @@ use crate::fsutil::write_atomic;
 use crate::workspace::Workspace;
 
 mod overview;
-pub use overview::{open_file, overview, Drawing, FileContent, ProjectFile, ProjectOverview};
+pub use overview::{
+    file_path, open_file, overview, Drawing, FileContent, ProjectFile, ProjectOverview, OUTPUTS,
+};
 
 const DIR: &str = ".context";
 const INSTRUCTIONS: &str = "instructions.md";
@@ -582,16 +584,6 @@ pub fn remove_file(ws: &Workspace, project: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Where a project file is on disk, to open it in the computer's own app.
-///
-/// # Errors
-/// The name is not a plain file name, or the file is not in the project.
-pub fn file_path(ws: &Workspace, project: &str, name: &str) -> Result<PathBuf> {
-    let path = files_dir(ws, project)?.join(plain_name(name)?);
-    ensure!(path.is_file(), "That file is not in the project.");
-    Ok(path)
-}
-
 /// Pictures larger than this are not previewed: their thumbnail would cost
 /// more to send than it is worth.
 const PREVIEW_LIMIT: u64 = 12 * 1024 * 1024;
@@ -608,7 +600,7 @@ pub fn file_preview(
     tools: &crate::attachments::PdfTools,
 ) -> Result<Option<String>> {
     use base64::Engine as _;
-    let path = file_path(ws, project, name)?;
+    let path = file_path(ws, project, None, false, name)?;
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())

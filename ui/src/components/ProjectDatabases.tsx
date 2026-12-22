@@ -227,7 +227,7 @@ export default function ProjectDatabases({
               </div>
             ) : (
               <span className="list-count">
-                {shown.length} database{shown.length === 1 ? "" : "s"}
+                {databases === null ? "" : `${shown.length} database${shown.length === 1 ? "" : "s"}`}
               </span>
             )}
           </div>
@@ -274,7 +274,11 @@ export default function ProjectDatabases({
         />
       ) : (
         <>
-          {databases && shown.length === 0 ? (
+          {databases === null ? (
+            <div className="sheet-loading" role="status">
+              <span className="spinner" aria-hidden="true" /> Loading databases…
+            </div>
+          ) : shown.length === 0 ? (
             <SheetEmpty
               title="No databases"
               hint="One is made when a session first needs Odoo, or click New database."

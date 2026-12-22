@@ -119,17 +119,25 @@ pub async fn add_project_file(
     .await
 }
 
-/// Open a project file in the computer's default app for its kind.
+/// Open a project file (or a session's, with `session_id`) in the computer's default app.
 #[tauri::command]
 pub async fn launch_project_file<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: State<'_, AppState>,
     project: String,
+    session_id: Option<String>,
+    output: Option<bool>,
     name: String,
 ) -> CmdResult<()> {
     use tauri_plugin_opener::OpenerExt;
     let path = with_workspace(&state, move |workspace| {
-        specs_core::project_context::file_path(workspace, &project, &name)
+        specs_core::project_context::file_path(
+            workspace,
+            &project,
+            session_id.as_deref(),
+            output.unwrap_or(false),
+            &name,
+        )
     })
     .await?;
     app.opener()
@@ -368,10 +376,17 @@ pub async fn open_project_file(
     state: State<'_, AppState>,
     project: String,
     session_id: Option<String>,
+    output: Option<bool>,
     name: String,
 ) -> CmdResult<specs_core::project_context::FileContent> {
     with_workspace(&state, move |workspace| {
-        specs_core::project_context::open_file(workspace, &project, session_id.as_deref(), &name)
+        specs_core::project_context::open_file(
+            workspace,
+            &project,
+            session_id.as_deref(),
+            output.unwrap_or(false),
+            &name,
+        )
     })
     .await
 }

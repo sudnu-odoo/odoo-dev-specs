@@ -82,6 +82,7 @@ export default function ProjectContextDialog({
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [opening, setOpening] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [filesLayout, setFilesLayout] = useLayout("filesLayout");
 
@@ -253,9 +254,11 @@ export default function ProjectContextDialog({
           type="button"
           className="sheet-item-name sheet-item-open"
           title={`Open ${key}`}
+          aria-busy={opening === key || undefined}
           onClick={onOpen}
         >
           {name}
+          {openingMark(key)}
         </button>
       ) : (
         <span className="sheet-item-name">{name}</span>
@@ -265,9 +268,21 @@ export default function ProjectContextDialog({
     </li>
   );
   const launch = (name: string) => {
+    if (!actions.launchFile || opening) return;
     setError(null);
-    actions.launchFile?.(project, name).catch((e) => setError(String(e)));
+    setOpening(name);
+    actions
+      .launchFile(project, name)
+      .catch((e) => setError(String(e)))
+      // The other app takes a moment to show its window.
+      .finally(() => setTimeout(() => setOpening(null), 600));
   };
+  const openingMark = (name: string) =>
+    opening === name && (
+      <span className="file-opening" role="status">
+        <span className="spinner spinner-small" aria-hidden="true" /> Opening…
+      </span>
+    );
 
   const details: Record<Detail, () => ReactNode> = {
     instructions: () =>
@@ -364,24 +379,26 @@ export default function ProjectContextDialog({
               hint="Add reference files to share across this project's sessions."
             />
           ) : filesLayout === "list" ? (
-            <ul className="sheet-list" aria-label="Files">
+            <ul className="sheet-list layout-swap-list" aria-label="Files">
               {files.map((f) =>
                 item(f.name, "files", f.name, size(f.bytes), removeFile(f), () => launch(f.name)),
               )}
             </ul>
           ) : (
-            <ul className="file-grid" aria-label="Files">
+            <ul className="file-grid layout-swap-grid" aria-label="Files">
               {files.map((f) => (
                 <li key={f.name} className="file-card">
                   <button
                     type="button"
                     className="file-card-open"
+                    aria-busy={opening === f.name || undefined}
                     title={`Open ${f.name}`}
                     onClick={() => launch(f.name)}
                   >
                     <FilePreview project={project} name={f.name} load={actions.filePreview} />
                     <span className="file-card-name">{f.name}</span>
                     <span className="context-hint">{size(f.bytes)}</span>
+                    {openingMark(f.name)}
                   </button>
                   {removeFile(f)}
                 </li>
