@@ -1,5 +1,8 @@
 use super::databases::with_odoo;
 use super::{with_workspace, AppState, CmdResult};
+use specs_core::project_databases::{
+    self, Customization, DatabaseDefaults, NewProjectDatabase, ProjectDatabase, VersionGuess,
+};
 use specs_core::workspace::ProjectInfo;
 use tauri::State;
 
@@ -37,9 +40,10 @@ pub async fn delete_project(state: State<'_, AppState>, project: String) -> CmdR
     let Some(reservation) = state.running.reserve(&ids) else {
         return Err("Stop the assistant before deleting this project.".into());
     };
-    with_workspace(&state, move |workspace| {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
         let _reservation = reservation;
-        workspace.delete_project(&project)
+        specs_core::project_databases::delete_project(&ws, &project, o)
     })
     .await
 }
@@ -131,25 +135,70 @@ pub async fn forget_project_memory(
 }
 
 #[tauri::command]
-pub async fn link_project_database(
+pub async fn project_databases(
     state: State<'_, AppState>,
     project: String,
-    database: String,
-) -> CmdResult<()> {
-    with_workspace(&state, move |workspace| {
-        specs_core::project_context::link_database(workspace, &project, &database)
+) -> CmdResult<Vec<ProjectDatabase>> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        // Changed modules show as such as soon as the page opens.
+        specs_core::project_context::sync_addons(&ws, &project)?;
+        project_databases::list(&ws, &project, o)
+    })
+    .await
+}
+
+/// Make a database in the project (can take minutes).
+#[tauri::command]
+pub async fn create_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: NewProjectDatabase,
+) -> CmdResult<String> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        project_databases::create(&ws, &project, &database, o)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn unlink_project_database(
+pub async fn set_default_project_database(
     state: State<'_, AppState>,
     project: String,
     database: String,
 ) -> CmdResult<()> {
     with_workspace(&state, move |workspace| {
-        specs_core::project_context::unlink_database(workspace, &project, &database)
+        project_databases::set_default(workspace, &project, &database)
+    })
+    .await
+}
+
+/// Install client modules or Studio customizations on some of the project's
+/// databases (can take minutes).
+#[tauri::command]
+pub async fn install_project_customization(
+    state: State<'_, AppState>,
+    project: String,
+    databases: Vec<String>,
+    customization: Customization,
+) -> CmdResult<()> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        project_databases::install_on(&ws, &project, &databases, customization, o)
+    })
+    .await
+}
+
+/// The Odoo version the client modules are written for, to suggest for a new
+/// database.
+#[tauri::command]
+pub async fn client_modules_version(
+    state: State<'_, AppState>,
+    project: String,
+) -> CmdResult<VersionGuess> {
+    with_workspace(&state, move |workspace| {
+        project_databases::client_modules_version(workspace, &project)
     })
     .await
 }
@@ -192,12 +241,19 @@ pub async fn leave_out_project_module(
     .await
 }
 
-/// Install the project's modules into each of its databases (can take minutes).
+/// Install the project's customizations into each of its databases, making the
+/// first database when the project has none (can take minutes).
 #[tauri::command]
 pub async fn install_project_modules(state: State<'_, AppState>, project: String) -> CmdResult<()> {
     let ws = state.workspace.clone();
+    let settings = state.settings.load();
+    let defaults = DatabaseDefaults {
+        version: settings.default_version,
+        demo_data: settings.demo_data,
+    };
     with_odoo(&state, move |o| {
-        specs_core::project_databases::install_on_all(&ws, &project, o)
+        project_databases::ensure_database(&ws, &project, o, &defaults)?;
+        project_databases::install_on_all(&ws, &project, o)
     })
     .await
 }

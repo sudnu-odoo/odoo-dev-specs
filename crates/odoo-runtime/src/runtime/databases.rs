@@ -329,15 +329,7 @@ impl Runtime {
         if missing.is_empty() {
             return Ok(());
         }
-        let _setup = self.setup_lock(&info.version)?;
-        self.stop_database(name)?;
-        let python = self.ensure_venv(&info.version)?;
-        let mut args = self.odoo_args(&info.version, name, info.enterprise);
-        args.extend(["-i".into(), missing.join(",")]);
-        args.extend(demo_flags(&info.version, info.demo_data));
-        args.push("--stop-after-init".into());
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.run_to_end(&python, &args).with_context(|| {
+        self.run_modules(&info, "-i", &missing).with_context(|| {
             format!(
                 "Could not install {} in {}.",
                 missing.join(", "),
@@ -356,6 +348,30 @@ impl Runtime {
             );
             Ok(())
         })
+    }
+
+    /// Update installed modules whose files changed (`-u`; stops its server first).
+    pub fn update_modules(&self, name: &str, modules: &[String]) -> Result<()> {
+        let modules = clean_modules(modules);
+        if modules.is_empty() {
+            return Ok(());
+        }
+        let info = self.database_info(name)?;
+        self.run_modules(&info, "-u", &modules)
+            .with_context(|| format!("Could not update {} in {}.", modules.join(", "), info.label))
+    }
+
+    /// Run odoo-bin once on the database with `-i` or `-u` and the modules.
+    fn run_modules(&self, info: &DatabaseInfo, flag: &str, modules: &[String]) -> Result<()> {
+        let _setup = self.setup_lock(&info.version)?;
+        self.stop_database(&info.name)?;
+        let python = self.ensure_venv(&info.version)?;
+        let mut args = self.odoo_args(&info.version, &info.name, info.enterprise);
+        args.extend([flag.into(), modules.join(",")]);
+        args.extend(demo_flags(&info.version, info.demo_data));
+        args.push("--stop-after-init".into());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        self.run_to_end(&python, &args).map(drop)
     }
 
     /// The database for a session that has none yet: the most recently used one of
@@ -543,11 +559,31 @@ impl Runtime {
         )
     }
 
-    fn installed_modules(&self, name: &str) -> Result<Vec<String>> {
+    /// Every module installed on the database, apps or not.
+    pub fn installed_modules(&self, name: &str) -> Result<Vec<String>> {
         self.psql(
             name,
             "SELECT name FROM ir_module_module WHERE state = 'installed'",
         )
+    }
+
+    /// The modules Odoo ships for a version (with the enterprise ones when asked
+    /// and this computer has them), sorted: what a client module may depend on
+    /// besides the client's own.
+    pub fn standard_modules(&self, version: &str, enterprise: bool) -> Vec<String> {
+        let source = self.source_dir(version);
+        let mut dirs = vec![source.join("addons"), source.join("odoo/addons")];
+        dirs.extend(self.enterprise_dir(version).filter(|_| enterprise));
+        let mut modules: Vec<String> = dirs
+            .iter()
+            .filter_map(|d| std::fs::read_dir(d).ok())
+            .flat_map(|entries| entries.flatten())
+            .filter(|e| e.path().join("__manifest__.py").is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        modules.sort();
+        modules.dedup();
+        modules
     }
 
     /// Whether this computer has the enterprise source for the version.

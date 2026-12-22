@@ -1,0 +1,565 @@
+//! A project's databases: the local Odoo databases that belong to one project
+//! (see `docs/adr/0001-project-owned-databases.md`), what each gets installed,
+//! and how a chat of the project gets one ready.
+
+mod record;
+mod states;
+
+use std::fs;
+
+use anyhow::{ensure, Result};
+use odoo_runtime::runtime::{NewDatabase, Runtime};
+use serde::Serialize;
+
+use self::record::InstallRecord;
+use self::states::{blocker, odoo_version, Target};
+pub use self::states::{CantInstallReason, ModuleState, ModuleStatus};
+pub use crate::project_context::Customization;
+use crate::project_context::{
+    self, client_module_dirs, link_database, linked_databases, project_modules, set_included,
+    sync_addons, LinkedDatabase, ProjectModule,
+};
+use crate::workspace::Workspace;
+
+/// How a project database is made when a chat needs one and the project has none.
+pub struct DatabaseDefaults {
+    /// Used when the chat has no Odoo version of its own.
+    pub version: String,
+    pub demo_data: bool,
+}
+
+/// The project database a chat will run on, ready for an AI turn.
+pub struct PreparedDatabase {
+    pub database: String,
+    /// What went wrong without stopping the turn, e.g. a client module whose
+    /// copy could not be refreshed and is installed from its last copy.
+    pub problems: Vec<String>,
+}
+
+/// A database the person makes in a project.
+#[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NewProjectDatabase {
+    pub label: String,
+    pub version: String,
+    pub enterprise: bool,
+    pub demo_data: bool,
+    /// Install the client modules on it.
+    pub client_modules: bool,
+    /// Install the Studio customizations on it.
+    pub studio: bool,
+}
+
+/// One of the project's databases, as the project lists them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ProjectDatabase {
+    /// PostgreSQL name.
+    pub name: String,
+    /// The name people see.
+    pub label: String,
+    pub version: String,
+    pub enterprise: bool,
+    /// New chats of the project use it.
+    pub is_default: bool,
+    /// It gets the client modules.
+    pub client_modules: bool,
+    /// It gets the Studio customizations.
+    pub studio: bool,
+    pub running: bool,
+    /// Unix time in milliseconds.
+    pub last_used: u64,
+    /// The project's chats that run on it.
+    pub chats: u32,
+    /// Each client module and where it stands here.
+    pub module_states: Vec<ModuleStatus>,
+    /// The Studio customizations, when the project has them and it gets them.
+    pub studio_state: Option<ModuleState>,
+}
+
+/// The Odoo version the client modules' manifests are written for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", content = "versions", rename_all = "camelCase")]
+#[ts(export)]
+pub enum VersionGuess {
+    /// No manifest names a version (or there are no client modules).
+    Unknown,
+    One(String),
+    /// The manifests disagree; the person says which one the client is on.
+    Mixed(Vec<String>),
+}
+
+/// Get the chat's project database ready for an AI turn: the chat runs on one of
+/// its project's databases (the default one unless it already uses another of
+/// them; one is made when the project has none), and that database has what it
+/// should get installed.
+///
+/// # Errors
+/// The chat is not in a project, or the database cannot be made or its
+/// customizations cannot be installed.
+pub fn prepare_chat_database(
+    ws: &Workspace,
+    chat: &str,
+    runtime: &Runtime,
+    defaults: &DatabaseDefaults,
+) -> Result<PreparedDatabase> {
+    let project = ws.project_of(chat)?;
+    ensure!(!project.trim().is_empty(), "This chat is not in a project.");
+    let problems = sync_addons(ws, &project)?;
+    let database = chat_database(ws, &project, chat, runtime, defaults)?;
+    install_customizations(ws, &project, &database, runtime)?;
+    Ok(PreparedDatabase {
+        database: database.name,
+        problems,
+    })
+}
+
+/// The project's databases that still exist, in order, with where each client
+/// module stands on them.
+///
+/// # Errors
+/// The project or the local databases cannot be read.
+pub fn list(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<Vec<ProjectDatabase>> {
+    let existing = runtime.databases()?;
+    let modules = project_modules(ws, project)?;
+    let chats: Vec<Option<String>> = ws
+        .list()?
+        .into_iter()
+        .filter(|p| p.name == project)
+        .flat_map(|p| p.sessions)
+        .map(|s| s.database)
+        .collect();
+    linked_databases(ws, project)?
+        .into_iter()
+        .filter(|d| existing.contains(&d.name))
+        .map(|d| {
+            let info = runtime.database_info(&d.name)?;
+            let installed = runtime.installed_modules(&d.name).unwrap_or_default();
+            let record = InstallRecord::load(ws, project, &d.name)?;
+            let available = available_modules(runtime, &info, &modules);
+            let target = Target {
+                version: &info.version,
+                available: &available,
+            };
+            let wanted = |c: Customization| -> Vec<ProjectModule> {
+                modules
+                    .iter()
+                    .filter(|m| m.customization == c && gets(&d, c))
+                    .cloned()
+                    .collect()
+            };
+            let module_states = states::states(
+                &wanted(Customization::ClientModules),
+                &installed,
+                &record,
+                &target,
+            );
+            let studio_state =
+                states::states(&wanted(Customization::Studio), &installed, &record, &target)
+                    .into_iter()
+                    .map(|s| s.state)
+                    .reduce(worse);
+            Ok(ProjectDatabase {
+                chats: chats.iter().filter(|c| c.as_ref() == Some(&d.name)).count() as u32,
+                name: d.name,
+                label: info.label,
+                version: info.version,
+                enterprise: info.enterprise,
+                is_default: d.is_default,
+                client_modules: d.client_modules,
+                studio: d.studio,
+                running: info.running,
+                last_used: info.last_used,
+                module_states,
+                studio_state,
+            })
+        })
+        .collect()
+}
+
+/// One of the project's databases, as [`list`] gives it.
+///
+/// # Errors
+/// The database is not one of the project's, or cannot be read.
+pub fn details(
+    ws: &Workspace,
+    project: &str,
+    database: &str,
+    runtime: &Runtime,
+) -> Result<ProjectDatabase> {
+    list(ws, project, runtime)?
+        .into_iter()
+        .find(|d| d.name == database)
+        .ok_or_else(|| anyhow::anyhow!("{database} is not one of the project's databases."))
+}
+
+/// Make a database in the project and install what it should get.
+///
+/// # Errors
+/// The database cannot be made, or its customizations cannot be installed (it is
+/// kept and stays in the project).
+pub fn create(
+    ws: &Workspace,
+    project: &str,
+    new: &NewProjectDatabase,
+    runtime: &Runtime,
+) -> Result<String> {
+    // Customizations are installed afterwards, once the database knows where
+    // they are: a new database has no addons path of its own yet.
+    let created = runtime.create_database(&NewDatabase {
+        label: new.label.clone(),
+        version: new.version.clone(),
+        modules: Vec::new(),
+        demo_data: new.demo_data,
+        enterprise: new.enterprise,
+    })?;
+    let name = created.name;
+    link_database(ws, project, &name)?;
+    set_included(
+        ws,
+        project,
+        &name,
+        Customization::ClientModules,
+        new.client_modules,
+    )?;
+    set_included(ws, project, &name, Customization::Studio, new.studio)?;
+    sync_addons(ws, project)?;
+    install_customizations(ws, project, &linked(ws, project, &name)?, runtime)?;
+    Ok(name)
+}
+
+/// Make one of the project's databases the one new chats use.
+///
+/// # Errors
+/// The database is not one of the project's.
+pub fn set_default(ws: &Workspace, project: &str, database: &str) -> Result<()> {
+    project_context::set_default_database(ws, project, database)
+}
+
+/// Install a customization on some of the project's databases. It is never
+/// uninstalled: removing custom modules from Odoo can leave broken data.
+///
+/// # Errors
+/// One or more databases could not be updated; each is named in the error.
+pub fn install_on(
+    ws: &Workspace,
+    project: &str,
+    databases: &[String],
+    customization: Customization,
+    runtime: &Runtime,
+) -> Result<()> {
+    for db in databases {
+        set_included(ws, project, db, customization, true)?;
+    }
+    let mut errors = sync_addons(ws, project)?;
+    for db in databases {
+        let done =
+            linked(ws, project, db).and_then(|d| install_customizations(ws, project, &d, runtime));
+        if let Err(e) = done {
+            errors.push(format!("{db}: {e:#}"));
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
+/// Make the project's first database when it has none (see
+/// [`prepare_chat_database`] for what it is made with).
+///
+/// # Errors
+/// The database cannot be made or its customizations cannot be installed.
+pub fn ensure_database(
+    ws: &Workspace,
+    project: &str,
+    runtime: &Runtime,
+    defaults: &DatabaseDefaults,
+) -> Result<()> {
+    if !list(ws, project, runtime)?.is_empty() {
+        return Ok(());
+    }
+    let version = match client_modules_version(ws, project)? {
+        VersionGuess::One(version) => version,
+        VersionGuess::Unknown | VersionGuess::Mixed(_) => defaults.version.clone(),
+    };
+    create(
+        ws,
+        project,
+        &first_database(ws, project, &version, defaults.demo_data)?,
+        runtime,
+    )?;
+    Ok(())
+}
+
+/// Put what each database of the project should get on it, installing what it
+/// lacks.
+///
+/// # Errors
+/// One or more databases could not be updated; each is named in the error.
+pub fn install_on_all(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<()> {
+    // Installed from the last good copy, but the person should know it is old.
+    let mut errors = sync_addons(ws, project)?;
+    for db in linked_databases(ws, project)? {
+        if let Err(e) = install_customizations(ws, project, &db, runtime) {
+            errors.push(format!("{}: {e:#}", db.name));
+        }
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
+/// Older versions let a database be linked to several projects. Keep each such
+/// database in the first project (in the sidebar's order) and remove it from the
+/// others; returns one note per project that lost one.
+///
+/// # Errors
+/// The projects cannot be read or written.
+pub fn give_shared_databases_one_project(ws: &Workspace) -> Result<Vec<String>> {
+    let mut owners: Vec<(String, String)> = Vec::new();
+    let mut notes = Vec::new();
+    for project in ws.list()? {
+        for db in linked_databases(ws, &project.name)? {
+            match owners.iter().find(|(name, _)| *name == db.name) {
+                Some((_, owner)) => {
+                    project_context::unlink_database(ws, &project.name, &db.name)?;
+                    notes.push(format!(
+                        "{} now belongs only to the project {owner}; it was removed from {}.",
+                        db.name, project.name
+                    ));
+                }
+                None => owners.push((db.name, project.name.clone())),
+            }
+        }
+    }
+    Ok(notes)
+}
+
+/// The Odoo version the client modules are written for, read from the
+/// `version` of their manifests (e.g. `17.0.1.2.0` is for 17.0).
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn client_modules_version(ws: &Workspace, project: &str) -> Result<VersionGuess> {
+    let mut versions: Vec<String> = client_module_dirs(ws, project)?
+        .iter()
+        .filter_map(|dir| fs::read_to_string(dir.join("__manifest__.py")).ok())
+        .filter_map(|manifest| odoo_version(&manifest))
+        .collect();
+    versions.sort();
+    versions.dedup();
+    Ok(match versions.len() {
+        0 => VersionGuess::Unknown,
+        1 => VersionGuess::One(versions.remove(0)),
+        _ => VersionGuess::Mixed(versions),
+    })
+}
+
+/// Delete the project and its databases: they belong to no other project.
+///
+/// # Errors
+/// A database or the project could not be deleted; the others still are.
+pub fn delete_project(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<()> {
+    let mut errors = Vec::new();
+    for db in linked_databases(ws, project)? {
+        if let Err(e) = runtime.delete_database(&db.name) {
+            errors.push(format!("{}: {e:#}", db.name));
+        }
+    }
+    if let Err(e) = ws.delete_project(project) {
+        errors.push(format!("{e:#}"));
+    }
+    ensure!(errors.is_empty(), "{}", errors.join("\n"));
+    Ok(())
+}
+
+/// The chat's database when it is one of the project's; else the project's
+/// default database, made when there is none. The chat is pointed at it.
+fn chat_database(
+    ws: &Workspace,
+    project: &str,
+    chat: &str,
+    runtime: &Runtime,
+    defaults: &DatabaseDefaults,
+) -> Result<LinkedDatabase> {
+    let existing = runtime.databases()?;
+    let databases: Vec<LinkedDatabase> = linked_databases(ws, project)?
+        .into_iter()
+        .filter(|d| existing.contains(&d.name))
+        .collect();
+    let meta = ws.session(chat)?;
+    if let Some(current) = databases
+        .iter()
+        .find(|d| meta.database.as_ref() == Some(&d.name))
+    {
+        return Ok(current.clone());
+    }
+    let database = match databases
+        .iter()
+        .find(|d| d.is_default)
+        .or(databases.first())
+    {
+        Some(default) => default.clone(),
+        None => {
+            let version = meta.version.unwrap_or_else(|| defaults.version.clone());
+            let name = create(
+                ws,
+                project,
+                &first_database(ws, project, &version, defaults.demo_data)?,
+                runtime,
+            )?;
+            linked(ws, project, &name)?
+        }
+    };
+    ws.set_database(chat, Some(&database.name))?;
+    Ok(database)
+}
+
+/// The database made for a project that has none: the client's setup when the
+/// client gave customizations, standard Odoo otherwise.
+fn first_database(
+    ws: &Workspace,
+    project: &str,
+    version: &str,
+    demo_data: bool,
+) -> Result<NewProjectDatabase> {
+    let customized = !client_module_dirs(ws, project)?.is_empty()
+        || !project_context::read(ws, project)?.modules.is_empty();
+    let label = if customized {
+        format!("{project} client setup")
+    } else {
+        format!("{project} standard")
+    };
+    Ok(NewProjectDatabase {
+        label,
+        version: version.to_string(),
+        enterprise: false,
+        demo_data,
+        client_modules: true,
+        studio: true,
+    })
+}
+
+fn linked(ws: &Workspace, project: &str, database: &str) -> Result<LinkedDatabase> {
+    linked_databases(ws, project)?
+        .into_iter()
+        .find(|d| d.name == database)
+        .ok_or_else(|| anyhow::anyhow!("{database} is not one of the project's databases."))
+}
+
+/// Bring a database in line with what it gets: put the customizations on its
+/// addons path, install what it lacks and update what changed. A module that
+/// cannot work there is left out so the others still install.
+fn install_customizations(
+    ws: &Workspace,
+    project: &str,
+    database: &LinkedDatabase,
+    runtime: &Runtime,
+) -> Result<()> {
+    let info = runtime.database_info(&database.name)?;
+    let modules = project_modules(ws, project)?;
+    let available = available_modules(runtime, &info, &modules);
+    let target = Target {
+        version: &info.version,
+        available: &available,
+    };
+    // A module not copied yet waits for the next sync.
+    let workable: Vec<&ProjectModule> = modules
+        .iter()
+        .filter(|m| gets(database, m.customization))
+        .filter(|m| !m.stamp.is_empty() && blocker(m, &target).is_none())
+        .collect();
+    let mut folders: Vec<std::path::PathBuf> = workable
+        .iter()
+        .filter_map(|m| m.dir.parent().map(std::path::Path::to_path_buf))
+        .collect();
+    folders.dedup();
+    runtime.set_extra_addons(&database.name, &folders)?;
+
+    let installed = runtime.installed_modules(&database.name)?;
+    let mut record = InstallRecord::load(ws, project, &database.name)?;
+    let (present, missing): (Vec<&ProjectModule>, Vec<&ProjectModule>) = workable
+        .into_iter()
+        .partition(|m| installed.contains(&m.name));
+    let changed: Vec<&ProjectModule> = present
+        .into_iter()
+        .filter(|m| match record.installed.get(&m.name) {
+            Some(stamp) => *stamp != m.stamp,
+            None => {
+                // Installed before the app kept records: taken as it is now.
+                record.done(&m.name, &m.stamp);
+                false
+            }
+        })
+        .collect();
+    let installing = run_and_record(&mut record, &missing, |names| {
+        runtime.install_missing(&database.name, names)
+    });
+    let updating = run_and_record(&mut record, &changed, |names| {
+        runtime.update_modules(&database.name, names)
+    });
+    record.save(ws, project, &database.name)?;
+    installing.and(updating)
+}
+
+/// Run one odoo-bin call on the modules and record the outcome for each.
+fn run_and_record(
+    record: &mut InstallRecord,
+    modules: &[&ProjectModule],
+    run: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    if modules.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = modules.iter().map(|m| m.name.clone()).collect();
+    match run(&names) {
+        Ok(()) => {
+            modules.iter().for_each(|m| record.done(&m.name, &m.stamp));
+            Ok(())
+        }
+        Err(e) => {
+            let message = format!("{e:#}");
+            modules
+                .iter()
+                .for_each(|m| record.failed(&m.name, &message));
+            Err(e)
+        }
+    }
+}
+
+fn gets(database: &LinkedDatabase, customization: Customization) -> bool {
+    match customization {
+        Customization::ClientModules => database.client_modules,
+        Customization::Studio => database.studio,
+    }
+}
+
+/// What a client module may depend on there: Odoo's own modules and the client's.
+fn available_modules(
+    runtime: &Runtime,
+    info: &odoo_runtime::runtime::DatabaseInfo,
+    modules: &[ProjectModule],
+) -> Vec<String> {
+    let mut available = runtime.standard_modules(&info.version, info.enterprise);
+    available.push("base".into());
+    available.extend(modules.iter().map(|m| m.name.clone()));
+    available
+}
+
+/// The state that needs the person more, for a one-line summary.
+fn worse(a: ModuleState, b: ModuleState) -> ModuleState {
+    fn rank(s: &ModuleState) -> u8 {
+        match s {
+            ModuleState::UpToDate => 0,
+            ModuleState::RemovedFromFolder => 1,
+            ModuleState::UpdateReady => 2,
+            ModuleState::NotInstalled => 3,
+            ModuleState::CantInstall { .. } => 4,
+        }
+    }
+    if rank(&b) > rank(&a) {
+        b
+    } else {
+        a
+    }
+}

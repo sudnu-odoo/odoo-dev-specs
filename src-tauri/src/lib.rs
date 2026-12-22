@@ -48,6 +48,17 @@ fn stop_odoo_servers() {
     }
 }
 
+/// Databases linked to several projects by older versions now belong to one
+/// (see `docs/adr/0001-project-owned-databases.md`).
+fn give_shared_databases_one_project(workspace: std::sync::Arc<Workspace>) {
+    std::thread::spawn(move || {
+        match specs_core::project_databases::give_shared_databases_one_project(&workspace) {
+            Ok(notes) => notes.iter().for_each(|n| eprintln!("{n}")),
+            Err(e) => eprintln!("could not check the projects' databases: {e:#}"),
+        }
+    });
+}
+
 /// A helper program shipped next to the app's own executable.
 fn sibling_program(name: &str) -> Option<std::path::PathBuf> {
     let path = std::env::current_exe().ok()?.parent()?.join(name);
@@ -64,6 +75,7 @@ pub fn run() {
         settings,
     );
     setup::start_upkeep(state.odoo.clone());
+    give_shared_databases_one_project(state.workspace.clone());
     register(tauri::Builder::default(), state)
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())

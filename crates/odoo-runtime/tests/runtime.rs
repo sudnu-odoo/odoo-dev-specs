@@ -1622,3 +1622,49 @@ fn a_database_runs_with_its_own_extra_addons_folders() {
         .extra_addons
         .is_empty());
 }
+
+#[test]
+fn changed_modules_are_updated_with_their_extra_addons() {
+    let env = Env::new(&[], false);
+    let db = env.rt.create_database(&new_db("Acme", &[])).unwrap();
+    let addons = env.dir.path().join("acme-addons");
+    fs::create_dir_all(&addons).unwrap();
+    env.rt
+        .set_extra_addons(&db.name, std::slice::from_ref(&addons))
+        .unwrap();
+    env.rt
+        .install_missing(&db.name, &["acme_sale".into()])
+        .unwrap();
+
+    env.rt
+        .update_modules(&db.name, &["acme_sale".into()])
+        .unwrap();
+
+    let last = env
+        .calls()
+        .into_iter()
+        .rfind(|c| c.starts_with("odoo "))
+        .unwrap();
+    assert!(last.contains(" -u acme_sale "), "{last}");
+    assert!(last.contains("--stop-after-init"), "{last}");
+    assert!(
+        last.contains(&format!("--addons-path {},", addons.display())),
+        "{last}"
+    );
+    assert_eq!(
+        env.rt.installed_modules(&db.name).unwrap(),
+        ["base", "acme_sale"]
+    );
+}
+
+#[test]
+fn the_modules_odoo_ships_are_listed_per_version_and_edition() {
+    let env = Env::new(&[], false);
+    env.rt.create_database(&new_db("Acme", &[])).unwrap();
+    let source = env.rt.source_dir("19.0");
+    fs::create_dir_all(source.join("addons/sale")).unwrap();
+    fs::write(source.join("addons/sale/__manifest__.py"), "{}").unwrap();
+    fs::create_dir_all(source.join("addons/not_a_module")).unwrap();
+
+    assert_eq!(env.rt.standard_modules("19.0", false), ["sale"]);
+}

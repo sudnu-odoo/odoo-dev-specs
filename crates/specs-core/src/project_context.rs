@@ -34,6 +34,8 @@ const MODULES: &str = "modules";
 const MEMORY: &str = "memory.md";
 const SETTINGS: &str = "project.json";
 const ADDONS: &str = "addons";
+/// In a module's copy: the fingerprint of the module it was copied from.
+const SYNCED: &str = ".synced";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -96,6 +98,16 @@ pub struct ModuleFolder {
 struct Settings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     databases: Vec<String>,
+    /// The database new chats use; the first one when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_database: Option<String>,
+    /// Databases that do not get the client modules. Listing the exceptions
+    /// keeps older projects, where every database got everything, as they were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    without_client_modules: Vec<String>,
+    /// Databases that do not get the Studio customizations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    without_studio: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     module_folders: Vec<FolderSetting>,
 }
@@ -108,8 +120,28 @@ struct FolderSetting {
     left_out: Vec<String>,
 }
 
-/// What the project's databases run with: the folders on the addons path, and the
-/// modules to install.
+/// What the client gave the project, installed per database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Customization {
+    /// Custom modules, linked from folders or uploaded.
+    ClientModules,
+    /// The Studio export.
+    Studio,
+}
+
+/// One of the project's databases and what it gets installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkedDatabase {
+    pub name: String,
+    pub is_default: bool,
+    pub client_modules: bool,
+    pub studio: bool,
+}
+
+/// What a database runs with: the folders on the addons path, and the modules to
+/// install.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Addons {
     pub folders: Vec<PathBuf>,
@@ -234,8 +266,37 @@ pub fn forget_memory(ws: &Workspace, project: &str, line: &str) -> Result<()> {
     write_atomic(&file, kept.join("\n").trim().as_bytes())
 }
 
+/// The project's databases in order, with the default one and what each gets.
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn linked_databases(ws: &Workspace, project: &str) -> Result<Vec<LinkedDatabase>> {
+    let s = settings(&dir(ws, project)?);
+    let default = s
+        .default_database
+        .clone()
+        .filter(|d| s.databases.contains(d))
+        .or_else(|| s.databases.first().cloned());
+    Ok(s.databases
+        .iter()
+        .map(|name| LinkedDatabase {
+            name: name.clone(),
+            is_default: default.as_ref() == Some(name),
+            client_modules: !s.without_client_modules.contains(name),
+            studio: !s.without_studio.contains(name),
+        })
+        .collect())
+}
+
+/// Add a database to the project, with every customization.
+///
+/// # Errors
+/// The database belongs to another project (a database belongs to one project).
 pub fn link_database(ws: &Workspace, project: &str, database: &str) -> Result<()> {
     ensure!(!database.trim().is_empty(), "Choose a database.");
+    if let Some(owner) = owner_of(ws, database)?.filter(|o| o != project) {
+        anyhow::bail!("This database belongs to the project {owner}.");
+    }
     edit_settings(ws, project, |s| {
         if !s.databases.iter().any(|d| d == database) {
             s.databases.push(database.into());
@@ -243,9 +304,66 @@ pub fn link_database(ws: &Workspace, project: &str, database: &str) -> Result<()
     })
 }
 
+/// The project a database belongs to, if any.
+///
+/// # Errors
+/// The projects cannot be listed.
+pub fn owner_of(ws: &Workspace, database: &str) -> Result<Option<String>> {
+    for project in ws.list()? {
+        if settings(&dir(ws, &project.name)?)
+            .databases
+            .iter()
+            .any(|d| d == database)
+        {
+            return Ok(Some(project.name));
+        }
+    }
+    Ok(None)
+}
+
 /// The database stays; the project no longer uses it.
 pub fn unlink_database(ws: &Workspace, project: &str, database: &str) -> Result<()> {
-    edit_settings(ws, project, |s| s.databases.retain(|d| d != database))
+    edit_settings(ws, project, |s| {
+        s.databases.retain(|d| d != database);
+        s.without_client_modules.retain(|d| d != database);
+        s.without_studio.retain(|d| d != database);
+        if s.default_database.as_deref() == Some(database) {
+            s.default_database = None;
+        }
+    })
+}
+
+/// Make one of the project's databases the one new chats use.
+///
+/// # Errors
+/// The database is not one of the project's.
+pub fn set_default_database(ws: &Workspace, project: &str, database: &str) -> Result<()> {
+    let linked = linked_databases(ws, project)?;
+    ensure!(
+        linked.iter().any(|d| d.name == database),
+        "This database is not one of the project's."
+    );
+    edit_settings(ws, project, |s| s.default_database = Some(database.into()))
+}
+
+/// Set whether a database of the project gets a customization.
+pub fn set_included(
+    ws: &Workspace,
+    project: &str,
+    database: &str,
+    customization: Customization,
+    included: bool,
+) -> Result<()> {
+    edit_settings(ws, project, |s| {
+        let without = match customization {
+            Customization::ClientModules => &mut s.without_client_modules,
+            Customization::Studio => &mut s.without_studio,
+        };
+        without.retain(|d| d != database);
+        if !included {
+            without.push(database.into());
+        }
+    })
 }
 
 /// The modules found in a linked folder, less those left out.
@@ -339,32 +457,113 @@ pub fn sync_addons(ws: &Workspace, project: &str) -> Result<Vec<String>> {
     Ok(problems)
 }
 
-/// What the project's databases run with: the copies of the linked modules made
-/// by [`sync_addons`], and the uploaded modules.
-pub fn addons(ws: &Workspace, project: &str) -> Result<Addons> {
+/// What a database of the project runs with: the copies of the linked modules
+/// made by [`sync_addons`] and the uploaded custom modules (client modules), and
+/// the Studio export, each when the database gets it.
+pub fn addons(ws: &Workspace, project: &str, database: &LinkedDatabase) -> Result<Addons> {
     let root = dir(ws, project)?;
     let linked = root.join(ADDONS);
-    let mut modules: Vec<String> = linked_modules(&root)
-        .into_iter()
-        .map(|(name, _)| name)
-        .filter(|name| linked.join(name).is_dir())
-        .collect();
     let mut folders = vec![];
-    if !modules.is_empty() {
-        folders.push(linked);
+    let mut modules: Vec<String> = Vec::new();
+    if database.client_modules {
+        modules = linked_modules(&root)
+            .into_iter()
+            .map(|(name, _)| name)
+            .filter(|name| linked.join(name).is_dir())
+            .collect();
+        if !modules.is_empty() {
+            folders.push(linked);
+        }
     }
-    let uploaded = read(ws, project)?.modules;
+    let uploaded: Vec<String> = read(ws, project)?
+        .modules
+        .into_iter()
+        .filter(|m| match m.source {
+            ModuleSource::Module => database.client_modules,
+            ModuleSource::Studio => database.studio,
+        })
+        .map(|m| m.name)
+        .collect();
     if !uploaded.is_empty() {
         folders.push(modules_dir(ws, project)?);
-        modules.extend(uploaded.into_iter().map(|m| m.name));
+        modules.extend(uploaded);
     }
     Ok(Addons { folders, modules })
+}
+
+/// A module the client gave the project, as databases install it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectModule {
+    pub name: String,
+    pub customization: Customization,
+    /// The folder Odoo installs it from (a copy without customer records).
+    pub dir: PathBuf,
+    /// Changes whenever one of its files is added, removed or changed.
+    pub stamp: String,
+}
+
+/// Every module the client gave the project: the copies of the linked modules
+/// (made by [`sync_addons`]; a module not copied yet has an empty stamp) and the
+/// uploaded ones.
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn project_modules(ws: &Workspace, project: &str) -> Result<Vec<ProjectModule>> {
+    let root = dir(ws, project)?;
+    let copies = root.join(ADDONS);
+    let mut modules: Vec<ProjectModule> = linked_modules(&root)
+        .into_iter()
+        .map(|(name, _)| {
+            let dir = copies.join(&name);
+            let stamp = fs::read_to_string(dir.join(SYNCED)).unwrap_or_default();
+            ProjectModule {
+                name,
+                customization: Customization::ClientModules,
+                dir,
+                stamp,
+            }
+        })
+        .collect();
+    let uploaded = modules_dir(ws, project)?;
+    for m in read(ws, project)?.modules {
+        let dir = uploaded.join(&m.name);
+        modules.push(ProjectModule {
+            stamp: fingerprint(&dir)?,
+            customization: match m.source {
+                ModuleSource::Module => Customization::ClientModules,
+                ModuleSource::Studio => Customization::Studio,
+            },
+            name: m.name,
+            dir,
+        });
+    }
+    Ok(modules)
+}
+
+/// The folders of the project's client modules, linked and uploaded.
+///
+/// # Errors
+/// The project's context folder cannot be found.
+pub fn client_module_dirs(ws: &Workspace, project: &str) -> Result<Vec<PathBuf>> {
+    let mut dirs: Vec<PathBuf> = linked_modules(&dir(ws, project)?)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    let uploaded = modules_dir(ws, project)?;
+    dirs.extend(
+        read(ws, project)?
+            .modules
+            .into_iter()
+            .filter(|m| m.source == ModuleSource::Module)
+            .map(|m| uploaded.join(m.name)),
+    );
+    Ok(dirs)
 }
 
 /// Copy a module again only when one of its files was added, removed or changed
 /// since the last copy. The old copy stays until the new one is complete.
 fn sync_module(from: &Path, to: &Path) -> Result<()> {
-    const STAMP: &str = ".synced";
+    const STAMP: &str = SYNCED;
     let stamp = fingerprint(from)?;
     if fs::read_to_string(to.join(STAMP)).is_ok_and(|s| s == stamp) {
         return Ok(());

@@ -10,7 +10,10 @@ use std::time::Duration;
 use odoo_runtime::runtime::{NewDatabase, Runtime};
 use odoo_runtime::testing::{calls, fake_tools};
 use specs_core::project_context;
-use specs_core::project_databases::{self, DatabaseDefaults};
+use specs_core::project_databases::{
+    self, CantInstallReason, Customization, DatabaseDefaults, ModuleState, NewProjectDatabase,
+    VersionGuess,
+};
 use specs_core::providers::Provider;
 use specs_core::workspace::Workspace;
 
@@ -162,5 +165,297 @@ fn client_modules_added_after_the_database_are_installed_before_the_next_turn() 
     assert!(
         installs(&install, "acme_stock", &copies_dir(&env.ws)),
         "{install}"
+    );
+}
+
+fn new_project_database(label: &str, client_modules: bool, studio: bool) -> NewProjectDatabase {
+    NewProjectDatabase {
+        label: label.into(),
+        version: "19.0".into(),
+        enterprise: false,
+        demo_data: false,
+        client_modules,
+        studio,
+    }
+}
+
+impl Env {
+    fn create(&self, new: &NewProjectDatabase) -> String {
+        project_databases::create(&self.ws, "Acme", new, &self.runtime).unwrap()
+    }
+
+    fn installed_on(&self, db: &str, module: &str) -> bool {
+        calls(self.dir.path()).iter().any(|c| {
+            c.starts_with("odoo ")
+                && c.contains(&format!("-d {db} "))
+                && c.contains(&format!(" -i {module}"))
+        })
+    }
+}
+
+#[test]
+fn new_chats_use_the_default_database() {
+    let env = Env::new();
+    let first = env.create(&new_project_database("Acme client setup", true, true));
+    let second = env.create(&new_project_database("Acme test", true, true));
+    project_databases::set_default(&env.ws, "Acme", &second).unwrap();
+
+    assert_eq!(env.prepare(&env.chat()), second);
+    let listed = project_databases::list(&env.ws, "Acme", &env.runtime).unwrap();
+    let default: Vec<_> = listed
+        .iter()
+        .filter(|d| d.is_default)
+        .map(|d| &d.name)
+        .collect();
+    assert_eq!(default, [&second]);
+    assert!(listed.iter().any(|d| d.name == first && !d.is_default));
+}
+
+#[test]
+fn a_standard_database_never_gets_the_client_modules() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+    let standard = env.create(&new_project_database("Acme standard", false, false));
+    let chat = env.chat();
+    env.ws.set_database(&chat, Some(&standard)).unwrap();
+
+    assert_eq!(env.prepare(&chat), standard);
+    assert!(
+        !env.installed_on(&standard, "acme_sale"),
+        "{:?}",
+        calls(env.dir.path())
+    );
+    let listed = project_databases::list(&env.ws, "Acme", &env.runtime).unwrap();
+    assert!(!listed[0].client_modules && !listed[0].studio);
+}
+
+#[test]
+fn client_modules_can_be_installed_on_a_standard_database_later() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+    let standard = env.create(&new_project_database("Acme standard", false, false));
+
+    project_databases::install_on(
+        &env.ws,
+        "Acme",
+        std::slice::from_ref(&standard),
+        Customization::ClientModules,
+        &env.runtime,
+    )
+    .unwrap();
+
+    let install = env.last_install_on(&standard);
+    assert!(
+        installs(&install, "acme_sale", &copies_dir(&env.ws)),
+        "{install}"
+    );
+    assert!(project_databases::list(&env.ws, "Acme", &env.runtime).unwrap()[0].client_modules);
+}
+
+#[test]
+fn a_database_belongs_to_one_project_only() {
+    let env = Env::new();
+    let db = env.create(&new_project_database("Acme client setup", true, true));
+    env.ws.create_project("Telbix").unwrap();
+
+    let err = project_context::link_database(&env.ws, "Telbix", &db).unwrap_err();
+
+    assert!(format!("{err:#}").contains("Acme"), "{err:#}");
+}
+
+#[test]
+fn a_database_shared_by_several_projects_stays_with_the_first_one() {
+    let env = Env::new();
+    env.ws.create_project("Telbix").unwrap();
+    // As older versions allowed: the same database linked to two projects.
+    for project in ["Acme", "Telbix"] {
+        let dir = project_context::create_dir(&env.ws, project).unwrap();
+        fs::write(
+            dir.join("project.json"),
+            r#"{"databases":["specs_db_shared"]}"#,
+        )
+        .unwrap();
+    }
+
+    let moved = project_databases::give_shared_databases_one_project(&env.ws).unwrap();
+
+    let owners: Vec<_> = ["Acme", "Telbix"]
+        .into_iter()
+        .filter(|p| project_context::read(&env.ws, p).unwrap().databases == ["specs_db_shared"])
+        .collect();
+    assert_eq!(owners.len(), 1, "{owners:?}");
+    assert_eq!(
+        moved.len(),
+        1,
+        "one note for the project that lost it: {moved:?}"
+    );
+}
+
+#[test]
+fn the_version_of_a_new_database_comes_from_the_client_modules() {
+    let env = Env::new();
+    let repo = env.dir.path().join("client-repo");
+    for name in ["acme_sale", "acme_stock"] {
+        fs::create_dir_all(repo.join(name)).unwrap();
+        fs::write(
+            repo.join(name).join("__manifest__.py"),
+            "{'name': 'X', 'version': '17.0.1.2.0', 'depends': ['sale']}",
+        )
+        .unwrap();
+    }
+    project_context::add_module_folder(&env.ws, "Acme", &repo).unwrap();
+
+    assert_eq!(
+        project_databases::client_modules_version(&env.ws, "Acme").unwrap(),
+        VersionGuess::One("17.0".into())
+    );
+
+    fs::write(
+        repo.join("acme_stock/__manifest__.py"),
+        "{'name': 'X', 'version': '16.0.1.0.0'}",
+    )
+    .unwrap();
+    assert_eq!(
+        project_databases::client_modules_version(&env.ws, "Acme").unwrap(),
+        VersionGuess::Mixed(vec!["16.0".into(), "17.0".into()])
+    );
+}
+
+#[test]
+fn deleting_a_project_deletes_its_databases() {
+    let env = Env::new();
+    let db = env.create(&new_project_database("Acme client setup", true, true));
+
+    project_databases::delete_project(&env.ws, "Acme", &env.runtime).unwrap();
+
+    assert!(!env.runtime.databases().unwrap().contains(&db));
+    assert!(env.ws.list().unwrap().iter().all(|p| p.name != "Acme"));
+}
+
+impl Env {
+    fn client_module_with(&self, name: &str, manifest: &str) {
+        let repo = self.dir.path().join("client-repo");
+        let m = repo.join(name);
+        fs::create_dir_all(&m).unwrap();
+        fs::write(m.join("__manifest__.py"), manifest).unwrap();
+        project_context::add_module_folder(&self.ws, "Acme", &repo).unwrap();
+    }
+
+    fn states(&self, db: &str) -> Vec<(String, ModuleState)> {
+        project_databases::details(&self.ws, "Acme", db, &self.runtime)
+            .unwrap()
+            .module_states
+            .into_iter()
+            .map(|m| (m.name, m.state))
+            .collect()
+    }
+
+    fn state_of(&self, db: &str, module: &str) -> ModuleState {
+        self.states(db)
+            .into_iter()
+            .find(|(name, _)| name == module)
+            .unwrap_or_else(|| panic!("{module} not listed: {:?}", self.states(db)))
+            .1
+    }
+}
+
+#[test]
+fn installed_client_modules_are_up_to_date_until_their_files_change() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+    env.client_module("acme_stock");
+    let chat = env.chat();
+    let db = env.prepare(&chat);
+    assert_eq!(env.state_of(&db, "acme_sale"), ModuleState::UpToDate);
+
+    let file = env.dir.path().join("client-repo/acme_stock/models.py");
+    fs::write(file, "# changed by the consultant").unwrap();
+    project_context::sync_addons(&env.ws, "Acme").unwrap();
+
+    assert_eq!(env.state_of(&db, "acme_stock"), ModuleState::UpdateReady);
+    assert_eq!(env.state_of(&db, "acme_sale"), ModuleState::UpToDate);
+}
+
+#[test]
+fn changed_client_modules_are_updated_before_the_next_turn() {
+    let env = Env::new();
+    env.client_module("acme_stock");
+    let chat = env.chat();
+    let db = env.prepare(&chat);
+    let file = env.dir.path().join("client-repo/acme_stock/models.py");
+    fs::write(file, "# changed by the consultant").unwrap();
+
+    env.prepare(&chat);
+
+    let update = calls(env.dir.path())
+        .into_iter()
+        .rfind(|c| c.starts_with("odoo ") && c.contains(" -u "))
+        .expect("an update ran");
+    assert!(update.contains(" -u acme_stock "), "{update}");
+    assert_eq!(env.state_of(&db, "acme_stock"), ModuleState::UpToDate);
+}
+
+#[test]
+fn a_client_module_added_later_is_not_installed_until_the_next_turn() {
+    let env = Env::new();
+    let chat = env.chat();
+    let db = env.prepare(&chat);
+
+    env.client_module("acme_report");
+
+    assert_eq!(env.state_of(&db, "acme_report"), ModuleState::NotInstalled);
+}
+
+#[test]
+fn a_module_with_a_missing_dependency_is_not_installed_and_the_others_are() {
+    let env = Env::new();
+    env.client_module_with(
+        "acme_invoice",
+        "{'name': 'X', 'depends': ['base', 'partner_firstname']}",
+    );
+    env.client_module("acme_sale");
+    let db = env.prepare(&env.chat());
+
+    assert_eq!(
+        env.state_of(&db, "acme_invoice"),
+        ModuleState::CantInstall {
+            reason: CantInstallReason::MissingDependency {
+                module: "partner_firstname".into()
+            }
+        }
+    );
+    assert_eq!(env.state_of(&db, "acme_sale"), ModuleState::UpToDate);
+    assert!(!env.installed_on(&db, "acme_invoice"));
+}
+
+#[test]
+fn a_module_for_another_odoo_version_is_not_installed() {
+    let env = Env::new();
+    env.client_module_with("acme_old", "{'name': 'X', 'version': '16.0.1.0.0'}");
+    let db = env.prepare(&env.chat());
+
+    assert_eq!(
+        env.state_of(&db, "acme_old"),
+        ModuleState::CantInstall {
+            reason: CantInstallReason::OtherVersion {
+                version: "16.0".into()
+            }
+        }
+    );
+}
+
+#[test]
+fn a_module_gone_from_the_folder_but_still_installed_is_shown_as_removed() {
+    let env = Env::new();
+    env.client_module("acme_legacy");
+    env.client_module("acme_sale");
+    let db = env.prepare(&env.chat());
+
+    fs::remove_dir_all(env.dir.path().join("client-repo/acme_legacy")).unwrap();
+    project_context::sync_addons(&env.ws, "Acme").unwrap();
+
+    assert_eq!(
+        env.state_of(&db, "acme_legacy"),
+        ModuleState::RemovedFromFolder
     );
 }

@@ -376,7 +376,7 @@ fn modules_are_installed_from_a_copy_without_customer_records() {
     assert!(project_context::sync_addons(&ws, "Acme")
         .unwrap()
         .is_empty());
-    let addons = project_context::addons(&ws, "Acme").unwrap();
+    let addons = project_context::addons(&ws, "Acme", &every_customization()).unwrap();
     assert_eq!(addons.modules, ["acme_partner"]);
     let copy = addons
         .folders
@@ -465,7 +465,7 @@ fn a_module_that_cannot_be_copied_keeps_its_last_copy_and_is_reported() {
     project_context::sync_addons(&ws, "Acme").unwrap();
     fs::write(m.join("views/a.xml"), b"<odoo>\xff\xfe</odoo>").unwrap();
     let problems = project_context::sync_addons(&ws, "Acme").unwrap();
-    let addons = project_context::addons(&ws, "Acme").unwrap();
+    let addons = project_context::addons(&ws, "Acme", &every_customization()).unwrap();
     assert_eq!(addons.modules, ["acme_partner"], "the last copy still runs");
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("acme_partner"), "{problems:?}");
@@ -515,7 +515,17 @@ fn reading_a_projects_context_creates_no_folders() {
     let (d, ws) = workspace();
     project_context::read(&ws, "Acme").unwrap();
     project_context::prompt(&ws, "Acme").unwrap();
-    project_context::addons(&ws, "Acme").unwrap();
+    project_context::addons(&ws, "Acme", &every_customization()).unwrap();
     project_context::memory_file(&ws, "Acme").unwrap();
     assert!(!d.path().join("Acme/.context").exists());
+}
+
+/// A database that gets everything the client gave.
+fn every_customization() -> project_context::LinkedDatabase {
+    project_context::LinkedDatabase {
+        name: "specs_acme".into(),
+        is_default: true,
+        client_modules: true,
+        studio: true,
+    }
 }
