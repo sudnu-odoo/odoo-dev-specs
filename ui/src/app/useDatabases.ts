@@ -18,10 +18,12 @@ export function useDatabases() {
 
   const reload = useCallback(async () => {
     try {
-      const [all, byProject] = await Promise.all([api.listDatabases(), api.databaseProjects()]);
-      setDatabases(all);
-      // A fresh but equal map would re-render every reader for nothing.
-      setOwners((old) => (JSON.stringify(old) === JSON.stringify(byProject) ? old : byProject));
+      setDatabases(await api.listDatabases());
+      // Which project owns each database only refines the list: never let it hide the databases.
+      const byProject = await api.databaseProjects().catch(() => null);
+      if (byProject)
+        // A fresh but equal map would re-render every reader for nothing.
+        setOwners((old) => (JSON.stringify(old) === JSON.stringify(byProject) ? old : byProject));
     } catch (e) {
       setError(String(e));
     }

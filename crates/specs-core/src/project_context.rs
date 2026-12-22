@@ -292,16 +292,30 @@ pub fn link_database(ws: &Workspace, project: &str, database: &str) -> Result<()
 /// # Errors
 /// The projects cannot be listed.
 pub fn owner_of(ws: &Workspace, database: &str) -> Result<Option<String>> {
-    for project in ws.list()? {
-        if settings(&dir(ws, &project.name)?)
+    for project in projects(ws)? {
+        if settings(&dir(ws, &project)?)
             .databases
             .iter()
             .any(|d| d == database)
         {
-            return Ok(Some(project.name));
+            return Ok(Some(project));
         }
     }
     Ok(None)
+}
+
+/// The projects in the sidebar's order, without the group of chats outside
+/// projects that `Workspace::list` puts first under an empty name.
+///
+/// # Errors
+/// The workspace cannot be read.
+pub(crate) fn projects(ws: &Workspace) -> Result<Vec<String>> {
+    Ok(ws
+        .list()?
+        .into_iter()
+        .map(|p| p.name)
+        .filter(|name| !name.is_empty())
+        .collect())
 }
 
 /// The database stays; the project no longer uses it.

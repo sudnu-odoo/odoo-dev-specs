@@ -370,11 +370,9 @@ pub fn own_customizations(ws: &Workspace, database: &str) -> Result<String> {
 /// The projects cannot be read.
 pub fn owners(ws: &Workspace) -> Result<std::collections::BTreeMap<String, String>> {
     let mut owners = std::collections::BTreeMap::new();
-    for project in ws.list()? {
-        for db in linked_databases(ws, &project.name)? {
-            owners
-                .entry(db.name)
-                .or_insert_with(|| project.name.clone());
+    for project in project_context::projects(ws)? {
+        for db in linked_databases(ws, &project)? {
+            owners.entry(db.name).or_insert_with(|| project.clone());
         }
     }
     Ok(owners)
@@ -389,17 +387,17 @@ pub fn owners(ws: &Workspace) -> Result<std::collections::BTreeMap<String, Strin
 pub fn give_shared_databases_one_project(ws: &Workspace) -> Result<Vec<String>> {
     let mut owners: Vec<(String, String)> = Vec::new();
     let mut notes = Vec::new();
-    for project in ws.list()? {
-        for db in linked_databases(ws, &project.name)? {
+    for project in project_context::projects(ws)? {
+        for db in linked_databases(ws, &project)? {
             match owners.iter().find(|(name, _)| *name == db.name) {
                 Some((_, owner)) => {
-                    project_context::unlink_database(ws, &project.name, &db.name)?;
+                    project_context::unlink_database(ws, &project, &db.name)?;
                     notes.push(format!(
-                        "{} now belongs only to the project {owner}; it was removed from {}.",
-                        db.name, project.name
+                        "{} now belongs only to the project {owner}; it was removed from {project}.",
+                        db.name
                     ));
                 }
-                None => owners.push((db.name, project.name.clone())),
+                None => owners.push((db.name, project.clone())),
             }
         }
     }

@@ -605,3 +605,20 @@ fn a_loose_chat_installs_its_databases_new_client_modules_before_odoo() {
     assert!(env.installed_on(&db, "acme_sale"));
     assert_eq!(lines, ["Installing client modules… 1 of 1"]);
 }
+
+#[test]
+fn chats_outside_projects_do_not_break_finding_database_owners() {
+    let env = Env::new();
+    env.ws
+        .create_session("", "Loose chat", Provider::Claude)
+        .unwrap();
+    let db = env.prepare(&env.chat());
+
+    let owners = project_databases::owners(&env.ws).unwrap();
+
+    assert_eq!(owners.get(&db).map(String::as_str), Some("Acme"));
+    assert_eq!(
+        project_context::owner_of(&env.ws, &db).unwrap().as_deref(),
+        Some("Acme")
+    );
+}
