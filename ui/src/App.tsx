@@ -36,7 +36,9 @@ import { openExternal } from "./lib/openExternal";
 
 const contextActions: ProjectPageActions & DatabaseCustomizationsActions = {
   overview: api.projectOverview,
-  openFile: api.openProjectFile,
+  renameProject: api.renameProject,
+  setDescription: api.setProjectDescription,
+  openDrawing: api.openDiagramWindow,
   loadScene: api.loadScene,
   load: api.projectContext,
   saveInstructions: api.setProjectInstructions,
@@ -112,9 +114,9 @@ export default function App() {
   const focusCreatedProject = useRef(false);
   useEffect(() => {
     if (view !== "project" || !focusCreatedProject.current) return;
-    const heading = main.current?.querySelector<HTMLElement>(".project-head h1");
-    if (heading) {
-      heading.focus({ preventScroll: true });
+    const composer = main.current?.querySelector<HTMLElement>(".project-composer textarea");
+    if (composer) {
+      composer.focus({ preventScroll: true });
       focusCreatedProject.current = false;
     }
   }, [view, pageProject]);
@@ -154,6 +156,10 @@ export default function App() {
   );
   const sessionHosting = openSession?.hosting ?? null;
   const sessionVersion = openSession?.version ?? null;
+  const projectActions = useMemo(
+    () => ({ ...contextActions, renameProject: app.renameProject }),
+    [app.renameProject],
+  );
   const [customizing, setCustomizing] = useState<string | null>(null);
   const odooProgress = useOdooProgress(app.selected?.sessionId ?? null, app.chat.running);
   const chatProject = app.selected?.project ?? "";
@@ -319,17 +325,19 @@ export default function App() {
         ) : view === "project" && pageProject && app.projects.some((p) => p.name === pageProject) ? (
           <ProjectPage
             project={app.projects.find((p) => p.name === pageProject)!}
-            actions={contextActions}
             defaultVersion={startVersion}
             versions={localVersions}
             onOpenSession={(ref) => {
               setView("session");
               app.open(ref);
             }}
-            onNewSession={(project) => {
+            actions={projectActions}
+            onStartSession={(project, text) => {
               setView("session");
-              app.createSession(project);
+              void app.startSession(project, text);
             }}
+            onDeleteProject={(project) => void app.deleteProject(project)}
+            onRenamed={setPageProject}
           />
         ) : (
           <div className="session-view">

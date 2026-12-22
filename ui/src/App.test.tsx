@@ -720,7 +720,8 @@ describe("App", () => {
     await userEvent.click(await screen.findByRole("button", { name: "New project" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Project name" }), "Umbrella{Enter}");
     expect(mocked.createProject).toHaveBeenCalledWith("Umbrella");
-    expect(await screen.findByRole("heading", { name: "Umbrella" })).toHaveFocus();
+    expect(await screen.findByRole("heading", { name: "Umbrella" })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "New session" })).toHaveFocus();
     expect(screen.getByRole("button", { name: "Umbrella" })).toHaveAttribute("aria-current", "page");
     const projectRows = screen
       .getByRole("navigation", { name: "Projects" })

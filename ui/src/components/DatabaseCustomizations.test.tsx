@@ -43,6 +43,8 @@ function actions() {
           chats: 1,
           moduleStates: states,
           studioState: null,
+          sizeBytes: 0,
+          customLines: 0,
         },
       ],
     ),
@@ -59,7 +61,7 @@ describe("DatabaseCustomizations", () => {
     const a = actions();
     render(<DatabaseCustomizations database="specs_sales" actions={a} onClose={() => {}} />);
 
-    expect(await screen.findByText(/outside projects/)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "View custom modules" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "View instructions" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "View custom modules" }));
     await userEvent.click(screen.getByRole("button", { name: "Add folder" }));
@@ -67,7 +69,7 @@ describe("DatabaseCustomizations", () => {
     expect(a.addModuleFolder).toHaveBeenCalledWith(OWNER, "/home/odoo/acme");
     await waitFor(() => expect(a.installModules).toHaveBeenCalledWith(OWNER));
     await userEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
-    const states = await screen.findByRole("list", { name: "Client modules" });
+    const states = await screen.findByRole("list", { name: "Custom modules" });
     expect(within(states).getByText("acme_sale")).toBeTruthy();
   });
 });

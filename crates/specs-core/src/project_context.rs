@@ -4,13 +4,12 @@
 //!
 //! ```text
 //! <root>/<Project>/.context/
+//!     description.md what the project is about, shown under its name
 //!     instructions.md
 //!     memory.md      what the assistant learned about the client, across sessions
 //!     project.json   settings (the client's test database)
 //!     attachments/   files (a PDF as its text, personal data removed)
-//!     modules/       uploaded modules (a Studio export, a zip), customer records left out
-//!     addons/        copies of the linked folders' modules, customer records left
-//!                    out: what the assistant reads and the project's databases install
+//!     modules/       uploaded modules (a Studio export, a zip), as given
 //! ```
 
 use std::fs;
@@ -28,6 +27,7 @@ pub use overview::{open_file, overview, Drawing, FileContent, ProjectFile, Proje
 
 const DIR: &str = ".context";
 const INSTRUCTIONS: &str = "instructions.md";
+const DESCRIPTION: &str = "description.md";
 const MODULES: &str = "modules";
 const MEMORY: &str = "memory.md";
 const SETTINGS: &str = "project.json";
@@ -36,6 +36,8 @@ const SETTINGS: &str = "project.json";
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ProjectContext {
+    /// What the project is about, in the person's words.
+    pub description: String,
     pub instructions: String,
     /// What the assistant keeps about the client from one session to the next.
     pub memory: String,
@@ -197,6 +199,7 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
         .collect();
     modules.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(ProjectContext {
+        description: fs::read_to_string(root.join(DESCRIPTION)).unwrap_or_default(),
         instructions,
         memory: fs::read_to_string(root.join(MEMORY)).unwrap_or_default(),
         databases: settings(&root).databases,
@@ -546,6 +549,13 @@ fn remove_dir(dir: &Path) -> Result<()> {
     }
 }
 
+pub fn set_description(ws: &Workspace, project: &str, text: &str) -> Result<()> {
+    write_atomic(
+        &create_dir(ws, project)?.join(DESCRIPTION),
+        text.trim().as_bytes(),
+    )
+}
+
 pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()> {
     write_atomic(
         &create_dir(ws, project)?.join(INSTRUCTIONS),
@@ -692,6 +702,9 @@ pub fn prompt(ws: &Workspace, project: &str) -> Result<Option<String>> {
         "[Project context, for every session of this client (folder {}):",
         root.display()
     );
+    if !ctx.description.is_empty() {
+        out.push_str(&format!("\nAbout the project: {}", ctx.description));
+    }
     if !ctx.instructions.is_empty() {
         out.push_str(&format!("\nInstructions: {}", ctx.instructions));
     }

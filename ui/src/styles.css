@@ -3642,3 +3642,222 @@ p {
   align-items: center;
   justify-content: flex-end;
 }
+
+/* Project page, after Claude Desktop's: breadcrumb, title, ask box, sessions; context on the right. */
+.project-page {
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+}
+.project-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.project-crumb-current {
+  color: var(--text);
+}
+.project-crumb-menu {
+  opacity: 1;
+}
+.project-body {
+  display: flex;
+  gap: 40px;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 40px 32px;
+}
+.project-main {
+  max-width: 760px;
+  margin: 0;
+}
+.project-main h1 {
+  margin: 0 0 6px;
+  font-size: 1.75rem;
+  font-weight: 600;
+}
+.project-description {
+  margin: 0 0 20px;
+  color: var(--muted);
+  white-space: pre-line;
+}
+.project-main h1 + .project-composer {
+  margin-top: 20px;
+}
+.project-composer.composer {
+  width: 100%;
+  max-width: none;
+  margin: 0 0 32px;
+}
+.project-section-title {
+  margin: 0 0 4px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--muted);
+}
+.project-side {
+  width: 320px;
+  padding-top: 52px;
+}
+.project-side .context-rows + .context-rows {
+  margin-top: 0;
+  border-top: 1px solid var(--border);
+}
+.project-side .project-context-side {
+  margin: 0;
+}
+
+/* Databases pop-up: the list, and the details of one database beside it. */
+.databases-sheet {
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+}
+.databases-sheet .sheet-body {
+  overflow: auto;
+}
+.project-databases.with-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 24px;
+  align-items: start;
+}
+.project-databases .list-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin-bottom: 12px;
+}
+.project-databases .list-selection {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.list-selection-count {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: var(--r-md);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.odoo-list tbody tr.viewing {
+  background: var(--active);
+}
+.odoo-list-name-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.odoo-list-name-cell .database-dot {
+  display: inline-block;
+}
+
+.database-details {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 16px 18px;
+  background: var(--surface);
+  position: sticky;
+  top: 0;
+}
+.database-details-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.database-details-head h2 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.database-details-id {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.database-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+  margin: 16px 0;
+}
+.database-facts dt {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.database-facts dd {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+}
+.database-details-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.database-details-customizations .context-rows {
+  margin: 0 0 8px;
+}
+.database-details-section {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.database-details-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.database-details-section-head h3 {
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.database-details .module-state-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 4px 10px;
+  padding: 8px 10px;
+}
+.database-details .module-state-row code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.module-state-note,
+.database-details .module-state-row .module-state-log {
+  grid-column: 1 / -1;
+}
+.module-state-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.module-state-action:empty {
+  display: none;
+}
+
+.edit-project .field textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  padding: 8px 10px;
+}
+.artifacts .drawing-grid {
+  margin: 0;
+}

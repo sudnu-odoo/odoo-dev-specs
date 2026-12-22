@@ -258,6 +258,40 @@ impl Workspace {
         fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))
     }
 
+    /// Rename a project, keeping its sessions, files and databases: sessions in
+    /// its folder move with it, and those moved in from elsewhere follow.
+    ///
+    /// # Errors
+    /// Unknown project, an invalid name, or one already taken.
+    pub fn rename_project(&self, project: &str, new_name: &str) -> Result<()> {
+        let dir = self.project_dir(project)?;
+        let new_name = validate_name(new_name)?;
+        if new_name == project.trim() {
+            return Ok(());
+        }
+        let target = self.root.join(new_name);
+        ensure!(
+            !target.exists(),
+            "A project named \"{new_name}\" already exists."
+        );
+        let members: Vec<PathBuf> = self
+            .session_folders()?
+            .into_iter()
+            .filter(|(session, member)| member == project.trim() && session.join(MEMBER).is_file())
+            .map(|(session, _)| session)
+            .collect();
+        fs::rename(&dir, &target).with_context(|| format!("renaming {}", dir.display()))?;
+        for session in members {
+            // Sessions inside the renamed folder moved with it.
+            let session = match session.strip_prefix(&dir) {
+                Ok(rest) => target.join(rest),
+                Err(_) => session,
+            };
+            write_atomic(&session.join(MEMBER), new_name.as_bytes())?;
+        }
+        Ok(())
+    }
+
     pub fn create_session(
         &self,
         project: &str,

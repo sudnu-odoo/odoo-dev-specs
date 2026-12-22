@@ -1,32 +1,48 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Modal from "./Modal";
-import DrawingThumb from "./DrawingThumb";
+import RowMenu from "./RowMenu";
+import { Icon, type IconName } from "./Icon";
+import ArtifactsDialog from "./ArtifactsDialog";
+import EditProjectDialog from "./EditProjectDialog";
 import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
 import ProjectDatabases, { type ProjectDatabaseActions } from "./ProjectDatabases";
 import type { ProjectInfo, SessionRef } from "../lib/types";
+import type { Drawing } from "../lib/bindings/Drawing";
 import type { ProjectContext } from "../lib/bindings/ProjectContext";
 import type { ProjectOverview } from "../lib/bindings/ProjectOverview";
-import type { ProjectFile } from "../lib/bindings/ProjectFile";
-import type { FileContent } from "../lib/bindings/FileContent";
 
 export interface ProjectPageActions extends ProjectContextActions, ProjectDatabaseActions {
   overview: (project: string) => Promise<ProjectOverview>;
-  openFile: (project: string, sessionId: string | null, name: string) => Promise<FileContent>;
   loadScene: (ref: SessionRef) => Promise<string>;
+  renameProject: (project: string, name: string) => Promise<void>;
+  setDescription: (project: string, text: string) => Promise<void>;
+  /** Open a session's drawing in its own window. */
+  openDrawing: (ref: SessionRef, title: string) => Promise<void>;
 }
 
 export interface ProjectPageProps {
   project: ProjectInfo;
   actions: ProjectPageActions;
   onOpenSession: (ref: SessionRef) => void;
-  onNewSession: (project: string) => void;
+  /** Start a session in the project with its first message. */
+  onStartSession: (project: string, text: string) => void;
+  onDeleteProject: (project: string) => void;
+  /** After a rename, so the app follows the project to its new name. */
+  onRenamed: (name: string) => void;
   defaultVersion?: string;
   versions?: string[];
 }
 
-type Tab = "sessions" | "drawings" | "files" | "databases";
+type Popup = "rename" | "details" | "artifacts" | "databases" | null;
 
-function when(ms: number): string {
+/** "Today", "Yesterday", "3 days ago", then the date. */
+export function dayText(ms: number, now = Date.now()): string {
+  const days = Math.floor(
+    (new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000,
+  );
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
   return new Date(ms).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 }
 
@@ -34,286 +50,286 @@ export default function ProjectPage(props: ProjectPageProps) {
   return <ProjectContents key={props.project.name} {...props} />;
 }
 
+/** A project, like a Claude Desktop project: start a session, find past ones, and its shared context. */
 function ProjectContents({
   project,
   actions,
   onOpenSession,
-  onNewSession,
+  onStartSession,
+  onDeleteProject,
+  onRenamed,
   defaultVersion = "19.0",
   versions,
 }: ProjectPageProps) {
   const name = project.name;
-  const [tab, setTab] = useState<Tab>("sessions");
   const [overview, setOverview] = useState<ProjectOverview | null>(null);
-  const [viewing, setViewing] = useState<{
-    file: ProjectFile;
-    content: FileContent | null;
-    error?: string;
-  } | null>(null);
-
   const [context, setContext] = useState<ProjectContext | null>(null);
-  const [contextAt, setContextAt] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [contextKey, setContextKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [popup, setPopup] = useState<Popup>(null);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
+
   useEffect(() => {
     let current = true;
-    setLoading(true);
     setError(null);
     Promise.all([actions.overview(name), actions.load(name)])
-      .then(([nextOverview, context]) => {
+      .then(([nextOverview, nextContext]) => {
         if (!current) return;
         setOverview(nextOverview);
-        setContext(context);
+        setContext(nextContext);
       })
-      .catch((e) => {
-        if (current) setError(String(e));
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
+      .catch((e) => current && setError(String(e)));
     return () => {
       current = false;
     };
   }, [actions, name, revision, project.sessions.length]);
 
   const sessions = [...project.sessions].sort((a, b) => b.updated_at - a.updated_at);
+  const drawings = overview?.drawings ?? [];
   const databases = context?.databases ?? [];
   const clientModules =
     (context?.moduleFolders.reduce((n, f) => n + f.modules.length, 0) ?? 0) +
     (context?.modules.filter((m) => m.source === "module").length ?? 0);
   const hasStudio = context?.modules.some((m) => m.source === "studio") ?? false;
-  const drawings = overview?.drawings ?? [];
-  const files = overview?.files ?? [];
+  const description = context?.description ?? "";
 
-  const fileRequest = useRef(0);
-  function closeFile() {
-    fileRequest.current += 1;
-    setViewing(null);
-  }
-  async function view(file: ProjectFile) {
-    const request = ++fileRequest.current;
-    setViewing({ file, content: null });
-    try {
-      const content = await actions.openFile(name, file.sessionId, file.name);
-      if (fileRequest.current === request) setViewing({ file, content });
-    } catch (e) {
-      if (fileRequest.current === request) setViewing({ file, content: null, error: String(e) });
-    }
+  async function saveDetails(nextName: string, nextDescription: string) {
+    if (nextDescription !== description) await actions.setDescription(name, nextDescription);
+    if (nextName !== name) {
+      await actions.renameProject(name, nextName);
+      onRenamed(nextName);
+    } else refresh();
   }
 
-  const [from, setFrom] = useState<"left" | "right">("right");
-  function choose(next: Tab) {
-    const order: Tab[] = ["sessions", "drawings", "databases", "files"];
-    setFrom(order.indexOf(next) < order.indexOf(tab) ? "left" : "right");
-    setTab(next);
-  }
-  const tabId = useId();
-  const tabs: [Tab, string, number][] = [
-    ["sessions", "Chats", sessions.length],
-    ["drawings", "Drawings", drawings.length],
-    ["databases", "Databases", databases.length],
-    ["files", "Files", files.length],
-  ];
-  const tabList = useRef<HTMLDivElement>(null);
-  const [bar, setBar] = useState({ left: 0, width: 0 });
-  useLayoutEffect(() => {
-    const measure = () => {
-      const selected = tabList.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-      if (selected) setBar({ left: selected.offsetLeft, width: selected.offsetWidth });
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    if (tabList.current) observer?.observe(tabList.current);
-    return () => observer?.disconnect();
-  }, [tab, sessions.length, drawings.length, databases.length, files.length]);
+  const customizations = (
+    <ProjectContextDialog
+      key={contextKey}
+      project={name}
+      actions={actions}
+      onClose={() => {}}
+      embedded
+      rows={["modules", "studio"]}
+      onChanged={refresh}
+    />
+  );
 
   return (
     <div className="project-page">
-      <div className="project-main">
-        <div className="project-head">
-          <div>
-            <p className="project-eyebrow">Project</p>
-            <h1 tabIndex={-1}>{name}</h1>
-          </div>
-          <button type="button" className="btn btn-primary" onClick={() => onNewSession(name)}>
-            New chat
-          </button>
-        </div>
-        <div ref={tabList} role="tablist" className="project-tabs" aria-label="Project views">
-          {tabs.map(([id, label, count]) => (
-            <button
-              key={id}
-              role="tab"
-              type="button"
-              id={`${tabId}-${id}`}
-              aria-controls={`${tabId}-panel`}
-              aria-selected={tab === id}
-              tabIndex={tab === id ? 0 : -1}
-              className="project-tab"
-              onClick={() => choose(id)}
-              onKeyDown={(event) => {
-                const index = tabs.findIndex(([key]) => key === id);
-                const next =
-                  event.key === "ArrowRight"
-                    ? (index + 1) % tabs.length
-                    : event.key === "ArrowLeft"
-                      ? (index + tabs.length - 1) % tabs.length
-                      : event.key === "Home"
-                        ? 0
-                        : event.key === "End"
-                          ? tabs.length - 1
-                          : null;
-                if (next === null) return;
-                event.preventDefault();
-                choose(tabs[next][0]);
-                const buttons =
-                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-                buttons?.[next]?.focus();
-              }}
-            >
-              {label} <span className="project-count">{count}</span>
-            </button>
-          ))}
-          <span
-            className="project-tab-bar"
-            aria-hidden="true"
-            style={{ transform: `translateX(${bar.left}px) scaleX(${bar.width})` }}
-          />
-        </div>
-        {error && (
-          <div role="alert" className="project-error">
-            Could not load project details: {error}
-            <button className="btn btn-small" onClick={refresh}>
-              Try again
-            </button>
-          </div>
-        )}
-        {loading && tab !== "sessions" && (
-          <p role="status" className="context-hint">
-            Loading project details…
-          </p>
-        )}
-        <div
-          key={tab}
-          className={`project-panel from-${from}`}
-          role="tabpanel"
-          id={`${tabId}-panel`}
-          aria-labelledby={`${tabId}-${tab}`}
-          aria-busy={loading}
-        >
-          {tab === "sessions" && (
-            <ul className="project-list" aria-label="Chats">
-              {sessions.length === 0 && (
-                <li className="project-empty">Start a session to write this project’s first spec.</li>
-              )}
-              {sessions.map((s) => (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    className="project-row"
-                    onClick={() => onOpenSession({ project: name, sessionId: s.id })}
-                  >
-                    <span className="context-name">{s.title}</span>
-                    <span className="context-hint">{when(s.updated_at)}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+      <nav className="project-crumbs" aria-label="Breadcrumb">
+        <span className="project-crumb-root">Projects</span>
+        <span aria-hidden="true">/</span>
+        <span className="project-crumb-current">{name}</span>
+        <RowMenu
+          label={name}
+          className="project-crumb-menu"
+          items={[
+            { text: "Rename", icon: "pencil", run: () => setPopup("rename") },
+            { text: "Edit details", icon: "note", run: () => setPopup("details") },
+            { text: "Delete", icon: "trash", danger: true, run: () => onDeleteProject(name) },
+          ]}
+        />
+      </nav>
 
-          {tab === "drawings" && (
-            <div className="drawing-grid" aria-label="Drawings">
-              {overview && drawings.length === 0 && <p className="context-hint">No drawings yet.</p>}
-              {drawings.map((d) => (
-                <button
-                  key={d.sessionId}
-                  type="button"
-                  className="drawing-card"
-                  onClick={() => onOpenSession({ project: name, sessionId: d.sessionId })}
-                >
-                  <DrawingThumb
-                    title={d.title}
-                    load={() => actions.loadScene({ project: name, sessionId: d.sessionId })}
-                  />
-                  <span className="drawing-title">{d.title}</span>
-                  <span className="context-hint">
-                    {when(d.updatedAt)} · {d.elements} elements
-                  </span>
-                </button>
-              ))}
+      <div className="project-body">
+        <main className="project-main">
+          <h1>{name}</h1>
+          {description && <p className="project-description">{description}</p>}
+          <SessionComposer project={name} onStart={(text) => onStartSession(name, text)} />
+          {error && (
+            <div role="alert" className="project-error">
+              Could not load the project: {error}
+              <button className="btn btn-small" onClick={refresh}>
+                Try again
+              </button>
             </div>
           )}
+          <h2 className="project-section-title">Sessions</h2>
+          <ul className="project-list" aria-label="Sessions">
+            {sessions.length === 0 && (
+              <li className="project-empty">No sessions yet. Ask something above.</li>
+            )}
+            {sessions.map((s) => (
+              <li key={s.id}>
+                <button
+                  type="button"
+                  className="project-row"
+                  onClick={() => onOpenSession({ project: name, sessionId: s.id })}
+                >
+                  <span className="context-name">{s.title}</span>
+                  <span className="context-hint">{dayText(s.updated_at)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </main>
 
-          {tab === "databases" && (
-            <ProjectDatabases
-              project={name}
-              actions={actions}
-              clientModules={clientModules}
-              hasStudio={hasStudio}
-              defaultVersion={defaultVersion}
-              versions={versions}
-              onChanged={() => {
-                refresh();
-                setContextAt((n) => n + 1);
-              }}
+        <aside className="project-side" aria-label="Project context">
+          <ProjectContextDialog
+            key={contextKey}
+            project={name}
+            actions={actions}
+            onClose={() => {}}
+            embedded
+            rows={["instructions", "memory", "files"]}
+            onChanged={refresh}
+          />
+          <ul className="context-rows" aria-label="Project results">
+            <SideRow
+              icon="shapes"
+              label="Artifacts"
+              meta={drawings.length ? String(drawings.length) : null}
+              onClick={() => setPopup("artifacts")}
             />
-          )}
-
-          {tab === "files" && (
-            <ul className="project-list" aria-label="Files">
-              {overview && files.length === 0 && (
-                <li className="project-empty">Files added to this project and its sessions appear here.</li>
-              )}
-              {files.map((f) => (
-                <li key={`${f.sessionId ?? ""}/${f.name}`}>
-                  <button type="button" className="project-row" onClick={() => view(f)}>
-                    <span className="context-name">{f.shown}</span>
-                    <span className="context-badge">{f.sessionTitle ?? "Project"}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+            <SideRow
+              icon="database"
+              label="Databases"
+              meta={databases.length ? String(databases.length) : null}
+              onClick={() => setPopup("databases")}
+            />
+          </ul>
+        </aside>
       </div>
 
-      <aside className="project-side" aria-label="Project context">
-        <h2>Project context</h2>
-        <p className="context-lead">Shared across sessions</p>
-        <ProjectContextDialog
-          key={contextAt}
-          project={name}
-          actions={actions}
-          onClose={() => {}}
-          embedded
-          onChanged={refresh}
+      {(popup === "rename" || popup === "details") && (
+        <EditProjectDialog
+          name={name}
+          description={description}
+          nameOnly={popup === "rename"}
+          onSave={saveDetails}
+          onClose={() => setPopup(null)}
         />
-      </aside>
-
-      {viewing && (
-        <Modal label={viewing.file.shown} onClose={closeFile} width="860px">
-          <div className="dialog file-viewer">
-            <h2>{viewing.file.shown}</h2>
-            {viewing.error && (
-              <div role="alert" className="dialog-error">
-                {viewing.error}
+      )}
+      {popup === "artifacts" && (
+        <ArtifactsDialog
+          drawings={drawings}
+          loadScene={(sessionId) => actions.loadScene({ project: name, sessionId })}
+          onOpen={(d: Drawing) =>
+            void actions
+              .openDrawing({ project: name, sessionId: d.sessionId }, d.title)
+              .catch((e) => setError(String(e)))
+          }
+          onClose={() => setPopup(null)}
+        />
+      )}
+      {popup === "databases" && (
+        <Modal label="Databases" onClose={() => setPopup(null)} width="min(1240px, 94vw)">
+          <div className="dialog sheet databases-sheet">
+            <div className="sheet-head">
+              <h2>Databases</h2>
+              <div className="sheet-tools">
+                <button
+                  type="button"
+                  className="icon-btn sheet-close"
+                  aria-label="Close"
+                  title="Close"
+                  onClick={() => setPopup(null)}
+                >
+                  <Icon name="close" size={18} />
+                </button>
               </div>
-            )}
-            {!viewing.content && !viewing.error && <p role="status">Opening file…</p>}
-            {viewing.content?.image && <img src={viewing.content.image} alt={viewing.file.shown} />}
-            {viewing.content?.text !== undefined && viewing.content?.text !== null && (
-              <pre className="file-text">{viewing.content.text}</pre>
-            )}
-            <div className="dialog-actions">
-              <button type="button" className="btn" onClick={closeFile}>
-                Close
-              </button>
+            </div>
+            <div className="sheet-body">
+              <ProjectDatabases
+                project={name}
+                actions={actions}
+                clientModules={clientModules}
+                hasStudio={hasStudio}
+                defaultVersion={defaultVersion}
+                versions={versions}
+                customizations={customizations}
+                onChanged={() => {
+                  refresh();
+                  setContextKey((n) => n + 1);
+                }}
+              />
             </div>
           </div>
         </Modal>
       )}
     </div>
+  );
+}
+
+function SideRow({
+  icon,
+  label,
+  meta,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  meta: string | null;
+  onClick: () => void;
+}) {
+  return (
+    <li className="context-row">
+      <button
+        type="button"
+        className="context-row-main"
+        aria-label={`View ${label.toLowerCase()}`}
+        onClick={onClick}
+      >
+        <Icon name={icon} size={18} />
+        <span className="context-row-label">{label}</span>
+        {meta && <span className="context-row-meta">{meta}</span>}
+        <span className="context-row-chevron" aria-hidden="true">
+          <Icon name="chevron" size={16} />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** Ask the first question of a new session; Enter sends, Shift+Enter adds a line. */
+function SessionComposer({ project, onStart }: { project: string; onStart: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const send = () => {
+    if (!text.trim()) return;
+    onStart(text.trim());
+    setText("");
+  };
+  return (
+    <form
+      className="composer project-composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        aria-label="New session"
+        placeholder={`New session in ${project}`}
+        rows={2}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      <div className="composer-bar">
+        <span className="composer-spacer" />
+        <button
+          type="submit"
+          className="send-btn"
+          aria-label="Start session"
+          title="Start session"
+          disabled={!text.trim()}
+        >
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+            <path
+              d="M8 13V3M3.5 7.5 8 3l4.5 4.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      </div>
+    </form>
   );
 }

@@ -88,6 +88,9 @@ export const api = {
   /** The owner name under which a database outside projects keeps its client modules and Studio export. */
   ownDatabaseCustomizations: (database: string) =>
     invoke<string>("own_database_customizations", { database }),
+  renameProject: (project: string, name: string) => invoke<void>("rename_project", { project, name }),
+  setProjectDescription: (project: string, text: string) =>
+    invoke<void>("set_project_description", { project, text }),
   databaseProjects: () => invoke<Record<string, string>>("database_projects"),
   /** Link a folder of the client's modules (an Odoo.sh repository). */
   addProjectModuleFolder: (project: string, path: string) =>

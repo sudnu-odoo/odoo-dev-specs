@@ -3,7 +3,11 @@ import type { ContextFile } from "./ContextFile";
 import type { ContextModule } from "./ContextModule";
 import type { ModuleFolder } from "./ModuleFolder";
 
-export type ProjectContext = { instructions: string, 
+export type ProjectContext = { 
+/**
+ * What the project is about, in the person's words.
+ */
+description: string, instructions: string, 
 /**
  * What the assistant keeps about the client from one session to the next.
  */

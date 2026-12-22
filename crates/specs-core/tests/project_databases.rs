@@ -622,3 +622,24 @@ fn chats_outside_projects_do_not_break_finding_database_owners() {
         Some("Acme")
     );
 }
+
+#[test]
+fn the_details_show_the_size_and_the_lines_of_custom_code() {
+    let env = Env::new();
+    env.client_module_with("acme_sale", "{'name': 'X',\n\n 'depends': ['base']}");
+    let m = env.dir.path().join("client-repo/acme_sale");
+    fs::create_dir_all(m.join("views")).unwrap();
+    fs::write(
+        m.join("models.py"),
+        "from odoo import models\n\n\nclass A:\n    pass\n",
+    )
+    .unwrap();
+    fs::write(m.join("views/a.xml"), "<odoo>\n</odoo>\n").unwrap();
+    fs::write(m.join("static.png"), "not code\nnot code\n").unwrap();
+    let db = env.prepare(&env.chat());
+
+    let details = project_databases::details(&env.ws, "Acme", &db, &env.runtime).unwrap();
+
+    // Manifest 2 + models.py 3 + a.xml 2; blank lines and pictures do not count.
+    assert_eq!(details.custom_lines, 7);
+}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import Modal from "./Modal";
 import { Icon, type IconName } from "./Icon";
 import type { ProjectContext } from "../lib/bindings/ProjectContext";
@@ -37,14 +37,17 @@ export interface ProjectContextDialogProps {
   embedded?: boolean;
   /** Called after a change, so the page can refresh its lists. */
   onChanged?: () => void;
-  /** Only the client modules and Studio export (a database outside projects). */
-  customizationsOnly?: boolean;
+  /** Which rows to show, in order (default: all). */
+  rows?: Detail[];
+  /** Where installs go, for the waiting line: "the project's databases" or "this database". */
+  installTarget?: string;
 }
 
 const FILE_KINDS: { name: string; extensions: string[] }[] = [];
 const ZIP = [{ name: "Zip", extensions: ["zip"] }];
 
-type Detail = "instructions" | "files" | "memory" | "studio" | "modules";
+export type Detail = "instructions" | "files" | "memory" | "studio" | "modules";
+const ALL_ROWS: Detail[] = ["instructions", "files", "memory", "studio", "modules"];
 
 function size(bytes: number): string {
   const n = Number(bytes);
@@ -61,11 +64,10 @@ export default function ProjectContextDialog({
   onClose,
   embedded = false,
   onChanged,
-  customizationsOnly = false,
+  rows = ALL_ROWS,
+  installTarget = "the project's databases",
 }: ProjectContextDialogProps) {
-  const installing = customizationsOnly
-    ? "Installing into this database…"
-    : "Installing into the project's databases…";
+  const installing = `Installing into ${installTarget}…`;
   const [ctx, setCtx] = useState<ProjectContext | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState("");
@@ -419,18 +421,21 @@ export default function ProjectContextDialog({
       }),
   };
 
+  const rowFor: Record<Detail, () => ReactNode> = {
+    instructions: () => row("instructions", "note", "Instructions", ctx?.instructions ? "Set" : null),
+    files: () => row("files", "files", "Files", ctx?.files.length ? plural(ctx.files.length, "file") : null),
+    memory: () => row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null),
+    studio: () => row("studio", "wand", "Studio import", studio[0]?.name ?? null),
+    modules: () =>
+      row("modules", "code", "Custom modules", moduleCount ? plural(moduleCount, "module") : null),
+  };
+
   const content = (
     <>
-      <ul className="context-rows" aria-label={customizationsOnly ? "Customizations" : "Project context"}>
-        {!customizationsOnly && (
-          <>
-            {row("instructions", "note", "Instructions", ctx?.instructions ? "Set" : null)}
-            {row("files", "files", "Files", ctx?.files.length ? plural(ctx.files.length, "file") : null)}
-            {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null)}
-          </>
-        )}
-        {row("studio", "wand", "Studio", studio[0]?.name ?? null)}
-        {row("modules", "code", "Custom modules", moduleCount ? plural(moduleCount, "module") : null)}
+      <ul className="context-rows" aria-label="Project context">
+        {rows.map((d) => (
+          <Fragment key={d}>{rowFor[d]()}</Fragment>
+        ))}
       </ul>
       {busy === "install" && !detail && (
         <p role="status" className="context-hint">

@@ -17,6 +17,8 @@ const db = (name: string, label: string, more: Partial<ProjectDatabase> = {}): P
   chats: 0,
   moduleStates: [],
   studioState: null,
+  sizeBytes: 0,
+  customLines: 0,
   ...more,
 });
 
@@ -51,6 +53,10 @@ function actions(): ProjectDatabaseActions {
     clientModulesVersion: vi.fn(async () => ({ kind: "one" as const, versions: "17.0" })),
     openDatabase: vi.fn(async () => {}),
     stopDatabase: vi.fn(async () => {}),
+    pickFolder: vi.fn(async () => "/clients/acme"),
+    pickFile: vi.fn(async () => "/clients/acme/studio.zip"),
+    addModuleFolder: vi.fn(async () => ({}) as never),
+    importStudio: vi.fn(async () => ({}) as never),
   };
 }
 
@@ -81,18 +87,21 @@ describe("ProjectDatabases", () => {
     show(a);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Select Acme test" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Acme standard" }));
-    await userEvent.click(screen.getByRole("button", { name: "Install client modules" }));
-    expect(a.installCustomization).toHaveBeenCalledWith(
-      "Acme",
-      ["specs_test", "specs_standard"],
-      "clientModules",
+    await userEvent.click(screen.getByRole("button", { name: "Add custom module" }));
+    await waitFor(() =>
+      expect(a.installCustomization).toHaveBeenCalledWith(
+        "Acme",
+        ["specs_test", "specs_standard"],
+        "clientModules",
+      ),
     );
+    expect(a.addModuleFolder).toHaveBeenCalledWith("Acme", "/clients/acme");
   });
 
   it("selects every database from the header", async () => {
     show(actions());
     await userEvent.click(await screen.findByRole("checkbox", { name: "Select all databases" }));
-    expect(screen.getByText("3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clear selection" }).textContent).toContain("3 selected");
     expect(screen.getByRole("toolbar", { name: "Selected databases" })).toBeTruthy();
   });
 
@@ -107,7 +116,7 @@ describe("ProjectDatabases", () => {
     const a = actions();
     const changed = vi.fn();
     show(a, changed);
-    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    await userEvent.click(await screen.findByRole("button", { name: "New database" }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(within(dialog).getByRole("textbox")).toHaveValue("Acme client setup"));
     expect(within(dialog).getByRole("combobox")).toHaveValue("17.0");
@@ -130,21 +139,21 @@ describe("ProjectDatabases", () => {
   it("shows every module's state and why one cannot be installed", async () => {
     show(actions());
     await userEvent.click(await screen.findByRole("button", { name: "Acme test" }));
-    const modules = screen.getByRole("list", { name: "Client modules" });
+    const modules = screen.getByRole("list", { name: "Custom modules" });
     expect(within(modules).getByText("Not installed")).toBeTruthy();
     expect(within(modules).getByText("Can't install")).toBeTruthy();
     expect(within(modules).getByText(/Needs “partner_firstname”/)).toBeTruthy();
     expect(within(modules).getByText("Removed from folder")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "← Databases" }));
-    expect(screen.getByRole("table")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close details" }));
+    expect(screen.queryByRole("list", { name: "Custom modules" })).toBeNull();
   });
 
   it("installs the client modules on a standard database from its page", async () => {
     const a = actions();
     show(a);
     await userEvent.click(await screen.findByRole("button", { name: "Acme standard" }));
-    expect(screen.getByText("Standard Odoo")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Install client modules" }));
+    expect(screen.getAllByText("Not installed on this database.").length).toBe(2);
+    await userEvent.click(screen.getByRole("button", { name: "Install custom modules" }));
     expect(a.installCustomization).toHaveBeenCalledWith("Acme", ["specs_standard"], "clientModules");
   });
 });

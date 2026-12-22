@@ -1,143 +1,136 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Icon } from "./Icon";
 import { reasonText, stateLabel, stateTone } from "../lib/moduleStates";
+import { sizeText, usedText } from "../lib/odooApps";
 import type { Customization } from "../lib/bindings/Customization";
 import type { ModuleStatus } from "../lib/bindings/ModuleStatus";
 import type { ProjectDatabase } from "../lib/bindings/ProjectDatabase";
 
 export interface ProjectDatabaseDetailsProps {
   database: ProjectDatabase;
-  /** Null for a database outside projects. */
-  project: string | null;
   busy: string | null;
   error: string | null;
-  /** Absent when the details are shown on their own. */
-  onBack?: () => void;
+  /** Absent when the details are not in a side panel. */
+  onClose?: () => void;
   onOpen: () => void;
+  onStop?: () => void;
   /** Install (or update) a customization on this database. */
   onInstall: (customization: Customization) => void;
+  /** Where the person changes the custom modules and the Studio import. */
+  customizations?: ReactNode;
 }
 
-/** One database of the project: every client module, where it stands and what to do about it. */
+/** One database: what it is, every custom module and where it stands, and what to do about it. */
 export default function ProjectDatabaseDetails({
   database: d,
-  project,
   busy,
   error,
-  onBack,
+  onClose,
   onOpen,
+  onStop,
   onInstall,
+  customizations,
 }: ProjectDatabaseDetailsProps) {
-  const actionable = d.moduleStates.some(
+  const pending = d.moduleStates.some(
     (m) => m.state.kind === "notInstalled" || m.state.kind === "updateReady",
   );
-  const standard = !d.clientModules && !d.studio;
   return (
-    <div className="database-details">
-      {onBack && (
-        <button type="button" className="btn-link database-details-back" onClick={onBack}>
-          ← Databases
-        </button>
-      )}
-      <div className="database-details-head">
+    <section className="database-details" aria-label={`${d.label} details`}>
+      <header className="database-details-head">
         <div>
-          <h2>
-            {d.label} {d.isDefault && <span className="context-hint">★ default</span>}
-          </h2>
-          <p className="context-hint">
-            {d.version} {d.enterprise ? "Enterprise" : "Community"} ·{" "}
-            {project ? `in project ${project}` : "outside projects"} · used by {d.chats}{" "}
-            {d.chats === 1 ? "chat" : "chats"}
-          </p>
+          <h2>{d.label}</h2>
+          <code className="database-details-id">{d.name}</code>
         </div>
-        <button type="button" className="btn" disabled={busy !== null} onClick={onOpen}>
-          {busy === "open" ? "Starting…" : "Open in browser"}
-        </button>
-      </div>
-
-      {standard ? (
-        <section className="database-details-section">
-          <h3>Standard Odoo</h3>
-          <p className="context-hint">
-            No client modules or Studio customizations. Useful to compare with the client's setup.
-          </p>
+        {onClose && (
           <button
             type="button"
-            className="btn"
-            disabled={busy !== null}
-            onClick={() => onInstall("clientModules")}
+            className="icon-btn"
+            aria-label="Close details"
+            title="Close"
+            onClick={onClose}
           >
-            Install client modules
+            <Icon name="close" size={18} />
           </button>
-        </section>
-      ) : (
-        <>
-          <section className="database-details-section">
-            <div className="database-details-section-head">
-              <h3>Client modules</h3>
-              {d.clientModules ? (
-                actionable && (
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy !== null}
-                    onClick={() => onInstall("clientModules")}
-                  >
-                    Install and update all
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy !== null}
-                  onClick={() => onInstall("clientModules")}
-                >
-                  Install client modules
-                </button>
-              )}
-            </div>
-            {d.clientModules &&
-              (d.moduleStates.length === 0 ? (
-                <p className="context-hint">The project has no client modules yet.</p>
-              ) : (
-                <ul className="module-states" aria-label="Client modules">
-                  {d.moduleStates.map((m) => (
-                    <ModuleRow
-                      key={m.name}
-                      module={m}
-                      disabled={busy !== null}
-                      onInstall={() => onInstall("clientModules")}
-                    />
-                  ))}
-                </ul>
-              ))}
-          </section>
-          <section className="database-details-section">
-            <div className="database-details-section-head">
-              <h3>Studio customizations</h3>
-              {d.studioState && d.studioState.kind !== "upToDate" && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={busy !== null}
-                  onClick={() => onInstall("studio")}
-                >
-                  {d.studioState.kind === "updateReady" ? "Update" : "Install"}
-                </button>
-              )}
-            </div>
-            <p className="context-hint">
-              {d.studioState ? (
-                <span className={`state state-${stateTone(d.studioState)}`}>{stateLabel(d.studioState)}</span>
-              ) : d.studio ? (
-                "The project has no Studio export yet."
-              ) : (
-                "Not included on this database."
-              )}
-            </p>
-          </section>
-        </>
-      )}
+        )}
+      </header>
+
+      <dl className="database-facts">
+        <Fact term="Version" value={`${d.version} ${d.enterprise ? "Enterprise" : "Community"}`} />
+        <Fact term="Status" value={d.running ? "Running" : "Stopped"} />
+        <Fact term="Size" value={d.sizeBytes ? sizeText(d.sizeBytes) : "—"} />
+        <Fact term="Custom code" value={d.customLines ? `${d.customLines.toLocaleString()} lines` : "—"} />
+        <Fact term="Sessions" value={String(d.chats)} />
+        <Fact term="Last used" value={d.lastUsed ? usedText(d.lastUsed) : "—"} />
+      </dl>
+
+      <div className="database-details-actions">
+        <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onOpen}>
+          {busy === "open" ? "Starting…" : "Open in browser"}
+        </button>
+        {d.running && onStop && (
+          <button type="button" className="btn" disabled={busy !== null} onClick={onStop}>
+            Stop
+          </button>
+        )}
+      </div>
+
+      {customizations && <div className="database-details-customizations">{customizations}</div>}
+
+      <section className="database-details-section">
+        <div className="database-details-section-head">
+          <h3>Custom modules</h3>
+          {(pending || !d.clientModules) && (
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy !== null}
+              onClick={() => onInstall("clientModules")}
+            >
+              {d.clientModules ? "Install and update all" : "Install custom modules"}
+            </button>
+          )}
+        </div>
+        {!d.clientModules ? (
+          <p className="context-hint">Not installed on this database.</p>
+        ) : d.moduleStates.length === 0 ? (
+          <p className="context-hint">No custom modules yet.</p>
+        ) : (
+          <ul className="module-states" aria-label="Custom modules">
+            {d.moduleStates.map((m) => (
+              <ModuleRow
+                key={m.name}
+                module={m}
+                disabled={busy !== null}
+                onInstall={() => onInstall("clientModules")}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="database-details-section">
+        <div className="database-details-section-head">
+          <h3>Studio import</h3>
+          {(!d.studio || (d.studioState && d.studioState.kind !== "upToDate")) && (
+            <button
+              type="button"
+              className="btn btn-small"
+              disabled={busy !== null}
+              onClick={() => onInstall("studio")}
+            >
+              {d.studioState?.kind === "updateReady" ? "Update" : "Install"}
+            </button>
+          )}
+        </div>
+        {d.studioState ? (
+          <span className={`state state-${stateTone(d.studioState)}`}>{stateLabel(d.studioState)}</span>
+        ) : (
+          <p className="context-hint">
+            {d.studio ? "No Studio import yet." : "Not installed on this database."}
+          </p>
+        )}
+      </section>
+
       {busy === "install" && (
         <p role="status" className="context-hint">
           Installing… this can take a few minutes.
@@ -148,6 +141,15 @@ export default function ProjectDatabaseDetails({
           {error}
         </div>
       )}
+    </section>
+  );
+}
+
+function Fact({ term, value }: { term: string; value: string }) {
+  return (
+    <div>
+      <dt>{term}</dt>
+      <dd>{value}</dd>
     </div>
   );
 }
@@ -163,16 +165,19 @@ function ModuleRow({
 }) {
   const [showLog, setShowLog] = useState(false);
   const s = m.state;
+  const note =
+    s.kind === "updateReady"
+      ? "Files changed."
+      : s.kind === "cantInstall"
+        ? reasonText(s.reason)
+        : s.kind === "removedFromFolder"
+          ? "Still installed on this database."
+          : null;
   return (
     <li className="module-state-row">
       <code>{m.name}</code>
       <span className={`state state-${stateTone(s)}`}>{stateLabel(s)}</span>
-      <span className="context-hint">
-        {s.kind === "updateReady" && "Files changed."}
-        {s.kind === "cantInstall" && reasonText(s.reason)}
-        {s.kind === "removedFromFolder" && "Still installed on this database."}
-      </span>
-      <span>
+      <span className="module-state-action">
         {s.kind === "notInstalled" && (
           <button type="button" className="btn btn-small" disabled={disabled} onClick={onInstall}>
             Install
@@ -185,10 +190,11 @@ function ModuleRow({
         )}
         {s.kind === "cantInstall" && s.reason.kind === "odooError" && (
           <button type="button" className="btn btn-small" onClick={() => setShowLog((v) => !v)}>
-            {showLog ? "Hide details" : "Details"}
+            {showLog ? "Hide log" : "Log"}
           </button>
         )}
       </span>
+      {note && <span className="module-state-note">{note}</span>}
       {showLog && s.kind === "cantInstall" && s.reason.kind === "odooError" && (
         <pre className="module-state-log">{s.reason.log}</pre>
       )}

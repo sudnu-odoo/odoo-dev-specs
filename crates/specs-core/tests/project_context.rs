@@ -156,9 +156,18 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
         "no project"
     );
     project_context::set_instructions(&ws, "Acme", "Two companies.").unwrap();
+    project_context::set_description(&ws, "Acme", "Furniture retailer moving from SAP.").unwrap();
+    assert_eq!(
+        project_context::read(&ws, "Acme").unwrap().description,
+        "Furniture retailer moving from SAP."
+    );
     project_context::import_studio(&ws, "Acme", &studio_zip(d.path())).unwrap();
     let text = project_context::prompt(&ws, "Acme").unwrap().unwrap();
     assert!(text.contains("Two companies."), "{text}");
+    assert!(
+        text.contains("Furniture retailer moving from SAP."),
+        "{text}"
+    );
     assert!(text.contains("studio_customization"), "{text}");
     assert!(
         text.contains(project_context::dir(&ws, "Acme").unwrap().to_str().unwrap()),

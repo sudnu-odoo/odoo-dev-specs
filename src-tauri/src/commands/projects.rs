@@ -48,6 +48,42 @@ pub async fn delete_project(state: State<'_, AppState>, project: String) -> CmdR
     .await
 }
 
+/// Rename a project; refused while one of its sessions is running, since the
+/// assistant works in the session's folder.
+#[tauri::command]
+pub async fn rename_project(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    let projects = with_workspace(&state, |workspace| workspace.list()).await?;
+    let ids: Vec<String> = projects
+        .iter()
+        .filter(|p| p.name == project)
+        .flat_map(|p| p.sessions.iter().map(|s| s.id.clone()))
+        .collect();
+    let Some(reservation) = state.running.reserve(&ids) else {
+        return Err("Stop the assistant before renaming this project.".into());
+    };
+    with_workspace(&state, move |workspace| {
+        let _reservation = reservation;
+        workspace.rename_project(&project, &name)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_project_description(
+    state: State<'_, AppState>,
+    project: String,
+    text: String,
+) -> CmdResult<()> {
+    with_workspace(&state, move |workspace| {
+        specs_core::project_context::set_description(workspace, &project, &text)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn project_context(
     state: State<'_, AppState>,

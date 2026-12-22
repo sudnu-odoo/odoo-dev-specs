@@ -156,6 +156,35 @@ export function useSpecsApp() {
     [open, refresh, addSession],
   );
 
+  /** A new session in a project, opened with its first message already sent. */
+  const startSession = useCallback(
+    async (project: string, text: string) => {
+      try {
+        const title = titleFromMessage(text) || DEFAULT_TITLE;
+        const meta = await api.createSession(project, title);
+        const ref = { project, sessionId: meta.id };
+        addSession(meta.id);
+        await refresh();
+        await open(ref);
+        dispatch({ type: "chat", sessionId: meta.id, action: { type: "sent", text } });
+        await api.sendMessage(ref, text, selectedModel || null, effort || null);
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [open, refresh, addSession, selectedModel, effort],
+  );
+
+  /** Rename a project; an open session of it is closed, since its place changed. */
+  const renameProject = useCallback(
+    async (project: string, name: string) => {
+      await api.renameProject(project, name);
+      if (selectedRef.current?.project === project) close();
+      await refresh();
+    },
+    [close, refresh],
+  );
+
   /** A new session without a project (Ctrl+N). */
   const newSession = useCallback(() => createSession(""), [createSession]);
 
@@ -351,6 +380,8 @@ export function useSpecsApp() {
     pinSession,
     pinProject,
     createSession,
+    startSession,
+    renameProject,
     deleteSession,
     deleteProject,
     renameSession,

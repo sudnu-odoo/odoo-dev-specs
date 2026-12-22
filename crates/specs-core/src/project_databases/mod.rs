@@ -71,6 +71,11 @@ pub struct ProjectDatabase {
     pub module_states: Vec<ModuleStatus>,
     /// The Studio customizations, when the project has them and it gets them.
     pub studio_state: Option<ModuleState>,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    /// Non-blank lines of code in the customizations it gets.
+    #[ts(type = "number")]
+    pub custom_lines: u64,
 }
 
 /// The Odoo version the client modules' manifests are written for.
@@ -172,6 +177,12 @@ fn loose_chat_database(
 /// The project or the local databases cannot be read.
 pub fn list(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<Vec<ProjectDatabase>> {
     let existing = runtime.databases()?;
+    let sizes: std::collections::HashMap<String, u64> = runtime
+        .list_databases()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|d| (d.name, d.size_bytes))
+        .collect();
     let modules = project_modules(ws, project)?;
     let chats: Vec<Option<String>> = ws
         .list()?
@@ -210,7 +221,13 @@ pub fn list(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<Vec<Proj
                     .into_iter()
                     .map(|s| s.state)
                     .reduce(worse);
+            let gotten: Vec<&ProjectModule> = modules
+                .iter()
+                .filter(|m| gets(&d, m.customization))
+                .collect();
             Ok(ProjectDatabase {
+                size_bytes: sizes.get(&d.name).copied().unwrap_or(0),
+                custom_lines: gotten.iter().map(|m| lines_of_code(&m.dir)).sum(),
                 chats: chats.iter().filter(|c| c.as_ref() == Some(&d.name)).count() as u32,
                 name: d.name,
                 label: info.label,
@@ -590,6 +607,34 @@ fn install_customizations(
     };
     record.save(ws, project, &database.name)?;
     installing.and(updating)
+}
+
+/// Non-blank lines in a module's code and data files, the way consultants
+/// size a customization.
+fn lines_of_code(dir: &std::path::Path) -> u64 {
+    const CODE: [&str; 7] = ["py", "xml", "js", "csv", "scss", "css", "html"];
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .map(|path| {
+            if path.is_dir() {
+                lines_of_code(&path)
+            } else if path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| CODE.contains(&e))
+            {
+                fs::read_to_string(&path)
+                    .map(|t| t.lines().filter(|l| !l.trim().is_empty()).count() as u64)
+                    .unwrap_or(0)
+            } else {
+                0
+            }
+        })
+        .sum()
 }
 
 /// Run one odoo-bin call on the modules and record the outcome for each.

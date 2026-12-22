@@ -66,14 +66,14 @@ export default function DatabaseCustomizations({ database, actions, onClose }: D
             actions={actions}
             onClose={onClose}
             embedded
-            customizationsOnly
+            rows={["modules", "studio"]}
+            installTarget="this database"
             onChanged={() => void reload()}
           />
         )}
         {details ? (
           <ProjectDatabaseDetails
             database={details}
-            project={null}
             busy={busy}
             error={error}
             onOpen={() => run("open", () => actions.openDatabase(database))}

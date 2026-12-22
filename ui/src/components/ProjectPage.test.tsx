@@ -33,6 +33,7 @@ function actions(): ProjectPageActions {
     load: vi.fn(async () => ({
       instructions: "",
       memory: "",
+      description: "Odoo 19 rollout for Acme",
       databases: ["specs_acme"],
       moduleFolders: [],
       files: [],
@@ -50,6 +51,8 @@ function actions(): ProjectPageActions {
         running: false,
         lastUsed: 0,
         chats: 1,
+        sizeBytes: 0,
+        customLines: 0,
         moduleStates: [],
         studioState: null,
       },
@@ -75,68 +78,71 @@ function actions(): ProjectPageActions {
         },
       ],
     })),
-    openFile: vi.fn(async () => ({ text: "Page 1 text", image: null })),
     loadScene: vi.fn(async () => "{}"),
+    openDrawing: vi.fn(async () => {}),
+    renameProject: vi.fn(async () => {}),
+    setDescription: vi.fn(async () => {}),
   } as unknown as ProjectPageActions;
+}
+
+function show(a = actions(), extra: Partial<Parameters<typeof ProjectPage>[0]> = {}) {
+  const props = {
+    project,
+    actions: a,
+    onOpenSession: vi.fn(),
+    onStartSession: vi.fn(),
+    onDeleteProject: vi.fn(),
+    onRenamed: vi.fn(),
+    ...extra,
+  };
+  return { props, ...render(<ProjectPage {...props} />) };
 }
 
 describe("ProjectPage", () => {
   it("lists the sessions, newest first, and opens one", async () => {
-    const onOpen = vi.fn();
-    render(
-      <ProjectPage project={project} actions={actions()} onOpenSession={onOpen} onNewSession={vi.fn()} />,
-    );
-    const rows = within(screen.getByRole("list", { name: "Chats" })).getAllByRole("button");
+    const { props } = show();
+    const rows = within(screen.getByRole("list", { name: "Sessions" })).getAllByRole("button");
     expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("Credit hold"),
       expect.stringContaining("Approvals"),
     ]);
     await userEvent.click(rows[1]);
-    expect(onOpen).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" });
+    expect(props.onOpenSession).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" });
   });
 
-  it("shows every drawing as a card that opens its session", async () => {
-    const onOpen = vi.fn();
-    render(
-      <ProjectPage project={project} actions={actions()} onOpenSession={onOpen} onNewSession={vi.fn()} />,
-    );
-    await userEvent.click(await screen.findByRole("tab", { name: /Drawings 1/ }));
-    expect(screen.getByText("thumb Approvals")).toBeTruthy();
-    expect(screen.getByText(/42 elements/)).toBeTruthy();
-    await userEvent.click(screen.getByText("thumb Approvals"));
-    expect(onOpen).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" });
+  it("starts a new session with the first message on Enter", async () => {
+    const { props } = show();
+    await userEvent.type(screen.getByRole("textbox", { name: "New session" }), "Map the approvals{Enter}");
+    expect(props.onStartSession).toHaveBeenCalledWith("Acme", "Map the approvals");
   });
 
-  it("lists every file with where it comes from, and opens one", async () => {
+  it("shows the description and saves edited details", async () => {
     const a = actions();
-    render(<ProjectPage project={project} actions={a} onOpenSession={vi.fn()} onNewSession={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("tab", { name: /Files 2/ }));
-    const list = screen.getByRole("list", { name: "Files" });
-    expect(within(list).getByText("Project")).toBeTruthy();
-    await userEvent.click(within(list).getByText("quotation.pdf"));
-    expect(a.openFile).toHaveBeenCalledWith("Acme", "s1", "quotation.md");
-    expect(await screen.findByText("Page 1 text")).toBeTruthy();
+    const { props } = show(a);
+    expect(await screen.findByText("Odoo 19 rollout for Acme")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "More actions for Acme" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Edit details/ }));
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await userEvent.clear(name);
+    await userEvent.type(name, "Acme Corp");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(a.renameProject).toHaveBeenCalledWith("Acme", "Acme Corp");
+    expect(props.onRenamed).toHaveBeenCalledWith("Acme Corp");
   });
 
-  it("starts a new session in the project", async () => {
-    const onNew = vi.fn();
-    render(
-      <ProjectPage project={project} actions={actions()} onOpenSession={vi.fn()} onNewSession={onNew} />,
-    );
-    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
-    expect(onNew).toHaveBeenCalledWith("Acme");
+  it("opens a drawing from Artifacts in its own window", async () => {
+    const a = actions();
+    show(a);
+    await userEvent.click(await screen.findByRole("button", { name: "View artifacts" }));
+    await userEvent.click(screen.getByText("thumb Approvals"));
+    expect(a.openDrawing).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" }, "Approvals");
   });
-});
 
-describe("ProjectPage databases", () => {
-  it("has a Databases tab next to Drawings with the project's databases", async () => {
-    render(
-      <ProjectPage project={project} actions={actions()} onOpenSession={vi.fn()} onNewSession={vi.fn()} />,
-    );
-    const tabs = screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+/, "").trim());
-    expect(tabs).toEqual(["Chats", "Drawings", "Databases", "Files"]);
-    await userEvent.click(await screen.findByRole("tab", { name: /Databases 1/ }));
-    expect(await screen.findByText("Acme test")).toBeTruthy();
+  it("shows the project's databases in a pop-up", async () => {
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "View databases" }));
+    expect(await within(screen.getByRole("dialog")).findByText("Acme test")).toBeTruthy();
   });
 });
 
@@ -150,39 +156,21 @@ describe("Project loading regressions", () => {
           resolveOld = resolve;
         }),
     );
-    const props = { actions: a, onOpenSession: vi.fn(), onNewSession: vi.fn() };
-    const { rerender } = render(<ProjectPage {...props} project={project} />);
+    const { props, rerender } = show(a);
     rerender(<ProjectPage {...props} project={{ ...project, name: "Other client" }} />);
-    await userEvent.click(await screen.findByRole("tab", { name: /Files 2/ }));
+    const artifacts = await screen.findByRole("button", { name: "View artifacts" });
+    await screen.findByText("Odoo 19 rollout for Acme");
     await act(async () => resolveOld({ drawings: [], files: [] }));
-    expect(screen.getByRole("tab", { name: /Files 2/ })).toBeInTheDocument();
-    expect(screen.getByText("kickoff.md")).toBeInTheDocument();
-  });
-
-  it("keeps a cancelled file viewer closed when reading finishes", async () => {
-    const a = actions();
-    let resolveFile!: (value: Awaited<ReturnType<ProjectPageActions["openFile"]>>) => void;
-    vi.mocked(a.openFile).mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveFile = resolve;
-        }),
-    );
-    render(<ProjectPage project={project} actions={a} onOpenSession={vi.fn()} onNewSession={vi.fn()} />);
-    await userEvent.click(await screen.findByRole("tab", { name: /Files 2/ }));
-    await userEvent.click(screen.getByText("quotation.pdf"));
-    await userEvent.click(screen.getByRole("button", { name: "Close" }));
-    await act(async () => resolveFile({ text: "Late file", image: null }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(artifacts.textContent).toContain("1");
   });
 
   it("shows a load failure and lets the user retry", async () => {
     const a = actions();
     vi.mocked(a.overview).mockRejectedValueOnce(new Error("Disk unavailable"));
-    render(<ProjectPage project={project} actions={a} onOpenSession={vi.fn()} onNewSession={vi.fn()} />);
+    show(a);
     expect(await screen.findByRole("alert")).toHaveTextContent("Disk unavailable");
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("tab", { name: /Files 2/ })).toBeInTheDocument();
+    await screen.findByText("Odoo 19 rollout for Acme");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

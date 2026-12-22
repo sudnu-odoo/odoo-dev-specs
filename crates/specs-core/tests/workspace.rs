@@ -440,3 +440,33 @@ fn session_files_written_by_earlier_versions_load_and_keep_their_values() {
     assert_eq!(saved["provider"], "antigravity");
     assert_eq!(saved["hosting"], "online");
 }
+
+#[test]
+fn renaming_a_project_keeps_its_sessions_including_moved_in_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::new(dir.path().to_path_buf());
+    ws.create_project("Acme").unwrap();
+    let inside = ws
+        .create_session("Acme", "Inside", Provider::Claude)
+        .unwrap();
+    let moved = ws.create_session("", "Moved in", Provider::Claude).unwrap();
+    ws.move_session(&moved.id, "Acme").unwrap();
+
+    ws.rename_project("Acme", "Acme Corp").unwrap();
+
+    assert_eq!(ws.project_of(&inside.id).unwrap(), "Acme Corp");
+    assert_eq!(ws.project_of(&moved.id).unwrap(), "Acme Corp");
+    let names: Vec<String> = ws.list().unwrap().into_iter().map(|p| p.name).collect();
+    assert!(names.contains(&"Acme Corp".to_string()) && !names.contains(&"Acme".to_string()));
+    assert!(ws.rename_project("Acme Corp", "").is_err());
+}
+
+#[test]
+fn renaming_a_project_to_an_existing_name_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = Workspace::new(dir.path().to_path_buf());
+    ws.create_project("Acme").unwrap();
+    ws.create_project("Beta").unwrap();
+
+    assert!(ws.rename_project("Acme", "Beta").is_err());
+}

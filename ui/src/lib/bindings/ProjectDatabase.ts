@@ -41,4 +41,8 @@ moduleStates: Array<ModuleStatus>,
 /**
  * The Studio customizations, when the project has them and it gets them.
  */
-studioState: ModuleState | null, };
+studioState: ModuleState | null, sizeBytes: number, 
+/**
+ * Non-blank lines of code in the customizations it gets.
+ */
+customLines: number, };

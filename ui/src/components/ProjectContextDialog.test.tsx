@@ -70,6 +70,7 @@ function actions(start: ProjectContext): ProjectContextActions & { ctx: ProjectC
 }
 
 const empty: ProjectContext = {
+  description: "",
   instructions: "",
   memory: "",
   databases: [],
@@ -119,7 +120,7 @@ describe("ProjectContextDialog", () => {
   it("imports a Studio export, then replaces it", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "View studio" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View studio import" }));
     expect(a.pickFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Import Studio export" }));
     expect(a.importStudio).toHaveBeenCalledWith("Acme", "/home/u/file.zip");
@@ -156,7 +157,7 @@ describe("ProjectContextDialog", () => {
   it("asks to install even when the project has no database (none is made for it)", async () => {
     const a = actions(empty);
     embedded(a);
-    await userEvent.click(await screen.findByRole("button", { name: "View studio" }));
+    await userEvent.click(await screen.findByRole("button", { name: "View studio import" }));
     expect(a.pickFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Import Studio export" }));
     await screen.findAllByText("studio_customization");
