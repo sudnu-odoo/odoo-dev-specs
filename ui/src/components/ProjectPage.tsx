@@ -4,6 +4,7 @@ import DrawingThumb from "./DrawingThumb";
 import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
 import ProjectDatabases, { type ProjectDatabaseActions } from "./ProjectDatabases";
 import type { ProjectInfo, SessionRef } from "../lib/types";
+import type { ProjectContext } from "../lib/bindings/ProjectContext";
 import type { ProjectOverview } from "../lib/bindings/ProjectOverview";
 import type { ProjectFile } from "../lib/bindings/ProjectFile";
 import type { FileContent } from "../lib/bindings/FileContent";
@@ -50,7 +51,7 @@ function ProjectContents({
     error?: string;
   } | null>(null);
 
-  const [databases, setDatabases] = useState<string[]>([]);
+  const [context, setContext] = useState<ProjectContext | null>(null);
   const [contextAt, setContextAt] = useState(0);
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -64,7 +65,7 @@ function ProjectContents({
       .then(([nextOverview, context]) => {
         if (!current) return;
         setOverview(nextOverview);
-        setDatabases(context.databases);
+        setContext(context);
       })
       .catch((e) => {
         if (current) setError(String(e));
@@ -78,6 +79,11 @@ function ProjectContents({
   }, [actions, name, revision, project.sessions.length]);
 
   const sessions = [...project.sessions].sort((a, b) => b.updated_at - a.updated_at);
+  const databases = context?.databases ?? [];
+  const clientModules =
+    (context?.moduleFolders.reduce((n, f) => n + f.modules.length, 0) ?? 0) +
+    (context?.modules.filter((m) => m.source === "module").length ?? 0);
+  const hasStudio = context?.modules.some((m) => m.source === "studio") ?? false;
   const drawings = overview?.drawings ?? [];
   const files = overview?.files ?? [];
 
@@ -105,7 +111,7 @@ function ProjectContents({
   }
   const tabId = useId();
   const tabs: [Tab, string, number][] = [
-    ["sessions", "Sessions", sessions.length],
+    ["sessions", "Chats", sessions.length],
     ["drawings", "Drawings", drawings.length],
     ["databases", "Databases", databases.length],
     ["files", "Files", files.length],
@@ -132,7 +138,7 @@ function ProjectContents({
             <h1 tabIndex={-1}>{name}</h1>
           </div>
           <button type="button" className="btn btn-primary" onClick={() => onNewSession(name)}>
-            New session
+            New chat
           </button>
         </div>
         <div ref={tabList} role="tablist" className="project-tabs" aria-label="Project views">
@@ -198,7 +204,7 @@ function ProjectContents({
           aria-busy={loading}
         >
           {tab === "sessions" && (
-            <ul className="project-list" aria-label="Sessions">
+            <ul className="project-list" aria-label="Chats">
               {sessions.length === 0 && (
                 <li className="project-empty">Start a session to write this project’s first spec.</li>
               )}
@@ -243,8 +249,9 @@ function ProjectContents({
           {tab === "databases" && (
             <ProjectDatabases
               project={name}
-              linked={databases}
               actions={actions}
+              clientModules={clientModules}
+              hasStudio={hasStudio}
               defaultVersion={defaultVersion}
               versions={versions}
               onChanged={() => {

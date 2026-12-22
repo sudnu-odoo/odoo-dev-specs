@@ -102,9 +102,8 @@ export default function ProjectContextDialog({
   async function changeModules(label: string, work: () => Promise<void>) {
     await run(label, async () => {
       await work();
-      const now = await actions.load(project);
-      if (now.databases.length === 0) return;
-      setCtx(now);
+      // The first database is made when the project has none.
+      setCtx(await actions.load(project));
       setBusy("install");
       await actions.installModules(project);
     });

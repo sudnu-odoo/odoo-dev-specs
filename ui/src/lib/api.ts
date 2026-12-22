@@ -33,6 +33,10 @@ import type {
   SessionMeta,
   SessionRef,
 } from "./types";
+import type { Customization } from "./bindings/Customization";
+import type { NewProjectDatabase } from "./bindings/NewProjectDatabase";
+import type { ProjectDatabase } from "./bindings/ProjectDatabase";
+import type { VersionGuess } from "./bindings/VersionGuess";
 
 export const api = {
   listProjects: () => invoke<ProjectInfo[]>("list_projects"),
@@ -69,10 +73,17 @@ export const api = {
     invoke<void>("remove_project_module", { project, name }),
   forgetProjectMemory: (project: string, line: string) =>
     invoke<void>("forget_project_memory", { project, line }),
-  linkProjectDatabase: (project: string, database: string) =>
-    invoke<void>("link_project_database", { project, database }),
-  unlinkProjectDatabase: (project: string, database: string) =>
-    invoke<void>("unlink_project_database", { project, database }),
+  /** A project's databases with where each client module stands on them. */
+  projectDatabases: (project: string) => invoke<ProjectDatabase[]>("project_databases", { project }),
+  /** Make a database in the project (can take minutes). */
+  createProjectDatabase: (project: string, database: NewProjectDatabase) =>
+    invoke<string>("create_project_database", { project, database }),
+  setDefaultProjectDatabase: (project: string, database: string) =>
+    invoke<void>("set_default_project_database", { project, database }),
+  /** Install client modules or Studio customizations on some databases (can take minutes). */
+  installProjectCustomization: (project: string, databases: string[], customization: Customization) =>
+    invoke<void>("install_project_customization", { project, databases, customization }),
+  clientModulesVersion: (project: string) => invoke<VersionGuess>("client_modules_version", { project }),
   /** Link a folder of the client's modules (an Odoo.sh repository). */
   addProjectModuleFolder: (project: string, path: string) =>
     invoke<ModuleFolder>("add_project_module_folder", { project, path }),

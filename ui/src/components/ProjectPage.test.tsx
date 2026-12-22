@@ -38,9 +38,23 @@ function actions(): ProjectPageActions {
       files: [],
       modules: [],
     })),
-    listDatabases: vi.fn(async () => [
-      { name: "specs_acme", label: "Acme test", version: "19.0", running: false },
+    projectDatabases: vi.fn(async () => [
+      {
+        name: "specs_acme",
+        label: "Acme test",
+        version: "19.0",
+        enterprise: false,
+        isDefault: true,
+        clientModules: true,
+        studio: true,
+        running: false,
+        lastUsed: 0,
+        chats: 1,
+        moduleStates: [],
+        studioState: null,
+      },
     ]),
+    clientModulesVersion: vi.fn(async () => ({ kind: "unknown" as const })),
     saveInstructions: vi.fn(),
     addFile: vi.fn(),
     removeFile: vi.fn(),
@@ -72,7 +86,7 @@ describe("ProjectPage", () => {
     render(
       <ProjectPage project={project} actions={actions()} onOpenSession={onOpen} onNewSession={vi.fn()} />,
     );
-    const rows = within(screen.getByRole("list", { name: "Sessions" })).getAllByRole("button");
+    const rows = within(screen.getByRole("list", { name: "Chats" })).getAllByRole("button");
     expect(rows.map((r) => r.textContent)).toEqual([
       expect.stringContaining("Credit hold"),
       expect.stringContaining("Approvals"),
@@ -109,7 +123,7 @@ describe("ProjectPage", () => {
     render(
       <ProjectPage project={project} actions={actions()} onOpenSession={vi.fn()} onNewSession={onNew} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "New session" }));
+    await userEvent.click(screen.getByRole("button", { name: "New chat" }));
     expect(onNew).toHaveBeenCalledWith("Acme");
   });
 });
@@ -120,7 +134,7 @@ describe("ProjectPage databases", () => {
       <ProjectPage project={project} actions={actions()} onOpenSession={vi.fn()} onNewSession={vi.fn()} />,
     );
     const tabs = screen.getAllByRole("tab").map((t) => t.textContent?.replace(/\d+/, "").trim());
-    expect(tabs).toEqual(["Sessions", "Drawings", "Databases", "Files"]);
+    expect(tabs).toEqual(["Chats", "Drawings", "Databases", "Files"]);
     await userEvent.click(await screen.findByRole("tab", { name: /Databases 1/ }));
     expect(await screen.findByText("Acme test")).toBeTruthy();
   });

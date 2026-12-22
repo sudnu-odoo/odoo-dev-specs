@@ -1,82 +1,150 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ProjectDatabases, { type ProjectDatabaseActions } from "./ProjectDatabases";
-import type { DatabaseInfo } from "../lib/types";
+import type { ProjectDatabase } from "../lib/bindings/ProjectDatabase";
 
-const db = (name: string, label: string, more: Partial<DatabaseInfo> = {}): DatabaseInfo => ({
+const db = (name: string, label: string, more: Partial<ProjectDatabase> = {}): ProjectDatabase => ({
   name,
   label,
-  version: "19.0",
-  modules: [],
-  demoData: true,
-  enterprise: false,
-  auto: false,
-  extraAddons: [],
-  createdAt: 0,
-  lastUsed: 0,
-  sizeBytes: 0,
+  version: "17.0",
+  enterprise: true,
+  isDefault: false,
+  clientModules: true,
+  studio: true,
   running: false,
+  lastUsed: 0,
+  chats: 0,
+  moduleStates: [],
+  studioState: null,
   ...more,
 });
 
+const setup = db("specs_setup", "Acme client setup", {
+  isDefault: true,
+  chats: 4,
+  moduleStates: [
+    { name: "acme_sale", state: { kind: "upToDate" } },
+    { name: "acme_stock", state: { kind: "upToDate" } },
+  ],
+});
+const test = db("specs_test", "Acme test", {
+  moduleStates: [
+    { name: "acme_sale", state: { kind: "upToDate" } },
+    { name: "acme_report", state: { kind: "notInstalled" } },
+    {
+      name: "acme_invoice",
+      state: { kind: "cantInstall", reason: { kind: "missingDependency", module: "partner_firstname" } },
+    },
+    { name: "acme_legacy", state: { kind: "removedFromFolder" } },
+  ],
+});
+const standard = db("specs_standard", "Acme standard", { clientModules: false, studio: false });
+
 function actions(): ProjectDatabaseActions {
   return {
-    listDatabases: vi.fn(async () => [
-      db("specs_acme", "Acme test", { running: true }),
-      db("specs_other", "Other client"),
-      db("specs_auto", "Auto 19.0", { auto: true }),
-    ]),
-    databaseForm: vi.fn(async () => ({ label: "db-19-3", editions: [] }) as never),
-    createDatabase: vi.fn(async () => db("specs_new", "New one")),
-    linkDatabase: vi.fn(async () => {}),
-    unlinkDatabase: vi.fn(async () => {}),
+    projectDatabases: vi.fn(async () => [setup, test, standard]),
+    databaseForm: vi.fn(async () => ({ suggestedLabel: "db-17-1", enterpriseAvailable: true }) as never),
+    createProjectDatabase: vi.fn(async () => "specs_new"),
+    setDefaultDatabase: vi.fn(async () => {}),
+    installCustomization: vi.fn(async () => {}),
+    clientModulesVersion: vi.fn(async () => ({ kind: "one" as const, versions: "17.0" })),
     openDatabase: vi.fn(async () => {}),
     stopDatabase: vi.fn(async () => {}),
-    installModules: vi.fn(async () => {}),
   };
 }
 
-const show = (a: ProjectDatabaseActions, linked: string[], onChanged = vi.fn()) =>
+const show = (a: ProjectDatabaseActions, onChanged = vi.fn()) =>
   render(
     <ProjectDatabases
       project="Acme"
-      linked={linked}
       actions={a}
+      clientModules={5}
+      hasStudio
       defaultVersion="19.0"
       onChanged={onChanged}
     />,
   );
 
 describe("ProjectDatabases", () => {
-  it("lists the project's databases, opens and stops one", async () => {
-    const a = actions();
-    show(a, ["specs_acme"]);
-    expect(await screen.findByText("Acme test")).toBeTruthy();
-    expect(screen.getByText("19.0 · running")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Open" }));
-    expect(a.openDatabase).toHaveBeenCalledWith("specs_acme");
-    await userEvent.click(screen.getByRole("button", { name: "Stop" }));
-    expect(a.stopDatabase).toHaveBeenCalledWith("specs_acme");
+  it("lists each database with what its client modules need", async () => {
+    show(actions());
+    const row = (label: string) => screen.getByRole("button", { name: label }).closest("tr")!;
+    await screen.findByText("Acme client setup");
+    expect(within(row("Acme client setup")).getByText("2 of 2 up to date")).toBeTruthy();
+    expect(within(row("Acme test")).getByText("1 of 3 · 1 can't install")).toBeTruthy();
+    expect(within(row("Acme standard")).getAllByText("—").length).toBeGreaterThan(0);
   });
 
-  it("adds one of the people's databases and installs the project's modules", async () => {
+  it("installs the client modules on the selected databases at once", async () => {
+    const a = actions();
+    show(a);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Acme test" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Acme standard" }));
+    await userEvent.click(screen.getByRole("button", { name: "Install client modules" }));
+    expect(a.installCustomization).toHaveBeenCalledWith(
+      "Acme",
+      ["specs_test", "specs_standard"],
+      "clientModules",
+    );
+  });
+
+  it("selects every database from the header", async () => {
+    show(actions());
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select all databases" }));
+    expect(screen.getByText("3")).toBeTruthy();
+    expect(screen.getByRole("toolbar", { name: "Selected databases" })).toBeTruthy();
+  });
+
+  it("makes a database the default for new chats", async () => {
+    const a = actions();
+    show(a);
+    await userEvent.click(await screen.findByRole("button", { name: "Make Acme test the default" }));
+    expect(a.setDefaultDatabase).toHaveBeenCalledWith("Acme", "specs_test");
+  });
+
+  it("makes a database with the client's setup, in the client modules' version", async () => {
     const a = actions();
     const changed = vi.fn();
-    show(a, ["specs_acme"], changed);
-    const select = await screen.findByRole("combobox", { name: "Add a database" });
-    await screen.findByRole("option", { name: "Other client · 19.0" });
-    expect(screen.queryByRole("option", { name: /Auto/ })).toBeNull();
-    await userEvent.selectOptions(select, "specs_other");
-    expect(a.linkDatabase).toHaveBeenCalledWith("Acme", "specs_other");
-    await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
+    show(a, changed);
+    await userEvent.click(await screen.findByRole("button", { name: "New" }));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByRole("textbox")).toHaveValue("Acme client setup"));
+    expect(within(dialog).getByRole("combobox")).toHaveValue("17.0");
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: /Studio customizations/ }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() =>
+      expect(a.createProjectDatabase).toHaveBeenCalledWith(
+        "Acme",
+        expect.objectContaining({
+          label: "Acme client setup",
+          version: "17.0",
+          clientModules: true,
+          studio: false,
+        }),
+      ),
+    );
     expect(changed).toHaveBeenCalled();
   });
 
-  it("removes a database from the project without deleting it", async () => {
+  it("shows every module's state and why one cannot be installed", async () => {
+    show(actions());
+    await userEvent.click(await screen.findByRole("button", { name: "Acme test" }));
+    const modules = screen.getByRole("list", { name: "Client modules" });
+    expect(within(modules).getByText("Not installed")).toBeTruthy();
+    expect(within(modules).getByText("Can't install")).toBeTruthy();
+    expect(within(modules).getByText(/Needs “partner_firstname”/)).toBeTruthy();
+    expect(within(modules).getByText("Removed from folder")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "← Databases" }));
+    expect(screen.getByRole("table")).toBeTruthy();
+  });
+
+  it("installs the client modules on a standard database from its page", async () => {
     const a = actions();
-    show(a, ["specs_acme"]);
-    await userEvent.click(await screen.findByRole("button", { name: "Remove Acme test from the project" }));
-    expect(a.unlinkDatabase).toHaveBeenCalledWith("Acme", "specs_acme");
+    show(a);
+    await userEvent.click(await screen.findByRole("button", { name: "Acme standard" }));
+    expect(screen.getByText("Standard Odoo")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Install client modules" }));
+    expect(a.installCustomization).toHaveBeenCalledWith("Acme", ["specs_standard"], "clientModules");
   });
 });

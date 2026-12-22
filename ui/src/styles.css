@@ -3416,3 +3416,205 @@ p {
 .tree-session[data-reorder="after"] {
   box-shadow: inset 0 -2px var(--accent);
 }
+
+/* Project databases: an Odoo-style list with a selection bar, and one database's page. */
+.list-toolbar,
+.list-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  margin-bottom: 8px;
+}
+.list-toolbar .context-hint {
+  margin-left: auto;
+}
+.list-selection {
+  background: var(--active);
+  border-radius: var(--r-md);
+  padding: 4px 10px;
+  font-size: var(--fs-sm);
+}
+.list-selection-clear {
+  margin-left: auto;
+}
+.btn-link {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--accent);
+  background: none;
+  border: 0;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+:root[data-theme="dark"] .btn-link {
+  color: #c9a3c0;
+}
+.odoo-list {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+.odoo-list th {
+  text-align: left;
+  font-weight: 600;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.odoo-list td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.odoo-list tbody tr {
+  cursor: pointer;
+}
+.odoo-list tbody tr:hover {
+  background: var(--surface);
+}
+.odoo-list tbody tr.selected {
+  background: var(--active);
+}
+.odoo-list .odoo-list-check {
+  width: 28px;
+  padding-right: 0;
+}
+.odoo-list .odoo-list-number {
+  text-align: right;
+}
+.odoo-list-name {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+.star {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0 2px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.star.on {
+  color: var(--accent);
+  cursor: default;
+}
+:root[data-theme="dark"] .star.on {
+  color: #d7a8cc;
+}
+.star:disabled:not(.on) {
+  cursor: default;
+}
+/* A module state: a dot and words, so colour never carries the meaning alone. */
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.state-ok {
+  color: var(--muted);
+}
+.state-ok::before {
+  background: var(--success);
+}
+.state-act::before {
+  background: var(--accent);
+}
+:root[data-theme="dark"] .state-act::before {
+  background: #d7a8cc;
+}
+.state-bad {
+  color: var(--warning-bg);
+}
+:root[data-theme="dark"] .state-bad {
+  color: #f0a648;
+}
+.state-bad::before {
+  background: currentColor;
+}
+.state-gone {
+  color: var(--muted);
+}
+.state-gone::before {
+  background: transparent;
+  border: 1.5px solid var(--muted);
+}
+.database-details-back {
+  padding-left: 0;
+  margin-bottom: 8px;
+}
+.database-details-head,
+.database-details-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.database-details-head h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.database-details-head p {
+  margin: 2px 0 0;
+}
+.database-details-section {
+  margin-top: 24px;
+}
+.database-details-section h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-base);
+  font-weight: 600;
+}
+.module-states {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.module-state-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) 170px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.module-state-row:first-child {
+  border-top: 0;
+}
+.module-state-log {
+  grid-column: 1 / -1;
+  margin: 0;
+  max-height: 200px;
+  overflow: auto;
+  font-size: var(--fs-xs);
+  background: var(--surface);
+  border-radius: var(--r-sm);
+  padding: 8px;
+  white-space: pre-wrap;
+}
+.dialog-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}

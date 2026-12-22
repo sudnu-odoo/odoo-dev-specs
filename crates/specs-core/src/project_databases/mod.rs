@@ -45,6 +45,8 @@ pub struct NewProjectDatabase {
     pub version: String,
     pub enterprise: bool,
     pub demo_data: bool,
+    /// Odoo apps to install with it (technical names).
+    pub apps: Vec<String>,
     /// Install the client modules on it.
     pub client_modules: bool,
     /// Install the Studio customizations on it.
@@ -211,7 +213,7 @@ pub fn create(
     let created = runtime.create_database(&NewDatabase {
         label: new.label.clone(),
         version: new.version.clone(),
-        modules: Vec::new(),
+        modules: new.apps.clone(),
         demo_data: new.demo_data,
         enterprise: new.enterprise,
     })?;
@@ -435,6 +437,7 @@ fn first_database(
         version: version.to_string(),
         enterprise: false,
         demo_data,
+        apps: Vec::new(),
         client_modules: true,
         studio: true,
     })

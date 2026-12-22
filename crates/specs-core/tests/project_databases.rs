@@ -174,6 +174,7 @@ fn new_project_database(label: &str, client_modules: bool, studio: bool) -> NewP
         version: "19.0".into(),
         enterprise: false,
         demo_data: false,
+        apps: vec![],
         client_modules,
         studio,
     }

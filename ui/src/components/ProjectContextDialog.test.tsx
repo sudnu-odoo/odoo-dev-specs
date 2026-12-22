@@ -154,14 +154,14 @@ describe("ProjectContextDialog", () => {
     await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
   });
 
-  it("installs nothing when the project has no database", async () => {
+  it("installs even when the project has no database: the first one is made", async () => {
     const a = actions(empty);
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "View studio" }));
     expect(a.pickFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Import Studio export" }));
     await screen.findAllByText("studio_customization");
-    expect(a.installModules).not.toHaveBeenCalled();
+    await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
   });
 
   it("shows an error from the app", async () => {

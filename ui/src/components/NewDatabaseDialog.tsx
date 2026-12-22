@@ -23,11 +23,31 @@ export function Dialog({
   );
 }
 
+/** What a project gives a new database to install; absent outside projects. */
+export interface IncludeChoices {
+  /** How many client modules the project has (0: none to offer). */
+  clientModules: number;
+  hasStudio: boolean;
+  /** The project's name, for the suggested label. */
+  project: string;
+}
+
+export interface Included {
+  clientModules: boolean;
+  studio: boolean;
+}
+
+/** "Acme client setup" when it gets the client's customizations, else "Acme standard". */
+function projectLabel(project: string, included: Included): string {
+  return `${project} ${included.clientModules || included.studio ? "client setup" : "standard"}`;
+}
+
 /** The "New database" form: suggested name, version, edition, apps, demo data. */
 export default function NewDatabaseDialog({
   defaultVersion,
   versions: local = [],
   formFor,
+  include,
   onCancel,
   onCreate,
 }: {
@@ -35,8 +55,10 @@ export default function NewDatabaseDialog({
   /** The versions on this computer; the list falls back to the usual ones when empty. */
   versions?: string[];
   formFor: (version: string) => Promise<DatabaseForm>;
+  /** In a project: offer to install its client modules and Studio customizations. */
+  include?: IncludeChoices;
   onCancel: () => void;
-  onCreate: (db: NewDatabase) => void;
+  onCreate: (db: NewDatabase, included: Included) => void;
 }) {
   const choices = local.length ? local : ODOO_VERSIONS;
   const [label, setLabel] = useState("");
@@ -47,6 +69,15 @@ export default function NewDatabaseDialog({
   const [demoData, setDemoData] = useState(true);
   const [form, setForm] = useState<DatabaseForm | null>(null);
   const [enterprise, setEnterprise] = useState(false);
+  // The client's setup is the usual reason to make a database in a project.
+  const [included, setIncluded] = useState<Included>({
+    clientModules: (include?.clientModules ?? 0) > 0,
+    studio: include?.hasStudio ?? false,
+  });
+  const choose = (next: Included) => {
+    setIncluded(next);
+    if (include && !named) setLabel(projectLabel(include.project, next));
+  };
 
   useEffect(() => {
     let current = true;
@@ -55,7 +86,7 @@ export default function NewDatabaseDialog({
       setForm(f);
       // Enterprise when the computer has it, like the assistant's own databases.
       setEnterprise(f.enterpriseAvailable);
-      if (!named) setLabel(f.suggestedLabel);
+      if (!named) setLabel(include ? projectLabel(include.project, included) : f.suggestedLabel);
     });
     return () => {
       current = false;
@@ -66,7 +97,7 @@ export default function NewDatabaseDialog({
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (label.trim()) onCreate({ label: label.trim(), version, modules, demoData, enterprise });
+    if (label.trim()) onCreate({ label: label.trim(), version, modules, demoData, enterprise }, included);
   }
   const toggle = (m: string) => setModules((ms) => (ms.includes(m) ? ms.filter((x) => x !== m) : [...ms, m]));
   const enterpriseOff = form !== null && !form.enterpriseAvailable;
@@ -127,6 +158,32 @@ export default function NewDatabaseDialog({
             </small>
           )}
         </div>
+        {include && (include.clientModules > 0 || include.hasStudio) && (
+          <fieldset className="dialog-field">
+            <legend>Include</legend>
+            {include.clientModules > 0 && (
+              <label className="dialog-check">
+                <input
+                  type="checkbox"
+                  checked={included.clientModules}
+                  onChange={(e) => choose({ ...included, clientModules: e.target.checked })}
+                />
+                Client modules <span className="dialog-hint">{include.clientModules}</span>
+              </label>
+            )}
+            {include.hasStudio && (
+              <label className="dialog-check">
+                <input
+                  type="checkbox"
+                  checked={included.studio}
+                  onChange={(e) => choose({ ...included, studio: e.target.checked })}
+                />
+                Studio customizations
+              </label>
+            )}
+            <small className="dialog-hint">Uncheck both for a standard database.</small>
+          </fieldset>
+        )}
         <fieldset className="dialog-field">
           <legend>Apps</legend>
           <div className="app-chips">
