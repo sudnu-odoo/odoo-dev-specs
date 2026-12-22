@@ -131,26 +131,19 @@ pub fn all_models(available: impl Fn(Provider) -> bool) -> Vec<Model> {
         .collect()
 }
 
-/// Which provider answers a message. A session belongs to the provider of its first
-/// message (one AI per conversation: another one could not resume it), so once it
-/// has started, a model of another provider is refused. Before that, the chosen
-/// model decides, else `fallback`.
+/// Which provider answers a message: the chosen model's. Without one, a
+/// started session keeps its provider and a new one takes `fallback`. Switching
+/// provider mid-session is allowed: the new AI gets a handover of the session.
 pub fn session_provider(
     own: Provider,
     started: bool,
     chosen: Option<Provider>,
     fallback: Provider,
-) -> Result<Provider, String> {
-    if !started {
-        return Ok(chosen.unwrap_or(fallback));
-    }
+) -> Provider {
     match chosen {
-        Some(other) if other != own => Err(format!(
-            "This session uses {}. Start a new session to use {}.",
-            own.display_name(),
-            other.display_name()
-        )),
-        _ => Ok(own),
+        Some(provider) => provider,
+        None if started => own,
+        None => fallback,
     }
 }
 
@@ -222,43 +215,21 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_takes_the_provider_of_the_chosen_model() {
-        let p = session_provider(
-            Provider::Claude,
-            false,
-            Some(Provider::Antigravity),
-            Provider::Claude,
-        );
-        assert_eq!(p, Ok(Provider::Antigravity));
+    fn the_chosen_model_decides_the_provider_even_mid_session() {
+        use Provider::{Antigravity, Claude};
         assert_eq!(
-            session_provider(Provider::Claude, false, None, Provider::Claude),
-            Ok(Provider::Claude)
-        );
-    }
-
-    #[test]
-    fn a_started_session_stays_with_its_provider() {
-        assert_eq!(
-            session_provider(Provider::Antigravity, true, None, Provider::Claude),
-            Ok(Provider::Antigravity)
+            session_provider(Claude, false, Some(Antigravity), Claude),
+            Antigravity
         );
         assert_eq!(
-            session_provider(
-                Provider::Antigravity,
-                true,
-                Some(Provider::Antigravity),
-                Provider::Claude
-            ),
-            Ok(Provider::Antigravity)
+            session_provider(Claude, true, Some(Antigravity), Claude),
+            Antigravity
         );
-        let err = session_provider(
-            Provider::Claude,
-            true,
-            Some(Provider::Antigravity),
-            Provider::Claude,
-        )
-        .unwrap_err();
-        assert!(err.contains("This session uses Claude"), "{err}");
+        assert_eq!(
+            session_provider(Antigravity, true, None, Claude),
+            Antigravity
+        );
+        assert_eq!(session_provider(Antigravity, false, None, Claude), Claude);
     }
 
     #[test]

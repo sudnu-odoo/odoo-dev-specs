@@ -268,7 +268,7 @@ describe("App", () => {
     );
   });
 
-  it("after the first message, the session keeps that provider", async () => {
+  it("after the first message, another AI can still take over the session", async () => {
     mocked.listModels.mockResolvedValue([
       { id: "sonnet", label: "Sonnet", provider: "Claude", locked: false },
       {
@@ -283,9 +283,14 @@ describe("App", () => {
     await userEvent.type(message(), "x{Enter}");
     emitEvent("s2", { kind: "finished", is_error: false, message: null });
     await userEvent.click(screen.getByRole("button", { name: /^Model/ }));
-    expect(screen.getByRole("menuitemradio", { name: /Antigravity/ })).toHaveAttribute(
-      "aria-disabled",
-      "true",
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Antigravity" }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: /Gemini Flash/ }));
+    await userEvent.type(message(), "y{Enter}");
+    expect(mocked.sendMessage).toHaveBeenLastCalledWith(
+      expect.anything(),
+      "y",
+      "gemini-3.8-flash-high",
+      null,
     );
   });
 

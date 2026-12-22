@@ -25,8 +25,6 @@ export interface ChatPanelProps {
   effort?: string;
   onEffortChange?: (effort: string) => void;
   onLogin?: (provider: string) => void;
-  /** Provider the open session is tied to (after its first message). */
-  sessionProvider?: string;
   usage?: TokenUsage;
   /** Subscription limit usage; when known it replaces the raw token count. */
   plan?: PlanUsage;
@@ -65,7 +63,6 @@ export default function ChatPanel({
   effort = "",
   onEffortChange,
   onLogin,
-  sessionProvider,
   usage = NO_USAGE,
   plan,
   composerExtras,
@@ -288,7 +285,6 @@ export default function ChatPanel({
                 effort={effort}
                 onEffortChange={onEffortChange}
                 onLogin={onLogin}
-                sessionProvider={sessionProvider}
               />
             )}
             {onCompact && hasSession && (

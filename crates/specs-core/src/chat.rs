@@ -27,6 +27,8 @@ pub struct Prompt<'a> {
     pub hosting: Option<Hosting>,
     pub version: Option<&'a str>,
     pub project: Option<&'a str>,
+    /// What was said in the session while this AI was away.
+    pub handover: Option<&'a str>,
     pub access: Access,
     pub text: &'a str,
 }
@@ -65,6 +67,10 @@ and source only.]"
             head.push('\n');
             head.push_str(&compare);
         }
+        if let Some(handover) = self.handover {
+            head.push('\n');
+            head.push_str(handover);
+        }
         match self.project {
             Some(context) => format!("{head}\n{context}\n\n{}", self.text),
             None => format!("{head}\n\n{}", self.text),
@@ -99,6 +105,34 @@ pub fn mentioned_versions(text: &str) -> Vec<(String, Hosting)> {
         }
     }
     found
+}
+
+/// The longest handover, in characters; older messages are left out first.
+const HANDOVER_LIMIT: usize = 20_000;
+
+/// The messages another AI had in the session, for the AI taking over; `None`
+/// when there were none.
+fn handover_text(entries: &[TranscriptEntry]) -> Option<String> {
+    let mut lines: Vec<String> = entries
+        .iter()
+        .filter_map(|e| match e {
+            TranscriptEntry::User { text } => Some(format!("User: {text}")),
+            TranscriptEntry::Assistant { text } => Some(format!("Other AI: {text}")),
+            _ => None,
+        })
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let mut total: usize = lines.iter().map(|l| l.len() + 1).sum();
+    while total > HANDOVER_LIMIT && lines.len() > 1 {
+        total -= lines.remove(0).len() + 1;
+    }
+    Some(format!(
+        "[Handover: before this message the user worked in this session with another AI. \
+You have not seen this part; read it and continue from it.]\n{}\n[End of handover]",
+        lines.join("\n")
+    ))
 }
 
 fn compare_line(text: &str) -> Option<String> {
@@ -179,6 +213,8 @@ struct TurnContext {
     project: String,
     /// The project's context for the prompt, when the session has one.
     project_prompt: Option<String>,
+    /// What was said while this AI was away, when it takes over the session.
+    handover: Option<String>,
     warnings: Vec<String>,
 }
 
@@ -191,9 +227,18 @@ fn prepare_context(
     assistant: &AssistantConfig,
 ) -> Result<TurnContext> {
     let mut meta = workspace.session(session_id)?;
-    // A session belongs to the assistant of its first message.
-    if !meta.started && meta.provider != assistant.provider {
-        meta = workspace.set_provider(session_id, assistant.provider)?;
+    // Another AI takes over: it is told what was said while it was away.
+    let mut handover = None;
+    if meta.provider != assistant.provider {
+        if meta.started {
+            let entries = workspace.read_transcript(session_id)?;
+            let (switched, since) =
+                workspace.switch_provider(session_id, assistant.provider, entries.len())?;
+            meta = switched;
+            handover = handover_text(&entries[since.min(entries.len())..]);
+        } else {
+            meta = workspace.set_provider(session_id, assistant.provider)?;
+        }
     }
     // A version token says where the client's Odoo runs: the session remembers it.
     if let Some((_, hosting)) = mentioned_versions(text).first() {
@@ -233,6 +278,7 @@ fn prepare_context(
         cwd,
         project,
         project_prompt,
+        handover,
         warnings,
     })
 }
@@ -260,6 +306,7 @@ fn build_invocation(
             version: meta.version.as_deref(),
             project: context.project_prompt.as_deref(),
             access: meta.access,
+            handover: context.handover.as_deref(),
             text,
         }
         .render()

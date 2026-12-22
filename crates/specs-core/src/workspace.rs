@@ -12,6 +12,7 @@
 //! project's name in its `project` file. A deleted project whose folder still
 //! holds sessions moved elsewhere keeps the folder, marked `.removed`.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -71,6 +72,20 @@ pub struct SessionMeta {
     /// What the AI may do on the session's Odoo database.
     #[serde(default)]
     pub access: Access,
+    /// The conversations of the other AIs this session used, to resume one when
+    /// the session switches back to it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(skip)]
+    pub paused: BTreeMap<Provider, PausedConversation>,
+}
+
+/// An AI's conversation in a session while another AI answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PausedConversation {
+    pub started: bool,
+    pub conversation_id: Option<String>,
+    /// How many transcript entries it had seen when the session left it.
+    pub seen: usize,
 }
 
 /// What the AI may do on a session's database. The AI's Odoo tools read it from
@@ -350,6 +365,7 @@ impl Workspace {
             version: latest.and_then(|m| m.version),
             pinned: None,
             access: Access::default(),
+            paused: BTreeMap::new(),
         };
         let dir = project_dir.join(&meta.id);
         fs::create_dir_all(dir.join(SCREENSHOTS))?;
@@ -406,6 +422,36 @@ impl Workspace {
     /// Tie the session to the provider answering its first message.
     pub fn set_provider(&self, id: &str, provider: Provider) -> Result<SessionMeta> {
         self.update_meta(id, |m| m.provider = provider)
+    }
+
+    /// Let another AI answer the session from now on. The current AI's
+    /// conversation is kept to resume later; `seen` is the transcript length it
+    /// saw. Returns the meta and how many transcript entries the new AI has
+    /// already seen (0 when it never answered this session).
+    pub fn switch_provider(
+        &self,
+        id: &str,
+        to: Provider,
+        seen: usize,
+    ) -> Result<(SessionMeta, usize)> {
+        let mut since = 0;
+        let meta = self.update_meta(id, |m| {
+            if m.provider == to {
+                return;
+            }
+            let left = PausedConversation {
+                started: m.started,
+                conversation_id: m.conversation_id.take(),
+                seen,
+            };
+            m.paused.insert(m.provider, left);
+            let back = m.paused.remove(&to);
+            since = back.as_ref().map_or(0, |b| b.seen);
+            m.started = back.as_ref().is_some_and(|b| b.started);
+            m.conversation_id = back.and_then(|b| b.conversation_id);
+            m.provider = to;
+        })?;
+        Ok((meta, since))
     }
 
     /// Remember the provider's conversation id, so later turns can resume it.

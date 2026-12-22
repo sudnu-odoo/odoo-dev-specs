@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import ChatPanel, { type ChatPanelProps } from "./ChatPanel";
@@ -251,7 +251,11 @@ describe("ChatPanel model picker and usage", () => {
     const props = setup({ models: TWO_SERVICES, effort: "low", onEffortChange: vi.fn() });
     await userEvent.click(modelButton());
     const services = screen.getByRole("group", { name: "AI service" });
-    expect(services).toHaveTextContent(/Claude.*Antigravity/);
+    expect(
+      within(services)
+        .getAllByRole("menuitemradio")
+        .map((s) => s.getAttribute("aria-label")),
+    ).toEqual(["Claude", "Antigravity"]);
     expect(screen.getByRole("group", { name: "Claude models" })).toHaveTextContent(/Sonnet.*Opus/);
     expect(screen.queryByText(/Gemini/)).not.toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Effort" })).toBeInTheDocument();
@@ -301,30 +305,13 @@ describe("ChatPanel model picker and usage", () => {
       onLogin: vi.fn(),
     });
     await userEvent.click(modelButton());
-    const agy = screen.getByRole("menuitemradio", { name: /Antigravity/ });
-    expect(agy).toHaveTextContent("🔒");
-    expect(agy).toHaveAttribute("aria-disabled", "true");
-    await userEvent.click(agy);
-    expect(screen.queryByText("Gemini Pro")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Antigravity" }));
+    expect(screen.getByRole("menuitemradio", { name: "Gemini Pro" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     await userEvent.click(screen.getByRole("button", { name: "Log in to Antigravity" }));
     expect(props.onLogin).toHaveBeenCalledWith("antigravity");
-  });
-
-  it("in a session tied to one service, the other service is unavailable", async () => {
-    setup({
-      models: [
-        { id: "sonnet", label: "Sonnet", provider: "Claude", locked: false },
-        { id: "gem", label: "Gemini Pro", provider: "Antigravity", locked: true },
-      ],
-      sessionProvider: "Claude",
-      onLogin: vi.fn(),
-    });
-    await userEvent.click(modelButton());
-    const agy = screen.getByRole("menuitemradio", { name: /Antigravity/ });
-    expect(agy).toHaveTextContent("new session");
-    expect(agy).toHaveAttribute("aria-disabled", "true");
-    // Not a login matter here: no Log in button.
-    expect(screen.queryByRole("button", { name: /Log in/ })).not.toBeInTheDocument();
   });
 
   it("disables the model chip while the assistant is answering", () => {

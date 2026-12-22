@@ -419,3 +419,46 @@ async fn a_version_token_sets_where_the_clients_odoo_runs() {
         Some(specs_core::workspace::Hosting::Online)
     );
 }
+
+#[tokio::test]
+async fn switching_ai_hands_over_what_the_other_one_said_and_switching_back_resumes() {
+    let mut e = env();
+    e.send("Spec the approval").await;
+    assert!(!e.session_file("stdin.txt").contains("[Handover"));
+
+    // To Antigravity: a new conversation, told what was said with Claude.
+    e.config.program = fake_agy();
+    e.config.provider = specs_core::providers::Provider::Antigravity;
+    e.send("Now check the stock rules").await;
+    let args = e.args();
+    assert!(
+        !args.contains(&"--conversation".to_string()),
+        "a fresh conversation"
+    );
+    let prompt = args.join("\n");
+    assert!(prompt.contains("[Handover"), "{prompt}");
+    assert!(prompt.contains("User: Spec the approval"), "{prompt}");
+    let meta = e.ws.session(&e.session.id).unwrap();
+    assert_eq!(meta.provider, specs_core::providers::Provider::Antigravity);
+
+    // Back to Claude: it resumes its own conversation and gets only what it missed.
+    e.config.program = fake_claude();
+    e.config.provider = specs_core::providers::Provider::Claude;
+    e.send("Back to the approval").await;
+    let args = e.args();
+    assert!(args.contains(&"--resume".to_string()), "{args:?}");
+    let stdin = e.session_file("stdin.txt");
+    assert!(stdin.contains("User: Now check the stock rules"), "{stdin}");
+    assert!(
+        !stdin.contains("User: Spec the approval"),
+        "it saw that already: {stdin}"
+    );
+
+    // And to Antigravity again: its own conversation resumes.
+    e.config.program = fake_agy();
+    e.config.provider = specs_core::providers::Provider::Antigravity;
+    e.send("Once more").await;
+    let args = e.args();
+    let at = args.iter().position(|a| a == "--conversation").unwrap();
+    assert_eq!(args[at + 1], "2b27c3b2-dade-4994-93db-adb0dfdb7252");
+}

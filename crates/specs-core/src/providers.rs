@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 /// An AI assistant the app drives. Stored in settings and in each session's
 /// `session.json` by its id ("claude", "antigravity"): never rename the variants'
 /// serialized names.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 #[derive(ts_rs::TS)]
 #[ts(export)]

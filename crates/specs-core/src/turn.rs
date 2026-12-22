@@ -66,15 +66,12 @@ pub fn prepare_turn(
     let session = request.session;
     let mut config = base.clone();
     config.demo_data = settings.demo_data;
-    // A session belongs to the assistant of its first message; the chosen model
-    // decides only for a new session.
     config.provider = models::session_provider(
         session.provider,
         session.started,
         request.model.as_deref().and_then(models::provider_of),
         settings.provider,
-    )
-    .map_err(Refused)?;
+    );
     let status = assistants
         .iter()
         .find(|s| s.provider == config.provider)
@@ -209,17 +206,16 @@ mod tests {
     }
 
     #[test]
-    fn a_started_session_keeps_its_assistant() {
+    fn a_started_session_switches_to_the_chosen_models_assistant() {
         let s = session("claude", true);
-        // A model of another assistant is refused: never switched mid-conversation.
-        let err = prepare_turn(
+        let turn = prepare_turn(
             &base(),
             &Settings::default(),
             &both(),
             request(&s, "hi", Some("gemini-3.8-flash-medium")),
         )
-        .unwrap_err();
-        assert!(err.to_string().contains("Start a new session"), "{err}");
+        .unwrap();
+        assert_eq!(turn.config.provider, Provider::Antigravity);
         let turn = prepare_turn(
             &base(),
             &Settings::default(),

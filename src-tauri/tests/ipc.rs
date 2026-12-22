@@ -645,7 +645,7 @@ fn with_only_antigravity_installed_a_gemini_message_works() {
 }
 
 #[test]
-fn a_started_session_keeps_its_provider() {
+fn a_started_session_can_switch_to_another_ai() {
     let h = harness_with(true, Some(fake_agy()));
     let id = h.new_session();
     h.events_until_finished(|| {
@@ -655,13 +655,13 @@ fn a_started_session_keeps_its_provider() {
         )
         .unwrap();
     });
-    let err = h
-        .call(
+    h.events_until_finished(|| {
+        h.call(
             "send_message",
             json!({"sessionId": id, "text": "y", "model": "gemini-3.8-flash-low"}),
         )
-        .unwrap_err();
-    assert!(err.contains("This session uses Claude"), "{err}");
+        .unwrap();
+    });
 }
 
 #[test]
