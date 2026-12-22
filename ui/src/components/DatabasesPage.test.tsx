@@ -43,6 +43,7 @@ function setup(
   usage: Record<string, number> = {},
   versions?: string[],
   onCustomize?: (database: string) => void,
+  onAddCustomization?: (databases: string[], kind: "clientModules" | "studio") => void,
 ) {
   const dbs = {
     databases: [AUTO, SALES],
@@ -54,6 +55,7 @@ function setup(
     reload: vi.fn(),
     create: vi.fn(),
     open: vi.fn(),
+    start: vi.fn(),
     stop: vi.fn(),
     rename: vi.fn(),
     duplicate: vi.fn(),
@@ -73,6 +75,7 @@ function setup(
       versions={versions}
       defaultVersion={versions?.[0] ?? "19.0"}
       onCustomize={onCustomize}
+      onAddCustomization={onAddCustomization}
     />,
   );
   return dbs;
@@ -88,7 +91,7 @@ describe("DatabasesPage", () => {
     expect(screen.getByRole("row", { name: "Auto 19.0: stock" })).toHaveTextContent("Stopped");
   });
 
-  it("bounds a large collection and combines search, version and status filters", async () => {
+  it("bounds a large collection and searches like Odoo: facets per field, all must match", async () => {
     const many = Array.from({ length: 65 }, (_, i) =>
       db({
         name: `db_${i}`,
@@ -103,27 +106,53 @@ describe("DatabasesPage", () => {
     expect(screen.getAllByRole("row")).toHaveLength(21); // with the header row
     await userEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByRole("row", { name: "Client 20" })).toBeInTheDocument();
-    await userEvent.type(screen.getByRole("searchbox", { name: "Search databases" }), "crm");
-    await userEvent.selectOptions(screen.getByLabelText("Filter by Odoo version"), "19.0");
-    await userEvent.selectOptions(screen.getByLabelText("Filter by status"), "running");
+
+    const search = screen.getByRole("combobox", { name: "Search databases" });
+    await userEvent.type(search, "crm");
+    expect(screen.getByRole("option", { name: "Search Name for: crm" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("option", { name: "Search Apps for: crm" }));
+    // Enter picks the highlighted field; arrows move it.
+    await userEvent.type(search, "19{ArrowDown}{ArrowDown}{Enter}");
+    expect(screen.getByRole("button", { name: "Remove Version filter" })).toBeInTheDocument();
     expect(screen.getAllByRole("row")).toHaveLength(2);
     expect(screen.getByRole("row", { name: "Client 64" })).toBeInTheDocument();
-    await userEvent.selectOptions(screen.getByLabelText("Filter by Odoo version"), "18.0");
+
+    // A second text on the same field widens it; another field narrows.
+    await userEvent.type(search, "stopped{ArrowUp}{Enter}");
     expect(screen.getByText("No matching databases.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-    expect(screen.getAllByRole("row")).toHaveLength(21); // with the header row
+    await userEvent.type(search, "{Backspace}");
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Apps filter" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove Version filter" }));
+    expect(screen.getAllByRole("row")).toHaveLength(21);
     expect(screen.getByRole("row", { name: "Client 00" })).toBeInTheDocument();
   });
 
-  it("opens a database in the browser and stops a running one", async () => {
+  it("sorts by a column header, like Odoo", async () => {
+    setup();
+    const names = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => r.getAttribute("aria-label"));
+    await userEvent.click(screen.getByRole("button", { name: "Name" }));
+    expect(names()).toEqual(["Auto 19.0: stock", "Sales demo"]);
+    await userEvent.click(screen.getByRole("button", { name: "Name" }));
+    expect(names()).toEqual(["Sales demo", "Auto 19.0: stock"]);
+  });
+
+  it("starts, opens and stops a database from its row menu", async () => {
     const dbs = setup();
-    const row = screen.getByRole("row", { name: "Sales demo" });
-    await userEvent.click(within(row).getByRole("button", { name: "Open" }));
+    const menu = async (row: string, item: string) => {
+      await userEvent.click(screen.getByRole("button", { name: `More actions for ${row}` }));
+      await userEvent.click(screen.getByRole("menuitem", { name: item }));
+    };
+    await menu("Sales demo", "Open in browser");
     expect(dbs.open).toHaveBeenCalledWith(SALES);
-    await userEvent.click(within(row).getByRole("button", { name: "Stop" }));
+    await menu("Sales demo", "Stop");
     expect(dbs.stop).toHaveBeenCalledWith(SALES);
-    const stopped = screen.getByRole("row", { name: "Auto 19.0: stock" });
-    expect(within(stopped).queryByRole("button", { name: "Stop" })).not.toBeInTheDocument();
+    await menu("Auto 19.0: stock", "Start");
+    expect(dbs.start).toHaveBeenCalledWith(AUTO);
   });
 
   it("suggests the next numbered name and creates with the chosen edition, apps and demo data", async () => {
@@ -183,7 +212,7 @@ describe("DatabasesPage", () => {
     expect(screen.getByRole("status")).toHaveTextContent(/few minutes/);
     const row = screen.getByRole("row", { name: "Sales demo" });
     expect(row).toHaveTextContent("Copying…");
-    expect(within(row).getByRole("button", { name: "Open" })).toBeDisabled();
+    expect(within(row).getByRole("button", { name: "More actions for Sales demo" })).toBeDisabled();
   });
 
   it("gives client modules to databases outside projects; project ones show their project", async () => {
@@ -196,9 +225,32 @@ describe("DatabasesPage", () => {
 
     const owned = screen.getByRole("row", { name: "Auto 19.0: stock" });
     expect(within(owned).getByText("Acme")).toBeTruthy();
-    expect(within(owned).getByRole("checkbox")).toBeDisabled();
     await userEvent.click(within(owned).getByRole("button", { name: /More actions/ }));
     expect(screen.queryByRole("menuitem", { name: "Client modules and Studio…" })).toBeNull();
+  });
+
+  it("acts on the selected databases; customizations only outside projects", async () => {
+    const onAdd = vi.fn();
+    const dbs = setup({ owners: { specs_19_0_stock_demo: "Acme" } }, {}, undefined, undefined, onAdd);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Sales demo" }));
+    const bar = screen.getByRole("toolbar", { name: "Selected databases" });
+    expect(bar).toHaveTextContent("1 selected");
+    expect(within(bar).getByRole("button", { name: "Add client modules" })).toBeInTheDocument();
+    await userEvent.click(within(bar).getByRole("button", { name: "Start" }));
+    expect(dbs.start).toHaveBeenCalledWith(SALES);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all databases" }));
+    expect(bar).toHaveTextContent("2 selected");
+    // A project database is in the selection: its modules come from the project.
+    expect(within(bar).queryByRole("button", { name: "Add client modules" })).toBeNull();
+    await userEvent.click(within(bar).getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("dialog", { name: "Delete databases?" })).toHaveTextContent("2 databases");
+    await userEvent.click(
+      within(screen.getByRole("dialog", { name: "Delete databases?" })).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+    expect(dbs.remove).toHaveBeenCalledTimes(2);
+    expect(onAdd).not.toHaveBeenCalled();
   });
 
   it("adds client modules or a Studio export to the selected databases outside projects", async () => {
@@ -208,12 +260,11 @@ describe("DatabasesPage", () => {
     );
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Sales demo" }));
     const bar = screen.getByRole("toolbar", { name: "Selected databases" });
-    expect(bar).toHaveTextContent("1 selected");
     await userEvent.click(within(bar).getByRole("button", { name: "Add client modules" }));
     expect(onAdd).toHaveBeenCalledWith(["specs_db_sales"], "clientModules");
-    await userEvent.click(screen.getByRole("checkbox", { name: "Select all databases outside projects" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select all databases" }));
     await userEvent.click(within(bar).getByRole("button", { name: "Add Studio export" }));
-    expect(onAdd).toHaveBeenLastCalledWith(["specs_19_0_stock_demo", "specs_db_sales"], "studio");
+    expect(onAdd).toHaveBeenLastCalledWith(["specs_db_sales", "specs_19_0_stock_demo"], "studio");
   });
 
   it("renames and duplicates from the row menu", async () => {
@@ -239,10 +290,16 @@ describe("DatabasesPage", () => {
     const row = screen.getByRole("row", { name: "Sales demo" });
     await userEvent.click(within(row).getByRole("button", { name: /More actions/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Reset to fresh" }));
+    expect(dbs.reset).not.toHaveBeenCalled();
+    const reset = screen.getByRole("dialog", { name: "Reset database?" });
+    await userEvent.click(within(reset).getByRole("button", { name: "Reset" }));
     expect(dbs.reset).toHaveBeenCalledWith(SALES);
     await userEvent.click(within(row).getByRole("button", { name: /More actions/ }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
-    expect(dbs.remove).toHaveBeenCalledWith(SALES, 3);
+    const confirm = screen.getByRole("dialog", { name: "Delete database?" });
+    expect(confirm).toHaveTextContent("3 sessions use it");
+    await userEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+    expect(dbs.remove).not.toHaveBeenCalled();
   });
 
   it("invites to create a first database", () => {

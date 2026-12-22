@@ -4645,3 +4645,245 @@ p {
   display: block;
   flex-shrink: 0;
 }
+
+.model-picker-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border, #e5e5e5);
+}
+
+/* A file card opens the file; its remove button sits over it. */
+.file-card {
+  padding: 0;
+}
+.file-card-open {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.file-card-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.file-card-kind {
+  overflow: hidden;
+}
+.file-card-kind img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.sheet-item-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.sheet-item-open:hover {
+  text-decoration: underline;
+}
+/* Room for card borders and focus rings at the scroll edges. */
+.sheet-body > .file-grid {
+  padding: 2px 0 4px;
+}
+/* The blocks/list toggle reads as one control the height of the buttons beside it. */
+.sheet-actions .view-toggle {
+  background: var(--surface);
+  border-color: var(--input-border, var(--border));
+}
+.view-toggle button:focus:not(:focus-visible) {
+  outline: none;
+}
+.view-toggle button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.view-toggle button[aria-checked="true"] {
+  background: var(--bg);
+}
+
+/* Tabs: one underline that slides to the picked tab, and its panel slides in. */
+.form-tabs {
+  position: relative;
+}
+.form-tabs[style] .form-tab[aria-selected="true"] {
+  border-bottom-color: transparent;
+}
+.form-tabs[style]::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  width: var(--bar-width);
+  transform: translateX(var(--bar-left));
+  background: var(--accent);
+  transition:
+    transform 220ms ease,
+    width 220ms ease;
+}
+.form-tab-panel.slide-from-right {
+  animation: tab-in-right 220ms ease;
+}
+.form-tab-panel.slide-from-left {
+  animation: tab-in-left 220ms ease;
+}
+@keyframes tab-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes tab-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .form-tabs[style]::after,
+  .form-tab-panel {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* Databases page: Odoo's control panel — a facet search and a pager on one line. */
+.database-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+.facet-search {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--muted);
+}
+.facet-search:focus-within {
+  border-color: var(--accent);
+}
+.facet-search input {
+  flex: 1;
+  min-width: 120px;
+  height: 28px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.facet {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm, 4px);
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.facet-field {
+  padding: 2px 8px;
+  background: var(--accent);
+  color: #fff;
+}
+.facet-values {
+  padding: 2px 8px;
+  background: var(--bg);
+}
+.facet-remove {
+  padding: 0 6px;
+  border: 0;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+}
+.facet-remove:hover {
+  color: var(--text);
+}
+.facet-options {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 300px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  z-index: 5;
+}
+.facet-options .menu-item[aria-selected="true"] {
+  background: var(--hover, var(--bg));
+}
+.facet-options i {
+  font-style: normal;
+  color: var(--accent);
+}
+.database-pager {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.database-pager span {
+  margin-right: 6px;
+}
+.database-pager .icon-btn:first-of-type svg {
+  transform: rotate(90deg);
+}
+.database-pager .icon-btn:last-of-type svg {
+  transform: rotate(-90deg);
+}
+.odoo-list-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.odoo-list-sort:hover {
+  color: var(--text);
+}
+.odoo-list-sort-arrow {
+  display: inline-grid;
+  width: 12px;
+}
+.odoo-list-sort-arrow[data-up="true"] svg {
+  transform: rotate(180deg);
+}
+.databases .odoo-list-name-cell {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}

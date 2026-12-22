@@ -15,6 +15,10 @@ export interface ProjectContextActions {
   forgetMemory: (project: string, line: string) => Promise<void>;
   addFile: (project: string, path: string) => Promise<ContextFile>;
   removeFile: (project: string, name: string) => Promise<void>;
+  /** Open the file in the computer's default app. */
+  launchFile?: (project: string, name: string) => Promise<void>;
+  /** A thumbnail (data URL) for pictures and PDFs; null otherwise. */
+  filePreview?: (project: string, name: string) => Promise<string | null>;
   /** The client's Studio export; replaces the previous one. */
   importStudio: (project: string, path: string) => Promise<ContextModule[]>;
   /** Modules in a zip (Odoo Online), copied. */
@@ -234,14 +238,36 @@ export default function ProjectContextDialog({
     </button>
   );
 
-  const item = (key: string, icon: IconName, name: ReactNode, meta: ReactNode, end: ReactNode) => (
+  const item = (
+    key: string,
+    icon: IconName,
+    name: ReactNode,
+    meta: ReactNode,
+    end: ReactNode,
+    onOpen?: () => void,
+  ) => (
     <li key={key} className="sheet-item">
       <Icon name={icon} size={18} />
-      <span className="sheet-item-name">{name}</span>
+      {onOpen ? (
+        <button
+          type="button"
+          className="sheet-item-name sheet-item-open"
+          title={`Open ${key}`}
+          onClick={onOpen}
+        >
+          {name}
+        </button>
+      ) : (
+        <span className="sheet-item-name">{name}</span>
+      )}
       {meta && <span className="sheet-item-meta">{meta}</span>}
       {end}
     </li>
   );
+  const launch = (name: string) => {
+    setError(null);
+    actions.launchFile?.(project, name).catch((e) => setError(String(e)));
+  };
 
   const details: Record<Detail, () => ReactNode> = {
     instructions: () =>
@@ -323,7 +349,7 @@ export default function ProjectContextDialog({
         title: "Files",
         size: "list",
         total:
-          files.length > 0 && filesLayout === "list" ? (
+          files.length > 0 ? (
             <div className="sheet-total" aria-label="Total size">
               <span>{plural(files.length, "file")}</span>
               <span>{size(total)}</span>
@@ -339,19 +365,24 @@ export default function ProjectContextDialog({
             />
           ) : filesLayout === "list" ? (
             <ul className="sheet-list" aria-label="Files">
-              {files.map((f) => item(f.name, "files", f.name, size(f.bytes), removeFile(f)))}
+              {files.map((f) =>
+                item(f.name, "files", f.name, size(f.bytes), removeFile(f), () => launch(f.name)),
+              )}
             </ul>
           ) : (
             <ul className="file-grid" aria-label="Files">
               {files.map((f) => (
                 <li key={f.name} className="file-card">
-                  <span className="file-card-kind" aria-hidden="true">
-                    {extension(f.name)}
-                  </span>
-                  <span className="file-card-name" title={f.name}>
-                    {f.name}
-                  </span>
-                  <span className="context-hint">{size(f.bytes)}</span>
+                  <button
+                    type="button"
+                    className="file-card-open"
+                    title={`Open ${f.name}`}
+                    onClick={() => launch(f.name)}
+                  >
+                    <FilePreview project={project} name={f.name} load={actions.filePreview} />
+                    <span className="file-card-name">{f.name}</span>
+                    <span className="context-hint">{size(f.bytes)}</span>
+                  </button>
                   {removeFile(f)}
                 </li>
               ))}
@@ -492,5 +523,33 @@ export default function ProjectContextDialog({
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** A file's first look: its picture or first page, else its kind. */
+function FilePreview({
+  project,
+  name,
+  load,
+}: {
+  project: string;
+  name: string;
+  load?: (project: string, name: string) => Promise<string | null>;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    setSrc(null);
+    load?.(project, name)
+      .then((url) => current && setSrc(url))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [project, name, load]);
+  return (
+    <span className="file-card-kind" aria-hidden="true">
+      {src ? <img src={src} alt="" /> : extension(name)}
+    </span>
   );
 }

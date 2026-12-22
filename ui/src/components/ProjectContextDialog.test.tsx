@@ -99,9 +99,29 @@ describe("ProjectContextDialog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "View files" }));
     expect(a.pickFile).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Add files" }));
-    expect(screen.getByText("2 KB")).toBeTruthy();
+    expect(screen.getAllByText("2 KB")).not.toHaveLength(0);
     await userEvent.click(screen.getByRole("button", { name: "Remove notes.md" }));
     await waitFor(() => expect(screen.queryByText("notes.md")).toBeNull());
+  });
+
+  it("opens a file in its own app and shows a picture's preview", async () => {
+    const a = actions({
+      ...empty,
+      files: [
+        { name: "plan.pdf", bytes: 10 },
+        { name: "notes.md", bytes: 5 },
+      ],
+    });
+    a.launchFile = vi.fn(async () => {});
+    a.filePreview = vi.fn(async (_p: string, name: string) =>
+      name.endsWith(".pdf") ? "data:image/png;base64,AA" : null,
+    );
+    embedded(a);
+    await userEvent.click(await screen.findByRole("button", { name: "View files" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Blocks" }));
+    await waitFor(() => expect(document.querySelectorAll(".file-card img")).toHaveLength(1));
+    await userEvent.click(screen.getByRole("button", { name: /^plan\.pdf/ }));
+    expect(a.launchFile).toHaveBeenCalledWith("Acme", "plan.pdf");
   });
 
   it("shows the memory read-only, a line at a time can be forgotten", async () => {

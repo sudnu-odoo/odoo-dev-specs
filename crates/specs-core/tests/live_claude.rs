@@ -596,3 +596,12 @@ async fn real_claude_specs_a_request_given_by_hand() {
     std::fs::write(&out, ws.read_scene(&id).unwrap()).unwrap();
     assert!(built(&ws));
 }
+
+#[test]
+#[ignore = "runs the real Claude Code"]
+fn the_installed_claude_code_lists_its_models() {
+    let models = specs_core::claude::catalog::list_models(&real_claude().program).unwrap();
+    let labels: Vec<&str> = models.iter().map(|m| m.label.as_str()).collect();
+    assert!(labels.iter().any(|l| l.starts_with("Opus ")), "{labels:?}");
+    eprintln!("{labels:?}");
+}

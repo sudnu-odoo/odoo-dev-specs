@@ -424,3 +424,29 @@ fn reading_a_projects_context_creates_no_folders() {
     project_context::memory_file(&ws, "Acme").unwrap();
     assert!(!d.path().join("Acme/.context").exists());
 }
+
+#[test]
+fn a_file_opens_from_the_project_and_pictures_have_a_preview() {
+    let (d, ws) = workspace();
+    let pic = d.path().join("floor.png");
+    fs::write(&pic, b"\x89PNG fake").unwrap();
+    let notes = d.path().join("notes.md");
+    fs::write(&notes, "text").unwrap();
+    project_context::add_file(&ws, "Acme", &pic).unwrap();
+    project_context::add_file(&ws, "Acme", &notes).unwrap();
+    let tools = specs_core::attachments::PdfTools::default();
+
+    let path = project_context::file_path(&ws, "Acme", "floor.png").unwrap();
+    assert_eq!(fs::read(path).unwrap(), b"\x89PNG fake");
+    let preview = project_context::file_preview(&ws, "Acme", "floor.png", &tools).unwrap();
+    assert!(preview.unwrap().starts_with("data:image/png;base64,"));
+    assert_eq!(
+        project_context::file_preview(&ws, "Acme", "notes.md", &tools).unwrap(),
+        None
+    );
+
+    // Only files of the project, never a path out of it.
+    assert!(project_context::file_path(&ws, "Acme", "missing.pdf").is_err());
+    assert!(project_context::file_path(&ws, "Acme", "../project.json").is_err());
+    assert!(project_context::file_preview(&ws, "Acme", "..", &tools).is_err());
+}

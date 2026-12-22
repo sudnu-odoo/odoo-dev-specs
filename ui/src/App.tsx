@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import ConfirmDialog from "./components/ConfirmDialog";
 import type { Attachment } from "./lib/bindings/Attachment";
 import { useAppTheme } from "./lib/canvasTheme";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
@@ -45,6 +46,8 @@ const contextActions: ProjectPageActions & DatabaseCustomizationsActions = {
   saveInstructions: api.setProjectInstructions,
   addFile: api.addProjectFile,
   removeFile: api.removeProjectFile,
+  launchFile: api.launchProjectFile,
+  filePreview: api.projectFilePreview,
   forgetMemory: api.forgetProjectMemory,
   importStudio: api.importProjectStudio,
   importModules: api.importProjectModules,
@@ -111,6 +114,7 @@ export default function App() {
   const localVersions = newestFirst(versions.downloaded.map((v) => v.version));
   const startVersion = preferredVersion(localVersions) ?? "19.0";
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deletingSessionDb, setDeletingSessionDb] = useState<DatabaseInfo | null>(null);
   const [view, setView] = useState<"session" | "databases" | "project">("session");
   const [pageProject, setPageProject] = useState<string | null>(null);
   const main = useRef<HTMLDivElement>(null);
@@ -262,7 +266,7 @@ export default function App() {
             }}
             onDelete={() => {
               const db = dbs.databases.find((d) => d.name === sessionDatabase);
-              if (db) void dbs.remove(db, 0).then(() => app.setSessionDatabase(null));
+              if (db) setDeletingSessionDb(db);
             }}
             usedElsewhere={sessionDatabase ? Math.max(0, (usage[sessionDatabase] ?? 0) - 1) : 0}
           />
@@ -451,6 +455,20 @@ export default function App() {
             setView("project");
             setReveal({ project: name, at: Date.now() });
             setDialog(null);
+          }}
+        />
+      )}
+      {deletingSessionDb && (
+        <ConfirmDialog
+          title="Delete database?"
+          message={`${deletingSessionDb.label} and all its data will be deleted. This cannot be undone.`}
+          action="Delete"
+          danger
+          onCancel={() => setDeletingSessionDb(null)}
+          onConfirm={() => {
+            const db = deletingSessionDb;
+            setDeletingSessionDb(null);
+            void dbs.remove(db).then(() => app.setSessionDatabase(null));
           }}
         />
       )}

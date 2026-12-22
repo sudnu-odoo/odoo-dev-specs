@@ -1,5 +1,6 @@
 //! Claude Code adapter: runs `claude -p` headless and reads its stream-json output.
 
+pub mod catalog;
 mod command;
 mod parse;
 

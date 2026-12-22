@@ -119,6 +119,37 @@ pub async fn add_project_file(
     .await
 }
 
+/// Open a project file in the computer's default app for its kind.
+#[tauri::command]
+pub async fn launch_project_file<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let path = with_workspace(&state, move |workspace| {
+        specs_core::project_context::file_path(workspace, &project, &name)
+    })
+    .await?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| format!("Could not open the file: {e}"))
+}
+
+/// A thumbnail of a project file as a data URL, when it is a picture or a PDF.
+#[tauri::command]
+pub async fn project_file_preview(
+    state: State<'_, AppState>,
+    project: String,
+    name: String,
+) -> CmdResult<Option<String>> {
+    with_workspace(&state, move |workspace| {
+        specs_core::project_context::file_preview(workspace, &project, &name, &Default::default())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn remove_project_file(
     state: State<'_, AppState>,

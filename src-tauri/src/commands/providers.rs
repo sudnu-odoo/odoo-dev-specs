@@ -9,9 +9,35 @@ use tauri::State;
 #[tauri::command]
 pub async fn list_models(state: State<'_, AppState>) -> CmdResult<Vec<models::Model>> {
     let statuses = provider_statuses(&state).await?;
-    Ok(models::all_models(|provider| {
-        statuses.iter().any(|s| s.provider == provider && s.ready())
-    }))
+    let claude = claude_models(&state, &statuses).await;
+    Ok(models::all_models(
+        |provider| statuses.iter().any(|s| s.provider == provider && s.ready()),
+        claude,
+    ))
+}
+
+/// What the installed Claude Code lists (as Orca shows it), asked once per build of
+/// the CLI; none when it is missing or cannot say, and the app's own list is used.
+async fn claude_models(
+    state: &AppState,
+    statuses: &[ProviderStatus],
+) -> Option<Vec<models::Model>> {
+    let program = statuses
+        .iter()
+        .find(|s| s.provider == Provider::Claude && s.ready())?
+        .program
+        .clone()?;
+    let modified = std::fs::metadata(&program).and_then(|m| m.modified()).ok();
+    let build = (program.clone(), modified);
+    if let Some(known) = state.claude_models_for(&build) {
+        return Some(known);
+    }
+    let listed = blocking(move || specs_core::claude::catalog::list_models(&program))
+        .await
+        .ok()?
+        .ok()?;
+    state.remember_claude_models(build, listed.clone());
+    Some(listed)
 }
 
 #[tauri::command]

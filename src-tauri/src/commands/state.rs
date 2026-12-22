@@ -17,7 +17,13 @@ pub struct AppState {
     /// The last check of the assistants and when: checking runs their CLIs (over a
     /// second with agy), too slow to repeat for every message.
     assistants_seen: Mutex<Option<(std::time::Instant, Vec<ProviderStatus>)>>,
+    /// What the installed Claude Code lists, for which build of it: asking takes a
+    /// few seconds, and the answer only changes when the CLI is updated.
+    claude_models: Mutex<Option<(ClaudeBuild, Vec<specs_core::models::Model>)>>,
 }
+
+/// One build of the Claude CLI: its path and when it was last written.
+pub(super) type ClaudeBuild = (std::path::PathBuf, Option<std::time::SystemTime>);
 
 const ASSISTANTS_FRESH: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -35,11 +41,30 @@ impl AppState {
             machine: Arc::default(),
             setup: Arc::default(),
             assistants_seen: Mutex::default(),
+            claude_models: Mutex::default(),
         }
     }
 
     pub(super) fn remember_assistants(&self, statuses: Vec<ProviderStatus>) {
         *self.assistants_seen.lock().unwrap() = Some((std::time::Instant::now(), statuses));
+    }
+
+    pub(super) fn claude_models_for(
+        &self,
+        build: &ClaudeBuild,
+    ) -> Option<Vec<specs_core::models::Model>> {
+        let seen = self.claude_models.lock().unwrap();
+        seen.as_ref()
+            .filter(|(b, _)| b == build)
+            .map(|(_, m)| m.clone())
+    }
+
+    pub(super) fn remember_claude_models(
+        &self,
+        build: ClaudeBuild,
+        models: Vec<specs_core::models::Model>,
+    ) {
+        *self.claude_models.lock().unwrap() = Some((build, models));
     }
 
     pub(super) fn recent_assistants(&self) -> Option<Vec<ProviderStatus>> {

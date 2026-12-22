@@ -76,6 +76,8 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             projects::set_project_instructions,
             projects::add_project_file,
             projects::remove_project_file,
+            projects::launch_project_file,
+            projects::project_file_preview,
             projects::import_project_modules,
             projects::remove_project_module,
             projects::project_overview,

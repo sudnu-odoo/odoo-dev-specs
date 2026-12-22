@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { confirmAction } from "../lib/confirm";
 import { openExternal } from "../lib/openExternal";
 import type { DatabaseForm, DatabaseInfo, NewDatabase } from "../lib/types";
 
@@ -100,6 +99,14 @@ export function useDatabases() {
     [act],
   );
 
+  const start = useCallback(
+    (db: DatabaseInfo) =>
+      act(db.name, "starting", async () => {
+        await api.startDatabase(db.name);
+      }),
+    [act],
+  );
+
   const stop = useCallback(
     (db: DatabaseInfo) => act(db.name, "stopping", () => api.stopDatabase(db.name)),
     [act],
@@ -123,28 +130,15 @@ export function useDatabases() {
     [act],
   );
 
+  /** Reset without asking: the page confirms first. */
   const reset = useCallback(
-    async (db: DatabaseInfo) => {
-      const ok = await confirmAction(
-        `Reset "${db.label}" to a fresh database? Everything you changed in it is lost.`,
-        "Reset database",
-      );
-      if (ok) await act(db.name, "resetting", () => api.resetDatabase(db.name));
-    },
+    (db: DatabaseInfo) => act(db.name, "resetting", () => api.resetDatabase(db.name)),
     [act],
   );
 
+  /** Delete without asking: the page confirms first. */
   const remove = useCallback(
-    async (db: DatabaseInfo, usedBy: number) => {
-      const sessions = usedBy
-        ? ` ${usedBy} session${usedBy > 1 ? "s use" : " uses"} it and will get a fresh database instead.`
-        : "";
-      const ok = await confirmAction(
-        `Delete "${db.label}"? This cannot be undone.${sessions}`,
-        "Delete database",
-      );
-      if (ok) await act(db.name, "deleting", () => api.deleteDatabase(db.name));
-    },
+    (db: DatabaseInfo) => act(db.name, "deleting", () => api.deleteDatabase(db.name)),
     [act],
   );
 
@@ -166,6 +160,7 @@ export function useDatabases() {
     reload,
     create,
     open,
+    start,
     stop,
     rename,
     duplicate,

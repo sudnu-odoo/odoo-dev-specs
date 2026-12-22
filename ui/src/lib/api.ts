@@ -60,6 +60,12 @@ export const api = {
     invoke<ContextFile>("add_project_file", { project, path }),
   removeProjectFile: (project: string, name: string) =>
     invoke<void>("remove_project_file", { project, name }),
+  /** Open a project file in the computer's default app. */
+  launchProjectFile: (project: string, name: string) =>
+    invoke<void>("launch_project_file", { project, name }),
+  /** A thumbnail data URL for a picture or PDF; null for other kinds. */
+  projectFilePreview: (project: string, name: string) =>
+    invoke<string | null>("project_file_preview", { project, name }),
   /** The client's Studio export (.zip); replaces the previous one. Customer records are left out. */
   importProjectStudio: (project: string, path: string) =>
     invoke<ContextModule[]>("import_project_studio", { project, path }),

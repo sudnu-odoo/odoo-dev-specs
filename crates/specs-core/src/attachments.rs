@@ -528,6 +528,33 @@ fn safe_stem(name: &str) -> String {
     }
 }
 
+/// The first page of `pdf` as a PNG `width` pixels wide.
+///
+/// # Errors
+/// pdftoppm is missing or cannot read the file.
+pub fn pdf_thumbnail(pdf: &Path, tools: &PdfTools, width: u32) -> Result<Vec<u8>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("page");
+    run(
+        &tools.pdftoppm,
+        &[
+            "-png".as_ref(),
+            "-singlefile".as_ref(),
+            "-f".as_ref(),
+            "1".as_ref(),
+            "-l".as_ref(),
+            "1".as_ref(),
+            "-scale-to-x".as_ref(),
+            width.to_string().as_ref(),
+            "-scale-to-y".as_ref(),
+            "-1".as_ref(),
+            pdf.as_os_str(),
+            root.as_os_str(),
+        ],
+    )?;
+    Ok(std::fs::read(root.with_extension("png"))?)
+}
+
 fn run(program: &Path, args: &[&std::ffi::OsStr]) -> Result<String> {
     // A program written a moment ago can be "busy" (ETXTBSY) while another process
     // starts: wait a little and try again rather than call it missing.
@@ -630,6 +657,15 @@ Reference 1234567890";
                 "for last; do :; done; printf 'PNG' > \"$last.png\"",
             ),
         }
+    }
+
+    #[test]
+    fn a_pdf_thumbnail_is_its_first_page_as_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("a.pdf");
+        std::fs::write(&pdf, "%PDF").unwrap();
+        let png = pdf_thumbnail(&pdf, &tools(dir.path(), ""), 320).unwrap();
+        assert_eq!(png, b"PNG");
     }
 
     #[test]

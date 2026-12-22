@@ -24,6 +24,10 @@ pub struct Model {
     pub effort: Option<Effort>,
     /// The provider is not logged in, so the model cannot be chosen yet.
     pub locked: bool,
+    /// The installed CLI is too old for this model: it is shown, but cannot be chosen.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub needs_update: bool,
 }
 
 /// Reasoning effort levels, lowest first: Claude Code takes them as `--effort`;
@@ -73,6 +77,7 @@ fn model(provider: &str, (id, label, effort): (&str, &str, Option<Effort>)) -> M
         provider: provider.into(),
         effort,
         locked: false,
+        needs_update: false,
     }
 }
 
@@ -81,9 +86,11 @@ pub fn models(provider: Provider) -> Vec<Model> {
     let name = provider.display_name();
     let list: &[(&str, &str, Option<Effort>)] = match provider {
         Provider::Claude => &[
-            // The CLI's aliases, named after the models they stand for today.
+            // Used when the CLI cannot list its own (see `claude::catalog`): its
+            // aliases, named after the models they stand for today.
             ("sonnet", "Sonnet 5.5", None),
             ("opus", "Opus 5.5", None),
+            ("fable", "Fable 5.2", None),
             ("haiku", "Haiku 5.5", None),
         ],
         Provider::Antigravity => &[
@@ -119,15 +126,18 @@ pub fn models(provider: Provider) -> Vec<Model> {
 }
 
 /// The models of every provider for one picker. Providers that are not `available`
-/// (CLI missing or not logged in) are listed too, but locked.
-pub fn all_models(available: impl Fn(Provider) -> bool) -> Vec<Model> {
+/// (CLI missing or not logged in) are listed too, but locked. `claude` is what the
+/// installed Claude Code lists, when it could be asked.
+pub fn all_models(available: impl Fn(Provider) -> bool, claude: Option<Vec<Model>>) -> Vec<Model> {
     Provider::ALL
         .into_iter()
         .flat_map(|provider| {
             let locked = !available(provider);
-            models(provider)
-                .into_iter()
-                .map(move |m| Model { locked, ..m })
+            let list = match (provider, &claude) {
+                (Provider::Claude, Some(listed)) => listed.clone(),
+                _ => models(provider),
+            };
+            list.into_iter().map(move |m| Model { locked, ..m })
         })
         .collect()
 }
@@ -150,10 +160,17 @@ pub fn session_provider(
 
 /// Which provider offers this model id, if any.
 pub fn provider_of(id: &str) -> Option<Provider> {
-    Provider::ALL.into_iter().find(|p| is_valid(*p, id))
+    // Antigravity's own list first: some of its ids also look like Claude Code ones.
+    [Provider::Antigravity, Provider::Claude]
+        .into_iter()
+        .find(|p| is_valid(*p, id))
 }
 
 pub fn default_model(provider: Provider) -> String {
+    if provider == Provider::Claude {
+        // The app's choice, whatever order the CLI lists its models in.
+        return "sonnet".into();
+    }
     models(provider)
         .into_iter()
         .next()
@@ -173,8 +190,24 @@ pub fn built_in_effort(id: &str) -> Option<Effort> {
 /// Whether `id` is one of the provider's models. Guards against a stale choice
 /// after the user switched provider.
 pub fn is_valid(provider: Provider, id: &str) -> bool {
-    models(provider).iter().any(|m| m.id == id)
+    match provider {
+        // The CLI lists more than the app knows (and newer ones after an update):
+        // any of its aliases or full model ids goes through.
+        Provider::Claude => {
+            CLAUDE_ALIASES.contains(&id)
+                || (id.starts_with("claude-")
+                    && !is_valid(Provider::Antigravity, id)
+                    && id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-.[]".contains(c)))
+        }
+        Provider::Antigravity => models(provider).iter().any(|m| m.id == id),
+    }
 }
+
+const CLAUDE_ALIASES: [&str; 7] = [
+    "default", "sonnet", "opus", "haiku", "fable", "opusplan", "best",
+];
 
 #[cfg(test)]
 mod tests {
@@ -192,8 +225,22 @@ mod tests {
     }
 
     #[test]
+    fn the_models_claude_code_lists_replace_the_apps_own() {
+        let listed = vec![model("Claude", ("claude-opus-5-6", "Opus 5.6", None))];
+        let all = all_models(|_| true, Some(listed));
+        let claude: Vec<&str> = all
+            .iter()
+            .filter(|m| m.provider == "Claude")
+            .map(|m| m.label.as_str())
+            .collect();
+        assert_eq!(claude, ["Opus 5.6"]);
+        assert!(is_valid(Provider::Claude, "claude-opus-5-6"));
+        assert_eq!(default_model(Provider::Claude), "sonnet");
+    }
+
+    #[test]
     fn all_models_lists_every_provider_and_locks_the_unavailable_ones() {
-        let all = all_models(|p| p == Provider::Claude);
+        let all = all_models(|p| p == Provider::Claude, None);
         let first = all.first().unwrap();
         assert_eq!((first.id.as_str(), first.locked), ("sonnet", false));
         let agy: Vec<_> = all.iter().filter(|m| m.provider == "Antigravity").collect();
@@ -241,6 +288,12 @@ mod tests {
             Some(Provider::Antigravity)
         );
         assert_eq!(provider_of("nonsense"), None);
+        assert_eq!(provider_of("claude-opus-5-6"), Some(Provider::Claude));
+        assert_eq!(provider_of("claude-x; rm -rf"), None);
+        assert_eq!(
+            provider_of("claude-sonnet-4-6"),
+            Some(Provider::Antigravity)
+        );
     }
 
     #[test]

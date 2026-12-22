@@ -225,6 +225,21 @@ describe("ChatPanel model picker and usage", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("shows models that need a newer Claude Code, but cannot pick them", async () => {
+    const props = setup({
+      models: [
+        { id: "claude-opus-5-6", label: "Opus 5.6", provider: "Claude", locked: false, needsUpdate: true },
+        ...MODELS,
+      ],
+    });
+    await userEvent.click(modelButton());
+    expect(screen.getByText("Needs a newer Claude Code")).toBeInTheDocument();
+    const newer = screen.getByRole("menuitemradio", { name: /Opus 5.6/ });
+    expect(newer).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(newer);
+    expect(props.onModelChange).not.toHaveBeenCalled();
+  });
+
   it("closes the model menu with Escape", async () => {
     setup();
     await userEvent.click(modelButton());

@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
 import type { Model } from "../lib/types";
 import { usePopover } from "../app/usePopover";
 import { Icon } from "./Icon";
@@ -158,7 +158,7 @@ export default function ModelMenu({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                const first = listed.find((m) => !m.locked);
+                const first = listed.find((m) => !m.locked && !m.needsUpdate);
                 if (e.key === "Enter" && first) {
                   e.preventDefault();
                   onChange?.(first.id);
@@ -213,20 +213,28 @@ export default function ModelMenu({
                 </div>
               )}
               {listed.length === 0 && <p className="menu-empty">No model matches.</p>}
-              {listed.map((m) => (
-                <Item
-                  key={m.id}
-                  checked={m.id === selected}
-                  disabled={m.locked}
-                  onPick={() => {
-                    onChange?.(m.id);
-                    setOpen(false);
-                  }}
-                >
-                  <span>{m.label}</span>
-                  {words.length > 0 && m.provider && <span className="model-row-detail">{m.provider}</span>}
-                  {m.id === selected && <Check />}
-                </Item>
+              {listed.map((m, i) => (
+                <Fragment key={m.id}>
+                  {m.needsUpdate && !listed[i - 1]?.needsUpdate && (
+                    <div className="model-picker-head">Needs a newer Claude Code</div>
+                  )}
+                  {!m.needsUpdate && listed[i - 1]?.needsUpdate && (
+                    <div className="model-picker-sep" role="separator" />
+                  )}
+                  <Item
+                    checked={m.id === selected}
+                    disabled={m.locked || m.needsUpdate}
+                    title={m.needsUpdate ? "Update Claude Code to use this model" : undefined}
+                    onPick={() => {
+                      onChange?.(m.id);
+                      setOpen(false);
+                    }}
+                  >
+                    <span>{m.label}</span>
+                    {words.length > 0 && m.provider && <span className="model-row-detail">{m.provider}</span>}
+                    {m.id === selected && <Check />}
+                  </Item>
+                </Fragment>
               ))}
             </div>
           </div>

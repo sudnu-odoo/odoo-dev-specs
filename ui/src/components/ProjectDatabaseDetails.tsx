@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./Icon";
 import { reasonText, stateLabel, stateTone } from "../lib/moduleStates";
 import { sizeText, usedText } from "../lib/odooApps";
@@ -38,6 +38,19 @@ export default function ProjectDatabaseDetails({
   customizations,
 }: ProjectDatabaseDetailsProps) {
   const [tab, setTab] = useState<Tab>("modules");
+  // The panel slides in from the side of the tab that was picked.
+  const [from, setFrom] = useState<"left" | "right" | null>(null);
+  const pick = (next: Tab) => {
+    if (next === tab) return;
+    setFrom(next === "studio" ? "right" : "left");
+    setTab(next);
+  };
+  const tabs = useRef<HTMLDivElement>(null);
+  const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = tabs.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (el) setBar({ left: el.offsetLeft, width: el.offsetWidth });
+  }, [tab, d.moduleStates.length]);
   const pending = d.moduleStates.some(
     (m) => m.state.kind === "notInstalled" || m.state.kind === "updateReady",
   );
@@ -78,13 +91,23 @@ export default function ProjectDatabaseDetails({
         <Stat term="Last used" value={d.lastUsed ? usedText(d.lastUsed) : "—"} />
       </dl>
 
-      <div className="form-tabs" role="tablist" aria-label="Customizations">
+      <div
+        ref={tabs}
+        className="form-tabs"
+        role="tablist"
+        aria-label="Customizations"
+        style={
+          bar
+            ? ({ "--bar-left": `${bar.left}px`, "--bar-width": `${bar.width}px` } as CSSProperties)
+            : undefined
+        }
+      >
         <button
           type="button"
           role="tab"
           aria-selected={tab === "modules"}
           className="form-tab"
-          onClick={() => setTab("modules")}
+          onClick={() => pick("modules")}
         >
           Custom modules <span className="project-count">{d.moduleStates.length}</span>
         </button>
@@ -93,13 +116,13 @@ export default function ProjectDatabaseDetails({
           role="tab"
           aria-selected={tab === "studio"}
           className="form-tab"
-          onClick={() => setTab("studio")}
+          onClick={() => pick("studio")}
         >
           Studio import
         </button>
       </div>
 
-      <div className="form-tab-panel" role="tabpanel">
+      <div key={tab} className={`form-tab-panel${from ? ` slide-from-${from}` : ""}`} role="tabpanel">
         {tab === "modules" ? (
           <>
             <div className="form-tab-tools">

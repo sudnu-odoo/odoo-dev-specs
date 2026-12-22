@@ -22,4 +22,8 @@ effort?: Effort,
 /**
  * The provider is not logged in, so the model cannot be chosen yet.
  */
-locked: boolean, };
+locked: boolean, 
+/**
+ * The installed CLI is too old for this model: it is shown, but cannot be chosen.
+ */
+needsUpdate?: boolean, };

@@ -14,12 +14,34 @@ use std::time::{Duration, Instant};
 /// # Errors
 /// When the program cannot be started.
 pub fn run_with_timeout(cmd: &mut Command, limit: Duration) -> io::Result<Option<Output>> {
+    run_with_input(cmd, None, limit)
+}
+
+/// Like [`run_with_timeout`], with `input` written to the program's stdin, which
+/// is then closed so the program knows the input is complete.
+///
+/// # Errors
+/// When the program cannot be started.
+pub fn run_with_input(
+    cmd: &mut Command,
+    input: Option<&[u8]>,
+    limit: Duration,
+) -> io::Result<Option<Output>> {
+    use std::io::Write;
     let deadline = Instant::now() + limit;
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A program that exits without reading is not an error here: its output says why.
+        let _ = stdin.write_all(input);
+    }
     // Readers run on their own threads: a background grandchild may keep the pipes
     // open forever, so they are awaited only until the deadline, then left behind.
     let stdout = drain(child.stdout.take());
