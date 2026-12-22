@@ -3,6 +3,7 @@ import type { Attachment } from "./lib/bindings/Attachment";
 import { useAppTheme } from "./lib/canvasTheme";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { useDatabases } from "./app/useDatabases";
+import { useOdooProgress } from "./app/useOdooProgress";
 import type { DatabaseInfo } from "./lib/types";
 import { useOdooVersions } from "./app/useOdooVersions";
 import { useSetup } from "./app/useSetup";
@@ -149,6 +150,7 @@ export default function App() {
   );
   const sessionHosting = openSession?.hosting ?? null;
   const sessionVersion = openSession?.version ?? null;
+  const odooProgress = useOdooProgress(app.selected?.sessionId ?? null, app.chat.running);
   const chatProject = app.selected?.project ?? "";
   const pickable = useMemo(
     () => chatDatabases(dbs.databases, dbs.owners, chatProject, sessionVersion),
@@ -184,7 +186,7 @@ export default function App() {
       notice={
         waitingFor && waitingFor === app.selected?.sessionId
           ? "Your message will be sent as soon as the new database is ready."
-          : undefined
+          : (odooProgress ?? undefined)
       }
       onAttach={app.attach}
       onOpenSpec={() => (app.diagramDetached ? app.dockDiagram() : spec.setOpen(true))}

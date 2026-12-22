@@ -101,6 +101,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             databases::start_database,
             databases::stop_database,
             sessions::set_session_database,
+            sessions::odoo_progress,
             sessions::set_session_hosting,
             sessions::set_session_version,
             crate::update::check_update,

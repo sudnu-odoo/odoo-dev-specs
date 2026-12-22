@@ -64,9 +64,30 @@ impl Env {
             .id
     }
 
+    /// What the AI's Odoo action does first: get the chat's database ready.
     fn prepare(&self, chat: &str) -> String {
-        project_databases::prepare_chat_database(&self.ws, chat, &self.runtime, &defaults())
-            .unwrap()
+        self.prepare_with_progress(chat).0
+    }
+
+    fn prepare_with_progress(&self, chat: &str) -> (String, Vec<String>) {
+        let mut lines = Vec::new();
+        let db = project_databases::database_for_odoo(
+            &self.ws,
+            chat,
+            &self.runtime,
+            &defaults(),
+            &mut |p| lines.push(p.to_string()),
+        )
+        .unwrap()
+        .expect("a project chat gets a project database");
+        (db, lines)
+    }
+
+    fn updates(&self) -> Vec<String> {
+        calls(self.dir.path())
+            .into_iter()
+            .filter(|c| c.starts_with("odoo ") && c.contains(" -u "))
+            .collect()
     }
 
     /// The last odoo-bin call that installed modules on `db`.
@@ -153,13 +174,13 @@ fn a_chat_on_a_database_outside_the_project_moves_to_the_projects_database() {
 }
 
 #[test]
-fn client_modules_added_after_the_database_are_installed_before_the_next_turn() {
+fn client_modules_added_after_the_database_are_installed_when_added() {
     let env = Env::new();
     let chat = env.chat();
     let db = env.prepare(&chat);
 
     env.client_module("acme_stock");
-    env.prepare(&chat);
+    project_databases::install_on_all(&env.ws, "Acme", &env.runtime).unwrap();
 
     let install = env.last_install_on(&db);
     assert!(
@@ -379,26 +400,82 @@ fn installed_client_modules_are_up_to_date_until_their_files_change() {
 }
 
 #[test]
-fn changed_client_modules_are_updated_before_the_next_turn() {
+fn changed_client_modules_wait_for_update_now() {
     let env = Env::new();
     env.client_module("acme_stock");
-    let chat = env.chat();
-    let db = env.prepare(&chat);
+    let db = env.prepare(&env.chat());
     let file = env.dir.path().join("client-repo/acme_stock/models.py");
     fs::write(file, "# changed by the consultant").unwrap();
 
-    env.prepare(&chat);
+    env.client_module("acme_report");
+    project_databases::install_on_all(&env.ws, "Acme", &env.runtime).unwrap();
+    env.prepare(&env.chat());
+    assert!(env.updates().is_empty(), "{:?}", env.updates());
+    assert_eq!(env.state_of(&db, "acme_stock"), ModuleState::UpdateReady);
 
-    let update = calls(env.dir.path())
-        .into_iter()
-        .rfind(|c| c.starts_with("odoo ") && c.contains(" -u "))
-        .expect("an update ran");
-    assert!(update.contains(" -u acme_stock "), "{update}");
+    project_databases::install_on(
+        &env.ws,
+        "Acme",
+        std::slice::from_ref(&db),
+        Customization::ClientModules,
+        &env.runtime,
+    )
+    .unwrap();
+    assert!(env.updates().iter().any(|c| c.contains(" -u acme_stock ")));
     assert_eq!(env.state_of(&db, "acme_stock"), ModuleState::UpToDate);
 }
 
 #[test]
-fn a_client_module_added_later_is_not_installed_until_the_next_turn() {
+fn adding_client_modules_to_a_project_without_a_database_makes_none() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+
+    project_databases::install_on_all(&env.ws, "Acme", &env.runtime).unwrap();
+
+    assert!(env.runtime.databases().unwrap().is_empty());
+}
+
+#[test]
+fn a_chat_outside_projects_gets_no_project_database() {
+    let env = Env::new();
+    let chat = env
+        .ws
+        .create_session("", "Loose chat", Provider::Claude)
+        .unwrap()
+        .id;
+
+    let db = project_databases::database_for_odoo(
+        &env.ws,
+        &chat,
+        &env.runtime,
+        &defaults(),
+        &mut |_| {},
+    )
+    .unwrap();
+
+    assert_eq!(db, None);
+}
+
+#[test]
+fn the_chat_shows_what_odoo_waits_for() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+    env.client_module("acme_stock");
+
+    let (_, lines) = env.prepare_with_progress(&env.chat());
+
+    assert_eq!(
+        lines,
+        [
+            "Creating database…",
+            "Installing client modules… 1 of 2",
+            "Installing client modules… 2 of 2",
+        ]
+    );
+}
+
+#[test]
+fn a_client_module_added_later_shows_not_installed() {
     let env = Env::new();
     let chat = env.chat();
     let db = env.prepare(&chat);

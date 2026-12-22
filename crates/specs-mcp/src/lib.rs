@@ -592,8 +592,11 @@ impl DiagramServer {
         let (modules, demo_data) = (modules.to_vec(), self.demo_data);
         let session_dir = self.session_dir.clone();
         let (running, version, chosen) = tokio::task::spawn_blocking(move || {
-            let chosen = session_database(&session_dir)
-                .filter(|name| runtime.databases().is_ok_and(|all| all.contains(name)));
+            let chosen = match project_database(&session_dir, &runtime, &asked, demo_data)? {
+                Some(name) => Some(name),
+                None => session_database(&session_dir)
+                    .filter(|name| runtime.databases().is_ok_and(|all| all.contains(name))),
+            };
             let (database, version) = match &chosen {
                 Some(name) => {
                     let info = runtime.database_info(name)?;
@@ -1052,3 +1055,35 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     instructions = "Tools to build the spec diagram of the current session. Elements are referenced by the ids these tools return; call diagram_summary to see what is already there."
 )]
 impl ServerHandler for DiagramServer {}
+
+/// In a project chat, the project's database for it, made and set up when
+/// needed; `None` outside projects. A chat folder sits at
+/// `<workspace>/<project folder>/<chat id>`.
+fn project_database(
+    session_dir: &std::path::Path,
+    runtime: &Runtime,
+    version: &str,
+    demo_data: bool,
+) -> Result<Option<String>> {
+    let (Some(chat), Some(root)) = (
+        session_dir.file_name().and_then(|n| n.to_str()),
+        session_dir.parent().and_then(std::path::Path::parent),
+    ) else {
+        return Ok(None);
+    };
+    let ws = specs_core::workspace::Workspace::new(root.to_path_buf());
+    if ws.project_of(chat).is_err() {
+        return Ok(None);
+    }
+    let defaults = specs_core::project_databases::DatabaseDefaults {
+        version: version.to_string(),
+        demo_data,
+    };
+    let progress_file = session_dir.join(specs_core::project_databases::PROGRESS_FILE);
+    let found =
+        specs_core::project_databases::database_for_odoo(&ws, chat, runtime, &defaults, &mut |p| {
+            let _ = std::fs::write(&progress_file, p.to_string());
+        });
+    let _ = std::fs::remove_file(&progress_file);
+    found
+}

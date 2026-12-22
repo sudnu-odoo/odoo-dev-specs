@@ -50,6 +50,7 @@ vi.mock("./lib/api", () => ({
     listDatabases: vi.fn(),
     databaseProjects: vi.fn(async () => ({ specs_db_sales: "Acme" })),
     setSessionDatabase: vi.fn(),
+    odooProgress: vi.fn(async () => null),
     setupStatus: vi.fn(),
     onSetupProgress: vi.fn(),
     providerStatus: vi.fn(),

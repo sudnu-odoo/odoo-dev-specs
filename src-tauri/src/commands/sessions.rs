@@ -189,3 +189,18 @@ pub async fn set_session_database(
     })
     .await
 }
+
+/// What the chat's Odoo action is waiting for ("Creating database…"), if anything.
+#[tauri::command]
+pub async fn odoo_progress(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> CmdResult<Option<String>> {
+    with_workspace(&state, move |workspace| {
+        let file = workspace
+            .session_dir(&session_id)?
+            .join(specs_core::project_databases::PROGRESS_FILE);
+        Ok(std::fs::read_to_string(file).ok())
+    })
+    .await
+}

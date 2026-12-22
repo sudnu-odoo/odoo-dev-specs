@@ -5,44 +5,40 @@ import type { ModuleStatus } from "./ModuleStatus";
 /**
  * One of the project's databases, as the project lists them.
  */
-export type ProjectDatabase = {
-  /**
-   * PostgreSQL name.
-   */
-  name: string;
-  /**
-   * The name people see.
-   */
-  label: string;
-  version: string;
-  enterprise: boolean;
-  /**
-   * New chats of the project use it.
-   */
-  isDefault: boolean;
-  /**
-   * It gets the client modules.
-   */
-  clientModules: boolean;
-  /**
-   * It gets the Studio customizations.
-   */
-  studio: boolean;
-  running: boolean;
-  /**
-   * Unix time in milliseconds.
-   */
-  lastUsed: number;
-  /**
-   * The project's chats that run on it.
-   */
-  chats: number;
-  /**
-   * Each client module and where it stands here.
-   */
-  moduleStates: Array<ModuleStatus>;
-  /**
-   * The Studio customizations, when the project has them and it gets them.
-   */
-  studioState: ModuleState | null;
-};
+export type ProjectDatabase = { 
+/**
+ * PostgreSQL name.
+ */
+name: string, 
+/**
+ * The name people see.
+ */
+label: string, version: string, enterprise: boolean, 
+/**
+ * New chats of the project use it.
+ */
+isDefault: boolean, 
+/**
+ * It gets the client modules.
+ */
+clientModules: boolean, 
+/**
+ * It gets the Studio customizations.
+ */
+studio: boolean, running: boolean, 
+/**
+ * Unix time in milliseconds.
+ */
+lastUsed: number, 
+/**
+ * The project's chats that run on it.
+ */
+chats: number, 
+/**
+ * Each client module and where it stands here.
+ */
+moduleStates: Array<ModuleStatus>, 
+/**
+ * The Studio customizations, when the project has them and it gets them.
+ */
+studioState: ModuleState | null, };

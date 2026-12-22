@@ -150,6 +150,8 @@ export const api = {
   /** The database a session's screenshots use; null = Auto. */
   setSessionDatabase: (ref: SessionRef, database: string | null) =>
     invoke<void>("set_session_database", { sessionId: ref.sessionId, database }),
+  /** What the chat's Odoo action waits for ("Creating database…"), or null. */
+  odooProgress: (sessionId: string) => invoke<string | null>("odoo_progress", { sessionId }),
   /** A newer version on GitHub, or null (always null in development builds). */
   checkUpdate: () => invoke<AppRelease | null>("check_update"),
   /** Install it with the password window; the app restarts when done. */

@@ -85,25 +85,56 @@ pub enum VersionGuess {
     Mixed(Vec<String>),
 }
 
-/// Get the chat's project database ready for an AI turn: the chat runs on one of
-/// its project's databases (the default one unless it already uses another of
-/// them; one is made when the project has none), and that database has what it
-/// should get installed.
+/// The file in a chat's folder holding what its Odoo action waits for, while
+/// it waits: the AI's tools run in their own process, the app reads it.
+pub const PROGRESS_FILE: &str = "odoo-progress.txt";
+
+/// What the AI's Odoo action waits for, shown as a line in the chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Preparing {
+    CreatingDatabase,
+    InstallingModules { done: usize, total: usize },
+}
+
+impl std::fmt::Display for Preparing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Preparing::CreatingDatabase => write!(f, "Creating database…"),
+            Preparing::InstallingModules { done, total } => {
+                write!(f, "Installing client modules… {done} of {total}")
+            }
+        }
+    }
+}
+
+/// The database the AI's Odoo action uses in a project chat: the chat's own,
+/// else the project's default, else a new one. Client modules it lacks are
+/// installed first; changed ones wait for "Update now". A chat outside
+/// projects gets `None`.
 ///
 /// # Errors
-/// The chat is not in a project, or the database cannot be made or its
-/// customizations cannot be installed.
-pub fn prepare_chat_database(
+/// The chat cannot be read, or the database cannot be made or set up.
+pub fn database_for_odoo(
     ws: &Workspace,
     chat: &str,
     runtime: &Runtime,
     defaults: &DatabaseDefaults,
-) -> Result<String> {
+    progress: &mut dyn FnMut(Preparing),
+) -> Result<Option<String>> {
     let project = ws.project_of(chat)?;
-    ensure!(!project.trim().is_empty(), "This chat is not in a project.");
-    let database = chat_database(ws, &project, chat, runtime, defaults)?;
-    install_customizations(ws, &project, &database, runtime)?;
-    Ok(database.name)
+    if project.trim().is_empty() {
+        return Ok(None);
+    }
+    let database = chat_database(ws, &project, chat, runtime, defaults, progress)?;
+    install_customizations(
+        ws,
+        &project,
+        &database,
+        runtime,
+        Updates::MissingOnly,
+        progress,
+    )?;
+    Ok(Some(database.name))
 }
 
 /// The project's databases that still exist, in order, with where each client
@@ -196,6 +227,16 @@ pub fn create(
     new: &NewProjectDatabase,
     runtime: &Runtime,
 ) -> Result<String> {
+    create_reporting(ws, project, new, runtime, &mut |_| {})
+}
+
+fn create_reporting(
+    ws: &Workspace,
+    project: &str,
+    new: &NewProjectDatabase,
+    runtime: &Runtime,
+    progress: &mut dyn FnMut(Preparing),
+) -> Result<String> {
     // Customizations are installed afterwards, once the database knows where
     // they are: a new database has no addons path of its own yet.
     let created = runtime.create_database(&NewDatabase {
@@ -215,7 +256,15 @@ pub fn create(
         new.client_modules,
     )?;
     set_included(ws, project, &name, Customization::Studio, new.studio)?;
-    install_customizations(ws, project, &linked(ws, project, &name)?, runtime)?;
+    let database = linked(ws, project, &name)?;
+    install_customizations(
+        ws,
+        project,
+        &database,
+        runtime,
+        Updates::MissingOnly,
+        progress,
+    )?;
     Ok(name)
 }
 
@@ -244,8 +293,9 @@ pub fn install_on(
     }
     let mut errors = Vec::new();
     for db in databases {
-        let done =
-            linked(ws, project, db).and_then(|d| install_customizations(ws, project, &d, runtime));
+        let done = linked(ws, project, db).and_then(|d| {
+            install_customizations(ws, project, &d, runtime, Updates::AlsoChanged, &mut |_| {})
+        });
         if let Err(e) = done {
             errors.push(format!("{db}: {e:#}"));
         }
@@ -262,7 +312,9 @@ pub fn install_on(
 pub fn install_on_all(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<()> {
     let mut errors = Vec::new();
     for db in linked_databases(ws, project)? {
-        if let Err(e) = install_customizations(ws, project, &db, runtime) {
+        let done =
+            install_customizations(ws, project, &db, runtime, Updates::MissingOnly, &mut |_| {});
+        if let Err(e) = done {
             errors.push(format!("{}: {e:#}", db.name));
         }
     }
@@ -358,6 +410,7 @@ fn chat_database(
     chat: &str,
     runtime: &Runtime,
     defaults: &DatabaseDefaults,
+    progress: &mut dyn FnMut(Preparing),
 ) -> Result<LinkedDatabase> {
     let existing = runtime.databases()?;
     let databases: Vec<LinkedDatabase> = linked_databases(ws, project)?
@@ -379,12 +432,9 @@ fn chat_database(
         Some(default) => default.clone(),
         None => {
             let version = meta.version.unwrap_or_else(|| defaults.version.clone());
-            let name = create(
-                ws,
-                project,
-                &first_database(ws, project, &version, defaults.demo_data)?,
-                runtime,
-            )?;
+            progress(Preparing::CreatingDatabase);
+            let new = first_database(ws, project, &version, defaults.demo_data)?;
+            let name = create_reporting(ws, project, &new, runtime, progress)?;
             linked(ws, project, &name)?
         }
     };
@@ -425,14 +475,24 @@ fn linked(ws: &Workspace, project: &str, database: &str) -> Result<LinkedDatabas
         .ok_or_else(|| anyhow::anyhow!("{database} is not one of the project's databases."))
 }
 
+/// Whether installing also updates the modules whose files changed: only when
+/// the person asks, never as a side effect of adding modules or using Odoo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Updates {
+    MissingOnly,
+    AlsoChanged,
+}
+
 /// Bring a database in line with what it gets: put the customizations on its
-/// addons path, install what it lacks and update what changed. A module that
-/// cannot work there is left out so the others still install.
+/// addons path, install what it lacks and, when asked, update what changed. A
+/// module that cannot work there is left out so the others still install.
 fn install_customizations(
     ws: &Workspace,
     project: &str,
     database: &LinkedDatabase,
     runtime: &Runtime,
+    updates: Updates,
+    progress: &mut dyn FnMut(Preparing),
 ) -> Result<()> {
     let info = runtime.database_info(&database.name)?;
     let modules = project_modules(ws, project)?;
@@ -468,12 +528,26 @@ fn install_customizations(
             }
         })
         .collect();
-    let installing = run_and_record(&mut record, &missing, |names| {
-        runtime.install_missing(&database.name, names)
-    });
-    let updating = run_and_record(&mut record, &changed, |names| {
-        runtime.update_modules(&database.name, names)
-    });
+    // One module per call: the chat can count them, and one that fails does
+    // not stop the others.
+    let mut installing = Ok(());
+    for (i, module) in missing.iter().enumerate() {
+        progress(Preparing::InstallingModules {
+            done: i + 1,
+            total: missing.len(),
+        });
+        let done = run_and_record(&mut record, &[module], |names| {
+            runtime.install_missing(&database.name, names)
+        });
+        installing = installing.and(done);
+    }
+    let updating = if updates == Updates::AlsoChanged {
+        run_and_record(&mut record, &changed, |names| {
+            runtime.update_modules(&database.name, names)
+        })
+    } else {
+        Ok(())
+    };
     record.save(ws, project, &database.name)?;
     installing.and(updating)
 }
