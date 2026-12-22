@@ -2,6 +2,7 @@ import { appsText } from "../lib/odooApps";
 import type { DatabaseInfo } from "../lib/types";
 import { useState } from "react";
 import { usePopover } from "../app/usePopover";
+import { Icon } from "./Icon";
 
 export interface DatabaseMenuProps {
   databases: DatabaseInfo[];
@@ -9,7 +10,6 @@ export interface DatabaseMenuProps {
   selected: string | null;
   disabled?: boolean;
   onChange: (name: string | null) => void;
-  onManage: () => void;
   /** Manage the client modules and Studio export of the chosen database. */
   onCustomize?: () => void;
   onCreate?: () => void;
@@ -43,7 +43,6 @@ export default function DatabaseMenu({
   selected,
   disabled,
   onChange,
-  onManage,
   onCustomize,
   onCreate,
   creating = false,
@@ -117,7 +116,7 @@ export default function DatabaseMenu({
               checked={!selected}
               onPick={() => pick(null)}
               title="No database"
-              detail="When the AI needs Odoo, you pick the version and one is made"
+              detail="Made when the AI needs Odoo"
             />
           </div>
           {current && (onOpen || onStop || onDelete) && (
@@ -162,19 +161,19 @@ export default function DatabaseMenu({
               <div className="menu-head" aria-hidden="true">
                 Your databases
               </div>
-              {databases.length > 0 && (
+              <label className="menu-find">
+                <Icon name="search" size={14} />
                 <input
                   autoFocus
-                  className="menu-search"
                   aria-label="Search databases"
-                  placeholder="Search names, versions or apps…"
+                  placeholder="Find a database"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && found[0]) pick(found[0].name);
                   }}
                 />
-              )}
+              </label>
               <div className="menu-scroll">
                 {shown.map((d) => (
                   <Choice
@@ -182,7 +181,7 @@ export default function DatabaseMenu({
                     checked={d.name === selected}
                     onPick={() => pick(d.name)}
                     title={d.label}
-                    detail={`${d.version} · ${appsText(d.modules)}`}
+                    detail={`Odoo ${d.version.replace(/^saas-/, "")}${d.enterprise ? " Enterprise" : ""}`}
                   />
                 ))}
                 {words.length > 0 && found.length === 0 && <p className="menu-empty">No database matches.</p>}
@@ -221,17 +220,6 @@ export default function DatabaseMenu({
                 Client modules and Studio…
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              className="menu-item menu-link"
-              onClick={() => {
-                setOpen(false);
-                onManage();
-              }}
-            >
-              Manage databases…
-            </button>
           </div>
         </div>
       )}

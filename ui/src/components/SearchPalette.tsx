@@ -4,7 +4,7 @@ import { useSessionSearch } from "../app/useSessionSearch";
 import type { SearchHit } from "../lib/bindings/SearchHit";
 import type { ProjectInfo, SessionRef } from "../lib/types";
 import { Icon } from "./Icon";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 
 export interface SearchPaletteProps {
   /** Every project, to find them by name. */

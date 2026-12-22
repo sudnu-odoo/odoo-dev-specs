@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import Modal from "./Modal";
+import Modal, { SHEET_WIDTH } from "./Modal";
 import { Icon, type IconName } from "./Icon";
 import type { ProjectContext } from "../lib/bindings/ProjectContext";
 import type { ContextFile } from "../lib/bindings/ContextFile";
@@ -185,7 +185,7 @@ export default function ProjectContextDialog({
     body: ReactNode;
     foot?: ReactNode;
   }) => (
-    <Modal label={title} onClose={() => setDetail(null)} width="790px">
+    <Modal label={title} onClose={() => setDetail(null)} width={SHEET_WIDTH}>
       <div className="dialog sheet">
         <div className="sheet-head">
           <h2>{title}</h2>

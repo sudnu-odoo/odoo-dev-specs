@@ -20,7 +20,7 @@ const DBS: DatabaseInfo[] = [
 ];
 
 function setup(selected: string | null) {
-  const props = { onChange: vi.fn(), onManage: vi.fn() };
+  const props = { onChange: vi.fn() };
   render(<DatabaseMenu databases={DBS} selected={selected} {...props} />);
   return props;
 }
@@ -47,14 +47,11 @@ describe("DatabaseMenu", () => {
     expect(props.onChange).toHaveBeenCalledWith("specs_db_sales");
   });
 
-  it("goes back to No database and opens the Databases page", async () => {
+  it("goes back to No database", async () => {
     const props = setup("specs_db_sales");
     await userEvent.click(chip());
     await userEvent.click(screen.getByRole("menuitemradio", { name: "No database" }));
     expect(props.onChange).toHaveBeenCalledWith(null);
-    await userEvent.click(chip());
-    await userEvent.click(screen.getByRole("menuitem", { name: "Manage databases…" }));
-    expect(props.onManage).toHaveBeenCalled();
   });
 
   it("says when the chosen database was deleted", () => {
@@ -63,7 +60,7 @@ describe("DatabaseMenu", () => {
   });
 
   it("makes a new database for the session and opens the session's one in the browser", async () => {
-    const props = { onChange: vi.fn(), onManage: vi.fn(), onCreate: vi.fn(), onOpen: vi.fn() };
+    const props = { onChange: vi.fn(), onCreate: vi.fn(), onOpen: vi.fn() };
     render(<DatabaseMenu databases={DBS} selected="specs_db_sales" {...props} />);
     await userEvent.click(chip());
     await userEvent.click(screen.getByRole("menuitem", { name: "Start and open in browser" }));
@@ -80,7 +77,6 @@ describe("DatabaseMenu", () => {
         databases={DBS}
         selected="specs_db_sales"
         onChange={vi.fn()}
-        onManage={vi.fn()}
         onDelete={onDelete}
         usedElsewhere={2}
       />,
@@ -93,16 +89,7 @@ describe("DatabaseMenu", () => {
   });
 
   it("shows a database being made", () => {
-    render(
-      <DatabaseMenu
-        databases={DBS}
-        selected={null}
-        onChange={vi.fn()}
-        onManage={vi.fn()}
-        onOpen={vi.fn()}
-        creating
-      />,
-    );
+    render(<DatabaseMenu databases={DBS} selected={null} onChange={vi.fn()} onOpen={vi.fn()} creating />);
     expect(chip()).toHaveTextContent("Creating database…");
     expect(chip()).toBeDisabled();
   });
@@ -118,7 +105,7 @@ describe("DatabaseMenu", () => {
       lastUsed: i,
     }));
     const onChange = vi.fn();
-    render(<DatabaseMenu databases={many} selected={null} onChange={onChange} onManage={vi.fn()} />);
+    render(<DatabaseMenu databases={many} selected={null} onChange={onChange} />);
     await userEvent.click(chip());
     const names = () => screen.getAllByRole("menuitemradio").map((o) => o.getAttribute("aria-label"));
     expect(names()).toEqual(["No database", "db-19-8", "db-19-7", "db-19-6", "db-19-5", "db-19-4"]);

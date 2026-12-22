@@ -191,7 +191,7 @@ export default function ChatPanel({
       {question}
       <form className="composer" onSubmit={send}>
         {suggestions.length > 0 && (
-          <div className="token-suggestions" role="listbox" aria-label="Odoo versions to compare">
+          <div className="token-suggestions" role="listbox" aria-label="Odoo source for the AI">
             {suggestions.map((t) => (
               <div
                 key={t}
@@ -204,7 +204,7 @@ export default function ChatPanel({
                 }}
               >
                 <code>{t}</code>
-                <small>compare with this version's source</small>
+                <small>the AI reads this version's source code</small>
               </div>
             ))}
           </div>

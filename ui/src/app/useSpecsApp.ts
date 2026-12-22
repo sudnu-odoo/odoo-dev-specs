@@ -5,7 +5,7 @@ import { emptySessionChats, sessionChatsReducer } from "../chat/sessionChats";
 import { DEFAULT_TITLE, titleFromMessage } from "../chat/title";
 import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
-import type { Model, ProjectInfo, Provider, SessionData, SessionRef, Hosting } from "../lib/types";
+import type { Model, ProjectInfo, Provider, SessionData, SessionRef } from "../lib/types";
 import type { Attachment } from "../lib/bindings/Attachment";
 import { useWorkspaceOrder } from "./useWorkspaceOrder";
 import { pickFile } from "../lib/pickFile";
@@ -343,21 +343,6 @@ export function useSpecsApp() {
     [refresh, selected],
   );
 
-  /** Where the client's Odoo runs and its version, saved together. */
-  const setSessionTarget = useCallback(
-    async (hosting: Hosting, version: string) => {
-      if (!selected) return;
-      try {
-        await api.setSessionHosting(selected, hosting);
-        await api.setSessionVersion(selected, version);
-        await refresh();
-      } catch (e) {
-        setError(String(e));
-      }
-    },
-    [refresh, selected],
-  );
-
   const login = useCallback((provider: string) => {
     api.loginProvider(provider).catch((e) => setError(String(e)));
   }, []);
@@ -413,7 +398,6 @@ export function useSpecsApp() {
     setEffort,
     login,
     setSessionDatabase,
-    setSessionTarget,
     setSessionAccess,
     refresh,
     sessionProvider,

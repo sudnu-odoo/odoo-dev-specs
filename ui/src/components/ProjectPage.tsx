@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import Modal from "./Modal";
+import Modal, { SHEET_WIDTH } from "./Modal";
 import RowMenu from "./RowMenu";
 import { Icon, type IconName } from "./Icon";
 import ArtifactsDialog from "./ArtifactsDialog";
@@ -213,7 +213,7 @@ function ProjectContents({
         />
       )}
       {popup === "databases" && (
-        <Modal label="Databases" onClose={() => setPopup(null)} width="min(1240px, 94vw)">
+        <Modal label="Databases" onClose={() => setPopup(null)} width={SHEET_WIDTH}>
           <div className="dialog sheet databases-sheet">
             <div className="sheet-head">
               <h2>Databases</h2>

@@ -388,14 +388,14 @@ async fn each_message_tells_the_ai_what_it_may_do_on_the_database() {
 }
 
 #[test]
-fn version_tokens_ask_to_compare_the_source_of_each_version() {
+fn version_tokens_name_the_odoo_source_to_use() {
     let prompt = specs_core::chat::Prompt {
         text: "How did /version-sh-19.0 and /version-saas-19.3 change the quotation?",
         ..Default::default()
     }
     .render();
     assert!(
-        prompt.contains("[Compare the Odoo source of 19.0 (Odoo.sh) and saas-19.3 (Odoo Online)"),
+        prompt.contains("[Odoo source to use: 19.0 (Odoo.sh) and saas-19.3 (Odoo Online)."),
         "{prompt}"
     );
     assert!(
@@ -408,4 +408,14 @@ async fn compact_reaches_the_cli_as_its_own_command() {
     let env = env();
     env.send("/compact").await;
     assert_eq!(env.session_file("stdin.txt").trim(), "/compact");
+}
+
+#[tokio::test]
+async fn a_version_token_sets_where_the_clients_odoo_runs() {
+    let env = env();
+    env.send("Check /version-saas-19.3 for this").await;
+    assert_eq!(
+        env.ws.session(&env.session.id).unwrap().hosting,
+        Some(specs_core::workspace::Hosting::Online)
+    );
 }

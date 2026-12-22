@@ -114,8 +114,8 @@ fn compare_line(text: &str) -> Option<String> {
         })
         .collect();
     Some(format!(
-        "[Compare the Odoo source of {}: pass each as `version` to odoo_model and \
-odoo_where_used. No database is needed for this.]",
+        "[Odoo source to use: {}. Read it by passing each as `version` to odoo_model \
+and odoo_where_used. No database is needed for this.]",
         named.join(" and ")
     ))
 }
@@ -194,6 +194,12 @@ fn prepare_context(
     // A session belongs to the assistant of its first message.
     if !meta.started && meta.provider != assistant.provider {
         meta = workspace.set_provider(session_id, assistant.provider)?;
+    }
+    // A version token says where the client's Odoo runs: the session remembers it.
+    if let Some((_, hosting)) = mentioned_versions(text).first() {
+        if meta.hosting != Some(*hosting) {
+            meta = workspace.set_hosting(session_id, Some(*hosting))?;
+        }
     }
     let cwd = workspace.session_dir(session_id)?;
     // Where the session is now, not where the caller last saw it: the project

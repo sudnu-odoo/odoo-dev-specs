@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { usePopover } from "../app/usePopover";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 
 export default function VersionPicker({
   versions,

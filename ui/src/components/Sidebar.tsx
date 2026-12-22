@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useClosedProjects } from "../app/useClosedProjects";
 import type { ProjectInfo, SessionMeta, SessionRef } from "../lib/types";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 import { Icon, type IconName } from "./Icon";
 import RowMenu from "./RowMenu";
 

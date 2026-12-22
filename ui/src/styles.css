@@ -4117,3 +4117,171 @@ p {
   margin: 8px 0 0;
   color: var(--danger);
 }
+
+/* One size for every detail pop-up, however many rows it holds. */
+.dialog.sheet {
+  height: min(80vh, 760px);
+  max-height: none;
+}
+
+/* Standard hover for anything clickable that is a row or a card: a soft lift. */
+:root {
+  --lift: 0 1px 2px rgb(0 0 0 / 0.06), 0 4px 14px rgb(0 0 0 / 0.12);
+}
+:root[data-theme="dark"] {
+  --lift: 0 1px 2px rgb(0 0 0 / 0.3), 0 6px 18px rgb(0 0 0 / 0.45);
+}
+.project-row {
+  border-radius: var(--r-md);
+  transition:
+    background-color 0.2s var(--motion),
+    box-shadow 0.2s var(--motion);
+}
+.project-row:hover,
+.context-row:hover,
+.drawing-card:hover,
+.artifact-row:hover {
+  box-shadow: var(--lift);
+}
+.drawing-card {
+  transition:
+    box-shadow 0.2s var(--motion),
+    border-color 0.2s var(--motion);
+}
+.drawing-card:hover {
+  border-color: var(--border);
+}
+
+/* The project's ⋯: a round button, centred on the breadcrumb line. */
+.project-crumb-menu .icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--r-md);
+  color: var(--muted);
+  transition:
+    background-color 0.2s var(--motion),
+    box-shadow 0.2s var(--motion);
+}
+.project-crumb-menu .icon-btn:hover,
+.project-crumb-menu[data-open] .icon-btn {
+  background: var(--hover, rgb(127 127 127 / 0.12));
+  color: var(--text);
+  box-shadow: var(--lift);
+}
+.project-crumb-menu .icon-btn .icon {
+  display: block;
+}
+
+/* Two lists of rows in the side column read as one: a line between them too. */
+.project-side .context-rows + .context-rows > .context-row:first-child::before,
+.project-side .context-rows:not(:first-child) > .context-row:first-child::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 12px;
+  border-top: 1px solid var(--border);
+}
+.project-side .context-row:hover::before,
+.project-side .context-row:hover + .context-row::before {
+  opacity: 0;
+}
+
+/* Grid or list, as two icon buttons side by side. */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--r-md);
+  background: var(--bg);
+}
+.segmented .icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: calc(var(--r-md) - 2px);
+  color: var(--muted);
+}
+.segmented .icon-btn[aria-checked="true"] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+.artifact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.artifact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.2s var(--motion),
+    box-shadow 0.2s var(--motion);
+}
+.artifact-row:hover {
+  background: var(--hover, rgb(127 127 127 / 0.1));
+}
+.artifact-row .icon {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.artifact-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-row-date {
+  width: 96px;
+  text-align: right;
+}
+
+/* Menus with two-line items wrap their detail rather than cutting it. */
+.db-menu {
+  width: 340px;
+}
+.db-menu .menu-item-2line {
+  white-space: normal;
+}
+.db-menu .menu-item-2line small {
+  line-height: 1.4;
+}
+/* A quiet search inside a menu: an icon and a line, no box. */
+.menu-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 8px 4px;
+  padding: 6px 4px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+.menu-find:focus-within {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.menu-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}

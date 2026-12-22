@@ -19,7 +19,6 @@ import type { SessionRef } from "./lib/types";
 const sameSession = (a: SessionRef | null, b: SessionRef | null) =>
   !!a && !!b && a.project === b.project && a.sessionId === b.sessionId;
 import DatabaseMenu from "./components/DatabaseMenu";
-import HostingMenu from "./components/HostingMenu";
 import DatabasesPage from "./components/DatabasesPage";
 import ChatPanel from "./components/ChatPanel";
 import SessionDiagram from "./components/SessionDiagram";
@@ -156,7 +155,6 @@ export default function App() {
   const openSession = sessions.find(
     (s) => s.project === app.selected?.project && s.id === app.selected?.sessionId,
   );
-  const sessionHosting = openSession?.hosting ?? null;
   const sessionVersion = openSession?.version ?? null;
   const projectActions = useMemo(
     () => ({ ...contextActions, renameProject: app.renameProject }),
@@ -244,22 +242,11 @@ export default function App() {
       }
       composerExtras={
         <>
-          <HostingMenu
-            hostingOnly
-            hosting={sessionHosting}
-            version={sessionVersion}
-            versions={localVersions}
-            defaultVersion={startVersion}
-            disabled={app.chat.running}
-            loading={versions.loading}
-            onChange={app.setSessionTarget}
-          />
           <DatabaseMenu
             databases={pickable}
             selected={sessionDatabase}
             disabled={app.chat.running}
             onChange={(name) => app.setSessionDatabase(name)}
-            onManage={() => setView("databases")}
             onCustomize={!chatProject && sessionDatabase ? () => setCustomizing(sessionDatabase) : undefined}
             onCreate={() => setNewDatabaseFor(app.selected)}
             creating={!!creatingFor && sameSession(creatingFor, app.selected)}

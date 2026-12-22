@@ -12,7 +12,7 @@ import type {
 } from "../lib/types";
 import type { OdooVersionsState } from "../app/useOdooVersions";
 import DownloadVersionForm from "./DownloadVersionForm";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 
 export interface SetupScreenProps {
   setup: Setup;

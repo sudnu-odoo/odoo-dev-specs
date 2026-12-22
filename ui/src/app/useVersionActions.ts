@@ -1,6 +1,6 @@
 import type { GithubStatus } from "../lib/types";
 import { useCallback, useEffect, useState } from "react";
-import { versionLabel } from "../components/HostingMenu";
+import { versionLabel } from "../lib/versions";
 import { api } from "../lib/api";
 import { confirmAction } from "../lib/confirm";
 import { pickFolder } from "../lib/pickFolder";

@@ -15,6 +15,9 @@ export interface ModalProps {
  * A modal dialog on the browser's own `<dialog>`: it keeps the keyboard inside,
  * dims the page behind, closes on Escape, and gives focus back afterwards.
  */
+/** Every detail pop-up has this one size, however much it holds. */
+export const SHEET_WIDTH = "min(1040px, 92vw)";
+
 export default function Modal({ label, onClose, place = "center", width = "460px", children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {

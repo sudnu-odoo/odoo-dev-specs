@@ -4,7 +4,7 @@ import { useOdooVersions } from "../app/useOdooVersions";
 import { useGithub, useVersionActions } from "../app/useVersionActions";
 import { sizeText } from "../lib/odooApps";
 import type { Edition, VersionInfo } from "../lib/types";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 import DownloadVersionForm from "./DownloadVersionForm";
 
 const edition = (v: VersionInfo) =>

@@ -1,5 +1,5 @@
 import { newestFirst } from "../lib/versions";
-import { versionLabel } from "./HostingMenu";
+import { versionLabel } from "../lib/versions";
 
 export interface VersionQuestionProps {
   /** The versions whose source is on this computer. */

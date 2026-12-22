@@ -629,28 +629,6 @@ describe("App", () => {
     expect(mocked.sendMessage.mock.calls[0][1]).toBe("Map the approval flow");
   });
 
-  it("choosing Odoo Online sets the newest SaaS version on this computer", async () => {
-    const here = (version: string) => ({
-      version,
-      community: { state: "ready" as const, linked: true },
-      enterprise: { state: "missing" as const },
-      updated: 0,
-      sizeBytes: 0,
-      communityPath: `/h/${version}/odoo`,
-      enterprisePath: null,
-      pythonReady: true,
-    });
-    mocked.odooVersions.mockResolvedValue({
-      downloaded: [here("19.0"), here("saas-19.2")],
-      downloadsFolder: "/home/me/odoo-versions",
-    });
-    await openSession("Delivery window");
-    await userEvent.click(await screen.findByRole("button", { name: "Hosting: not chosen" }));
-    await userEvent.click(screen.getByRole("menuitemradio", { name: "Odoo Online" }));
-    expect(mocked.setSessionHosting).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" }, "online");
-    expect(mocked.setSessionVersion).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" }, "saas-19.2");
-  });
-
   it("asks which version when the AI needs Odoo, makes the database, then continues", async () => {
     mocked.sessionWaitsForDatabase.mockResolvedValue("19.0");
     mocked.odooVersions.mockResolvedValue({
