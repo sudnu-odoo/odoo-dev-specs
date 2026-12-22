@@ -14,6 +14,8 @@ export interface DatabasesPageProps {
   versions?: string[];
   /** Manage the client modules and Studio export of a database outside projects. */
   onCustomize?: (database: string) => void;
+  /** Add a module folder or a Studio export to several databases outside projects at once. */
+  onAddCustomization?: (databases: string[], kind: "clientModules" | "studio") => void;
 }
 
 const selectFocus = {
@@ -32,6 +34,7 @@ const BUSY_TEXT: Record<DatabaseBusy, string> = {
   copying: "Copying…",
   resetting: "Resetting…",
   deleting: "Deleting…",
+  installing: "Installing…",
 };
 
 export default function DatabasesPage({
@@ -40,7 +43,9 @@ export default function DatabasesPage({
   defaultVersion = "19.0",
   versions,
   onCustomize,
+  onAddCustomization,
 }: DatabasesPageProps) {
+  const [selected, setSelected] = useState<string[]>([]);
   const container = useRef<HTMLElement>(null);
   const [creatingForm, setCreatingForm] = useState(false);
   const [asking, setAsking] = useState<{ kind: "rename" | "duplicate"; db: DatabaseInfo } | null>(null);
@@ -88,7 +93,7 @@ export default function DatabasesPage({
       <header className="databases-header">
         <div>
           <h2 id="databases-title">Databases</h2>
-          <p className="settings-lead">Manage local Odoo databases for your sessions and screenshots.</p>
+          <p className="settings-lead">Manage local Odoo databases for your chats and screenshots.</p>
         </div>
         <button className="btn btn-primary" onClick={() => setCreatingForm(true)} disabled={dbs.creating}>
           New database
@@ -192,7 +197,7 @@ export default function DatabasesPage({
       {dbs.databases.length === 0 ? (
         <div className="sheet-empty-state">
           <p>No databases yet.</p>
-          <p className="settings-muted">Create a database, then use it in a session.</p>
+          <p className="settings-muted">Create a database, then use it in a chat.</p>
         </div>
       ) : filtered.length === 0 ? (
         <div className="sheet-empty-state">
@@ -261,25 +266,75 @@ export default function DatabasesPage({
 
   // A plain function, not a component: rows (and their open menus) survive re-renders.
   function renderList(items: DatabaseInfo[]) {
+    // Project databases get their customizations from the project, so only
+    // databases outside projects can be selected for them here.
+    const selectable = items.filter((db) => !dbs.owners[db.name]).map((db) => db.name);
+    const chosen = selected.filter((name) => selectable.includes(name));
+    const allChosen = selectable.length > 0 && chosen.length === selectable.length;
+    const toggle = (name: string) =>
+      setSelected((s) => (s.includes(name) ? s.filter((n) => n !== name) : [...s, name]));
     return (
-      <ul className="settings-card databases-list">
-        {items.map((db) => (
-          <DatabaseRow
-            key={db.name}
-            db={db}
-            usedBy={usage[db.name] ?? 0}
-            project={dbs.owners[db.name] ?? null}
-            busy={dbs.busy[db.name]}
-            onCustomize={onCustomize && !dbs.owners[db.name] ? () => onCustomize(db.name) : undefined}
-            onOpen={() => dbs.open(db)}
-            onStop={() => dbs.stop(db)}
-            onRename={() => setAsking({ kind: "rename", db })}
-            onDuplicate={() => setAsking({ kind: "duplicate", db })}
-            onReset={() => dbs.reset(db)}
-            onDelete={() => dbs.remove(db, usage[db.name] ?? 0)}
-          />
-        ))}
-      </ul>
+      <>
+        {chosen.length > 0 && onAddCustomization && (
+          <div className="list-selection" role="toolbar" aria-label="Selected databases">
+            <span>
+              <b>{chosen.length}</b> selected
+            </span>
+            <button type="button" className="btn" onClick={() => onAddCustomization(chosen, "clientModules")}>
+              Add client modules
+            </button>
+            <button type="button" className="btn" onClick={() => onAddCustomization(chosen, "studio")}>
+              Add Studio export
+            </button>
+            <button type="button" className="btn-link list-selection-clear" onClick={() => setSelected([])}>
+              Clear
+            </button>
+          </div>
+        )}
+        <table className="odoo-list databases-list">
+          <thead>
+            <tr>
+              <th className="odoo-list-check">
+                <input
+                  type="checkbox"
+                  aria-label="Select all databases outside projects"
+                  checked={allChosen}
+                  disabled={selectable.length === 0}
+                  onChange={() => setSelected(allChosen ? [] : selectable)}
+                />
+              </th>
+              <th>Name</th>
+              <th>Project</th>
+              <th>Version</th>
+              <th>Apps</th>
+              <th>Status</th>
+              <th>Last used</th>
+              <th className="odoo-list-number">Chats</th>
+              <th aria-label="Actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((db) => (
+              <DatabaseRow
+                key={db.name}
+                db={db}
+                usedBy={usage[db.name] ?? 0}
+                project={dbs.owners[db.name] ?? null}
+                busy={dbs.busy[db.name]}
+                checked={chosen.includes(db.name)}
+                onToggle={() => toggle(db.name)}
+                onCustomize={onCustomize && !dbs.owners[db.name] ? () => onCustomize(db.name) : undefined}
+                onOpen={() => dbs.open(db)}
+                onStop={() => dbs.stop(db)}
+                onRename={() => setAsking({ kind: "rename", db })}
+                onDuplicate={() => setAsking({ kind: "duplicate", db })}
+                onReset={() => dbs.reset(db)}
+                onDelete={() => dbs.remove(db, usage[db.name] ?? 0)}
+              />
+            ))}
+          </tbody>
+        </table>
+      </>
     );
   }
 }
@@ -290,6 +345,8 @@ interface RowProps {
   /** The project it belongs to, if any. */
   project: string | null;
   busy?: DatabaseBusy;
+  checked: boolean;
+  onToggle: () => void;
   onCustomize?: () => void;
   onOpen: () => void;
   onStop: () => void;
@@ -304,6 +361,8 @@ function DatabaseRow({
   usedBy,
   project,
   busy,
+  checked,
+  onToggle,
   onCustomize,
   onOpen,
   onStop,
@@ -313,62 +372,69 @@ function DatabaseRow({
   onDelete,
 }: RowProps) {
   const displayLabel = db.label === "Auto" ? db.name : db.label;
-  const details = [
-    db.version || "Version unknown",
-    appsText(db.modules),
-    db.enterprise ? "Enterprise" : "Community",
-    db.demoData ? "demo data" : "no demo data",
-    project ? `project ${project}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const status = [
-    busy ? BUSY_TEXT[busy] : db.running ? "Running" : "Stopped",
-    sizeText(db.sizeBytes),
-    usedText(db.lastUsed),
-    usedBy ? `${usedBy} session${usedBy > 1 ? "s" : ""}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
-    <li className="settings-row database-row" aria-label={displayLabel} aria-busy={!!busy || undefined}>
-      <span className="database-dot" data-running={db.running} aria-hidden="true" />
-      <div className="settings-row-text database-description">
-        <div className="database-name-line">
-          <span className="database-label" title={displayLabel}>
-            {displayLabel}
-          </span>
-          {displayLabel !== db.name && (
-            <small className="database-id" title={db.name}>
-              {db.name}
-            </small>
+    <tr
+      aria-label={displayLabel}
+      aria-busy={!!busy || undefined}
+      className={checked ? "selected" : undefined}
+    >
+      <td className="odoo-list-check">
+        <input
+          type="checkbox"
+          aria-label={`Select ${displayLabel}`}
+          title={project ? "Its client modules come from the project" : undefined}
+          checked={checked}
+          disabled={!!project}
+          onChange={onToggle}
+        />
+      </td>
+      <td>
+        <span className="database-label" title={displayLabel}>
+          {displayLabel}
+        </span>
+        {displayLabel !== db.name && (
+          <small className="database-id" title={db.name}>
+            {db.name}
+          </small>
+        )}
+      </td>
+      <td>{project ?? <span className="settings-muted">None</span>}</td>
+      <td>
+        {db.version || "Unknown"} {db.enterprise ? "Enterprise" : "Community"}
+      </td>
+      <td className="database-apps" title={appsText(db.modules)}>
+        {appsText(db.modules)}
+      </td>
+      <td>
+        <span className="database-dot" data-running={db.running} aria-hidden="true" />{" "}
+        {busy ? BUSY_TEXT[busy] : db.running ? "Running" : "Stopped"}
+      </td>
+      <td title={sizeText(db.sizeBytes)}>{usedText(db.lastUsed)}</td>
+      <td className="odoo-list-number">{usedBy}</td>
+      <td>
+        <div className="database-actions">
+          <button className="btn btn-small" onClick={onOpen} disabled={!!busy} title="Open in your browser">
+            Open
+          </button>
+          {db.running && (
+            <button className="btn btn-small" onClick={onStop} disabled={!!busy}>
+              Stop
+            </button>
           )}
+          <RowMenu
+            label={db.label}
+            disabled={!!busy}
+            items={[
+              ...(onCustomize ? [{ text: "Client modules and Studio…", run: onCustomize }] : []),
+              { text: "Rename", run: onRename },
+              { text: "Duplicate", run: onDuplicate },
+              { text: "Reset to fresh", run: onReset },
+              { text: "Delete", run: onDelete, danger: true },
+            ]}
+          />
         </div>
-        <small className="database-details" title={details}>
-          {details}
-        </small>
-      </div>
-      <span className="database-status">{status}</span>
-      <button className="btn btn-small" onClick={onOpen} disabled={!!busy} title="Open in your browser">
-        Open
-      </button>
-      {db.running && (
-        <button className="btn btn-small" onClick={onStop} disabled={!!busy}>
-          Stop
-        </button>
-      )}
-      <RowMenu
-        label={db.label}
-        disabled={!!busy}
-        items={[
-          ...(onCustomize ? [{ text: "Client modules and Studio…", run: onCustomize }] : []),
-          { text: "Rename", run: onRename },
-          { text: "Duplicate", run: onDuplicate },
-          { text: "Reset to fresh", run: onReset },
-          { text: "Delete", run: onDelete, danger: true },
-        ]}
-      />
-    </li>
+      </td>
+    </tr>
   );
 }
 

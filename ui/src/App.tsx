@@ -308,6 +308,13 @@ export default function App() {
             defaultVersion={startVersion}
             versions={localVersions}
             onCustomize={setCustomizing}
+            onAddCustomization={async (names, kind) => {
+              const path =
+                kind === "clientModules"
+                  ? await pickFolder("Folder of the client's modules")
+                  : await pickFile("Studio export", [{ name: "Zip", extensions: ["zip"] }]);
+              if (path) await dbs.addCustomization(names, kind, path);
+            }}
           />
         ) : view === "project" && pageProject && app.projects.some((p) => p.name === pageProject) ? (
           <ProjectPage

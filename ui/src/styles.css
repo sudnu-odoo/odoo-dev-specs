@@ -3623,3 +3623,22 @@ p {
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
+.odoo-list.databases-list .database-id {
+  display: block;
+  color: var(--muted);
+}
+.odoo-list.databases-list .database-dot {
+  display: inline-block;
+}
+.odoo-list .database-apps {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.odoo-list .database-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}

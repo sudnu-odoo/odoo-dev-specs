@@ -5,7 +5,7 @@ import { openExternal } from "../lib/openExternal";
 import type { DatabaseForm, DatabaseInfo, NewDatabase } from "../lib/types";
 
 /** What is happening to a database right now, shown on its row. */
-export type DatabaseBusy = "starting" | "stopping" | "copying" | "resetting" | "deleting";
+export type DatabaseBusy = "starting" | "stopping" | "copying" | "resetting" | "deleting" | "installing";
 
 /** The local Odoo databases and the actions on them. */
 export function useDatabases() {
@@ -54,6 +54,24 @@ export function useDatabases() {
       }
     },
     [reload],
+  );
+
+  /**
+   * Add a module folder or a Studio export to databases outside projects and
+   * install it on each, one database after the other.
+   */
+  const addCustomization = useCallback(
+    async (names: string[], kind: "clientModules" | "studio", path: string) => {
+      for (const name of names) {
+        await act(name, "installing", async () => {
+          const owner = await api.ownDatabaseCustomizations(name);
+          if (kind === "clientModules") await api.addProjectModuleFolder(owner, path);
+          else await api.importProjectStudio(owner, path);
+          await api.installProjectModules(owner);
+        });
+      }
+    },
+    [act],
   );
 
   const create = useCallback(
@@ -153,6 +171,7 @@ export function useDatabases() {
     duplicate,
     reset,
     remove,
+    addCustomization,
   };
 }
 
