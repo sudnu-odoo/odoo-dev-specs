@@ -197,7 +197,7 @@ pub async fn leave_out_project_module(
 pub async fn install_project_modules(state: State<'_, AppState>, project: String) -> CmdResult<()> {
     let ws = state.workspace.clone();
     with_odoo(&state, move |o| {
-        specs_core::project_context::install(&ws, &project, o)
+        specs_core::project_databases::install_on_all(&ws, &project, o)
     })
     .await
 }

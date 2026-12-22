@@ -36,6 +36,7 @@ fn assistant_config(settings: &specs_core::settings::Settings) -> AssistantConfi
         diagram_tools,
         runtime_dir: Some(runtime_dir),
         demo_data: settings.demo_data,
+        default_version: settings.default_version.clone(),
     }
 }
 

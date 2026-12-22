@@ -135,6 +135,7 @@ mod tests {
             diagram_tools: None,
             runtime_dir: None,
             demo_data: false,
+            default_version: "19.0".into(),
         }
     }
 
@@ -279,6 +280,7 @@ mod tests {
         let s = session("claude", true);
         let settings = Settings {
             demo_data: true,
+            default_version: "19.0".into(),
             ..Settings::default()
         };
         let mut req = request(&s, "hi", None);

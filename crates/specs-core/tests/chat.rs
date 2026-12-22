@@ -82,6 +82,7 @@ fn env() -> Env {
         diagram_tools: Some("/app/specs-mcp".into()),
         runtime_dir: None,
         demo_data: true,
+        default_version: "19.0".into(),
     };
     Env {
         ws,

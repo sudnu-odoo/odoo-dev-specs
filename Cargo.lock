@@ -2863,6 +2863,7 @@ dependencies = [
  "anyhow",
  "dirs 5.0.1",
  "libc",
+ "odoo-runtime",
  "serde",
  "serde_json",
  "tempfile",

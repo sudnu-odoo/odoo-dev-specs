@@ -122,6 +122,7 @@ fn harness_with(with_claude: bool, antigravity: Option<PathBuf>) -> Harness {
         diagram_tools: None,
         runtime_dir: None,
         demo_data: true,
+        default_version: "19.0".into(),
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("OdooSpecs");

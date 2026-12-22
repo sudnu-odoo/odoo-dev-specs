@@ -26,6 +26,8 @@ pub struct AssistantConfig {
     pub runtime_dir: Option<PathBuf>,
     /// Load Odoo demo data into screenshot databases (realistic records).
     pub demo_data: bool,
+    /// Odoo version of a project database made for a chat with no version of its own.
+    pub default_version: String,
 }
 
 /// Everything needed to run one turn of a session. Each adapter documents the

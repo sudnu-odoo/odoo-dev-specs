@@ -13,6 +13,7 @@ pub mod guides;
 pub mod locate;
 pub mod models;
 pub mod project_context;
+pub mod project_databases;
 pub mod providers;
 pub mod runner;
 pub mod search;

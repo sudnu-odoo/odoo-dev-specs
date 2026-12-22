@@ -23,6 +23,7 @@ fn real_claude() -> AssistantConfig {
         diagram_tools: None,
         runtime_dir: None,
         demo_data: true,
+        default_version: "19.0".into(),
     }
 }
 

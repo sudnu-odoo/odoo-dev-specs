@@ -91,7 +91,7 @@ fn project_for(
             })?,
         };
         pc::link_database(workspace, &project, &db.name)?;
-        pc::install(workspace, &project, runtime)?;
+        specs_core::project_databases::install_on_all(workspace, &project, runtime)?;
         println!("database {} ready with the project's modules", db.name);
     }
     Ok(project)
@@ -162,6 +162,7 @@ async fn main() -> Result<()> {
                 diagram_tools: Some(mcp.clone()),
                 runtime_dir: Some(runtime_root.clone()),
                 demo_data: true,
+                default_version: "19.0".into(),
             };
             let started = Instant::now();
             let (mut input, mut output, mut turns, mut failed) = (0u64, 0u64, 0, None);
