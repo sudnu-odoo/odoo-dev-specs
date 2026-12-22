@@ -11,8 +11,7 @@ use odoo_runtime::runtime::{NewDatabase, Runtime};
 use odoo_runtime::testing::{calls, fake_tools};
 use specs_core::project_context;
 use specs_core::project_databases::{
-    self, CantInstallReason, Customization, DatabaseDefaults, ModuleState, NewProjectDatabase,
-    VersionGuess,
+    self, CantInstallReason, Customization, ModuleState, NewProjectDatabase, VersionGuess,
 };
 use specs_core::providers::Provider;
 use specs_core::workspace::Workspace;
@@ -64,22 +63,33 @@ impl Env {
             .id
     }
 
-    /// What the AI's Odoo action does first: get the chat's database ready.
+    /// What the AI's Odoo action does first: get the chat's database ready. When
+    /// the project has none yet, the person picks 19.0 and the app makes it.
     fn prepare(&self, chat: &str) -> String {
         self.prepare_with_progress(chat).0
     }
 
     fn prepare_with_progress(&self, chat: &str) -> (String, Vec<String>) {
         let mut lines = Vec::new();
-        let db = project_databases::database_for_odoo(
-            &self.ws,
-            chat,
-            &self.runtime,
-            &defaults(),
-            &mut |p| lines.push(p.to_string()),
-        )
-        .unwrap()
-        .expect("a project chat gets a project database");
+        let mut progress = |p: project_databases::Preparing| lines.push(p.to_string());
+        let found =
+            project_databases::database_for_odoo(&self.ws, chat, &self.runtime, &mut progress);
+        let db = match found {
+            Err(e) if e.is::<project_databases::NoDatabaseYet>() => {
+                project_databases::create_session_database(
+                    &self.ws,
+                    chat,
+                    &self.runtime,
+                    "19.0",
+                    false,
+                    &mut progress,
+                )
+                .unwrap()
+            }
+            found => found
+                .unwrap()
+                .expect("a project chat gets a project database"),
+        };
         (db, lines)
     }
 
@@ -104,13 +114,6 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         let _ = self.runtime.stop_all();
-    }
-}
-
-fn defaults() -> DatabaseDefaults {
-    DatabaseDefaults {
-        version: "19.0".into(),
-        demo_data: false,
     }
 }
 
@@ -444,16 +447,40 @@ fn a_loose_chat_without_customizations_gets_no_database_from_here() {
         .unwrap()
         .id;
 
-    let db = project_databases::database_for_odoo(
+    let db =
+        project_databases::database_for_odoo(&env.ws, &chat, &env.runtime, &mut |_| {}).unwrap();
+
+    assert_eq!(db, None);
+}
+
+#[test]
+fn the_ai_makes_no_database_and_waits_for_the_person_to_pick_a_version() {
+    let env = Env::new();
+    env.client_module("acme_sale");
+    let chat = env.chat();
+
+    let found = project_databases::database_for_odoo(&env.ws, &chat, &env.runtime, &mut |_| {});
+
+    assert!(found.unwrap_err().is::<project_databases::NoDatabaseYet>());
+    assert!(env.runtime.databases().unwrap().is_empty());
+
+    let db = project_databases::create_session_database(
         &env.ws,
         &chat,
         &env.runtime,
-        &defaults(),
+        "18.0",
+        false,
         &mut |_| {},
     )
     .unwrap();
-
-    assert_eq!(db, None);
+    let meta = env.ws.session(&chat).unwrap();
+    assert_eq!(meta.database.as_deref(), Some(db.as_str()));
+    assert_eq!(
+        meta.version.as_deref(),
+        Some("18.0"),
+        "the session takes the database's version"
+    );
+    assert!(env.last_install_on(&db).contains("acme_sale"));
 }
 
 #[test]
@@ -467,7 +494,7 @@ fn the_chat_shows_what_odoo_waits_for() {
     assert_eq!(
         lines,
         [
-            "Creating database…",
+            "Creating database 19.0 named Acme client setup…",
             "Installing client modules… 1 of 2",
             "Installing client modules… 2 of 2",
         ]
@@ -595,11 +622,10 @@ fn a_loose_chat_installs_its_databases_new_client_modules_before_odoo() {
     env.ws.set_database(&chat, Some(&db)).unwrap();
 
     let mut lines = Vec::new();
-    let used =
-        project_databases::database_for_odoo(&env.ws, &chat, &env.runtime, &defaults(), &mut |p| {
-            lines.push(p.to_string())
-        })
-        .unwrap();
+    let used = project_databases::database_for_odoo(&env.ws, &chat, &env.runtime, &mut |p| {
+        lines.push(p.to_string())
+    })
+    .unwrap();
 
     assert_eq!(used, Some(db.clone()));
     assert!(env.installed_on(&db, "acme_sale"));

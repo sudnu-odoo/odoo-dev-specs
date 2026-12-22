@@ -430,3 +430,32 @@ describe("ChatPanel model picker and usage", () => {
     expect(screen.queryByRole("button", { name: "Open spec" })).not.toBeInTheDocument();
   });
 });
+
+describe("ChatPanel bottom bar", () => {
+  it("completes a /version token from the versions on this computer", async () => {
+    const props = setup({ versions: ["19.0", "saas-19.3"] });
+    await userEvent.type(input(), "Compare /version-saas-19");
+    const options = screen.getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual([
+      expect.stringContaining("/version-saas-19.0"),
+      expect.stringContaining("/version-saas-19.3"),
+    ]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(input()).toHaveValue("Compare /version-saas-19.3 ");
+    await userEvent.keyboard("{Enter}");
+    expect(props.onSend).toHaveBeenCalledWith("Compare /version-saas-19.3");
+  });
+
+  it("compacts the conversation from the context circle", async () => {
+    const props = setup({ onCompact: vi.fn(), usage: { inputTokens: 150_000, outputTokens: 0 } });
+    await userEvent.click(screen.getByRole("button", { name: /Context 75% full/ }));
+    expect(props.onCompact).toHaveBeenCalled();
+  });
+
+  it("changes what the AI may do on the database", async () => {
+    const props = setup({ access: "auto", onAccessChange: vi.fn() });
+    await userEvent.click(screen.getByRole("button", { name: "Permissions: Auto" }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Read only" }));
+    expect(props.onAccessChange).toHaveBeenCalledWith("readOnly");
+  });
+});

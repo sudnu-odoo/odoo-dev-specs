@@ -13,7 +13,10 @@ use crate::events::ChatEvent;
 use crate::providers::Provider;
 use crate::runner::{run_turn, CliTurn};
 use crate::transcript::{TranscriptEntry, TurnRecorder};
-use crate::workspace::{Hosting, SessionMeta, Workspace};
+use crate::workspace::{Access, Hosting, SessionMeta, Workspace};
+
+/// Shortens the conversation so far, keeping a summary (Claude's own command).
+pub const COMPACT: &str = "/compact";
 
 /// The message as the AI gets it: one line on the client's hosting and Odoo
 /// version, the project's context (instructions, files, the client's
@@ -24,6 +27,7 @@ pub struct Prompt<'a> {
     pub hosting: Option<Hosting>,
     pub version: Option<&'a str>,
     pub project: Option<&'a str>,
+    pub access: Access,
     pub text: &'a str,
 }
 
@@ -42,11 +46,78 @@ impl Prompt<'_> {
                 "[Hosting: not chosen yet{odoo}. Ask whether the client is on Odoo Online or Odoo.sh before the feasibility check.]"
             ),
         };
+        let access = match self.access {
+            Access::AskFirst => {
+                "[Database access: Ask first. Install the apps you need, but describe any record \
+you would make or change and ask before doing it.]"
+            }
+            Access::Auto => {
+                "[Database access: Auto. You may make sample records for screens; ask before \
+deleting anything or other destructive changes.]"
+            }
+            Access::ReadOnly => {
+                "[Database access: Read only. Never set up or change a database: read screens \
+and source only.]"
+            }
+        };
+        let mut head = format!("{hosting}\n{access}");
+        if let Some(compare) = compare_line(self.text) {
+            head.push('\n');
+            head.push_str(&compare);
+        }
         match self.project {
-            Some(context) => format!("{hosting}\n{context}\n\n{}", self.text),
-            None => format!("{hosting}\n\n{}", self.text),
+            Some(context) => format!("{head}\n{context}\n\n{}", self.text),
+            None => format!("{head}\n\n{}", self.text),
         }
     }
+}
+
+/// The Odoo versions a message names with `/version-sh-19.0` or
+/// `/version-saas-19.3` tokens, as (branch, hosting) in order, once each.
+pub fn mentioned_versions(text: &str) -> Vec<(String, Hosting)> {
+    let mut found: Vec<(String, Hosting)> = Vec::new();
+    for word in text.split_whitespace() {
+        let word = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
+        let Some(rest) = word.strip_prefix("/version-") else {
+            continue;
+        };
+        let (hosting, number) = if let Some(n) = rest.strip_prefix("sh-") {
+            (Hosting::Sh, n)
+        } else if let Some(n) = rest.strip_prefix("saas-") {
+            (Hosting::Online, n)
+        } else {
+            continue;
+        };
+        let branch = match hosting {
+            Hosting::Online if !number.ends_with(".0") => format!("saas-{number}"),
+            _ => number.to_string(),
+        };
+        if branch.parse::<odoo_runtime::version::OdooVersion>().is_ok()
+            && !found.iter().any(|(b, h)| *b == branch && *h == hosting)
+        {
+            found.push((branch, hosting));
+        }
+    }
+    found
+}
+
+fn compare_line(text: &str) -> Option<String> {
+    let versions = mentioned_versions(text);
+    if versions.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = versions
+        .iter()
+        .map(|(branch, hosting)| match hosting {
+            Hosting::Sh => format!("{branch} (Odoo.sh)"),
+            Hosting::Online => format!("{branch} (Odoo Online)"),
+        })
+        .collect();
+    Some(format!(
+        "[Compare the Odoo source of {}: pass each as `version` to odoo_model and \
+odoo_where_used. No database is needed for this.]",
+        named.join(" and ")
+    ))
 }
 
 /// Send `text` in a session and stream the reply to `on_event`.
@@ -174,13 +245,19 @@ fn build_invocation(
     assistant: &AssistantConfig,
 ) -> Result<Invocation> {
     let meta = &context.meta;
-    let prompt = Prompt {
-        hosting: meta.hosting,
-        version: meta.version.as_deref(),
-        project: context.project_prompt.as_deref(),
-        text,
-    }
-    .render();
+    // The CLI's own command to shorten the conversation goes as typed.
+    let prompt = if text.trim() == COMPACT {
+        COMPACT.to_string()
+    } else {
+        Prompt {
+            hosting: meta.hosting,
+            version: meta.version.as_deref(),
+            project: context.project_prompt.as_deref(),
+            access: meta.access,
+            text,
+        }
+        .render()
+    };
     let mut read_dirs = assistant.read_dirs.clone();
     let mut write_files = vec![];
     // Access to the project's folder and memory goes with its context, never

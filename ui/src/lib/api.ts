@@ -1,5 +1,6 @@
 // Typed IPC boundary; command handlers live in src-tauri/src/commands/.
 // Components never call `invoke` directly.
+import type { Access } from "./bindings/Access";
 import type { Attachment } from "./bindings/Attachment";
 import type { ContextFile } from "./bindings/ContextFile";
 import type { ContextModule } from "./bindings/ContextModule";
@@ -158,6 +159,15 @@ export const api = {
     invoke<void>("set_session_database", { sessionId: ref.sessionId, database }),
   /** What the chat's Odoo action waits for ("Creating database…"), or null. */
   odooProgress: (sessionId: string) => invoke<string | null>("odoo_progress", { sessionId }),
+  /** What the AI may do on the session's database. */
+  setSessionAccess: (sessionId: string, access: Access) =>
+    invoke<void>("set_session_access", { sessionId, access }),
+  /** The version the AI asked for when it needed Odoo and the session had no database. */
+  sessionWaitsForDatabase: (sessionId: string) =>
+    invoke<string | null>("session_waits_for_database", { sessionId }),
+  /** Make the session's database in the picked version; returns its name. */
+  createSessionDatabase: (sessionId: string, version: string) =>
+    invoke<string>("create_session_database", { sessionId, version }),
   /** A newer version on GitHub, or null (always null in development builds). */
   checkUpdate: () => invoke<AppRelease | null>("check_update"),
   /** Install it with the password window; the app restarts when done. */

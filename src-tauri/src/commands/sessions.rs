@@ -1,8 +1,9 @@
-use super::{with_workspace, AppState, CmdResult};
+use super::{blocking, user_error, with_workspace, AppState, CmdResult};
 use serde::Serialize;
+use specs_core::project_databases;
 use specs_core::providers::Provider;
 use specs_core::transcript::TranscriptEntry;
-use specs_core::workspace::{Hosting, SessionMeta};
+use specs_core::workspace::{Access, Hosting, SessionMeta};
 use tauri::State;
 
 use super::running::Reservation;
@@ -203,4 +204,74 @@ pub async fn odoo_progress(
         Ok(std::fs::read_to_string(file).ok())
     })
     .await
+}
+
+/// Choose what the AI may do on the session's database.
+#[tauri::command]
+pub async fn set_session_access(
+    state: State<'_, AppState>,
+    session_id: String,
+    access: Access,
+) -> CmdResult<()> {
+    with_workspace(&state, move |workspace| {
+        workspace.set_access(&session_id, access).map(|_| ())
+    })
+    .await
+}
+
+/// The version the AI asked for when it needed Odoo and the session had no
+/// database: the app then asks the person to pick one.
+#[tauri::command]
+pub async fn session_waits_for_database(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> CmdResult<Option<String>> {
+    with_workspace(&state, move |workspace| {
+        let file = workspace
+            .session_dir(&session_id)?
+            .join(project_databases::NEEDS_DATABASE_FILE);
+        Ok(std::fs::read_to_string(file).ok())
+    })
+    .await
+}
+
+/// Make the session's database in the version the person picked (can take
+/// minutes); progress goes where [`odoo_progress`] reads it.
+#[tauri::command]
+pub async fn create_session_database(
+    state: State<'_, AppState>,
+    session_id: String,
+    version: String,
+) -> CmdResult<String> {
+    let _reservation = reserve(
+        &state,
+        &session_id,
+        "Wait for the assistant to finish before creating the database.",
+    )?;
+    let (ws, odoo, demo_data) = (
+        state.workspace.clone(),
+        state.odoo.clone(),
+        state.settings.load().demo_data,
+    );
+    blocking(move || {
+        let dir = ws.session_dir(&session_id)?;
+        let progress_file = dir.join(project_databases::PROGRESS_FILE);
+        let made = project_databases::create_session_database(
+            &ws,
+            &session_id,
+            &odoo,
+            &version,
+            demo_data,
+            &mut |p| {
+                let _ = std::fs::write(&progress_file, p.to_string());
+            },
+        );
+        let _ = std::fs::remove_file(&progress_file);
+        if made.is_ok() {
+            let _ = std::fs::remove_file(dir.join(project_databases::NEEDS_DATABASE_FILE));
+        }
+        made
+    })
+    .await?
+    .map_err(user_error)
 }

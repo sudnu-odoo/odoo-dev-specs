@@ -1,3 +1,4 @@
+import type { Access } from "../lib/bindings/Access";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { emptyChat } from "../chat/chatState";
 import { emptySessionChats, sessionChatsReducer } from "../chat/sessionChats";
@@ -329,6 +330,19 @@ export function useSpecsApp() {
     [refresh, selected],
   );
 
+  const setSessionAccess = useCallback(
+    async (access: Access) => {
+      if (!selected) return;
+      try {
+        await api.setSessionAccess(selected.sessionId, access);
+        await refresh();
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [refresh, selected],
+  );
+
   /** Where the client's Odoo runs and its version, saved together. */
   const setSessionTarget = useCallback(
     async (hosting: Hosting, version: string) => {
@@ -400,6 +414,8 @@ export function useSpecsApp() {
     login,
     setSessionDatabase,
     setSessionTarget,
+    setSessionAccess,
+    refresh,
     sessionProvider,
   };
 }

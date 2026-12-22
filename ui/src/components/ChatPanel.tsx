@@ -6,6 +6,10 @@ import Markdown from "./Markdown";
 import ModelMenu from "./ModelMenu";
 import ToolSteps from "./ToolSteps";
 import UsageMeter from "./UsageMeter";
+import ContextCircle from "./ContextCircle";
+import PermissionMenu from "./PermissionMenu";
+import type { Access } from "../lib/bindings/Access";
+import { tokenAt, versionTokens } from "../lib/versionTokens";
 
 export interface ChatPanelProps {
   items: ChatItem[];
@@ -28,8 +32,17 @@ export interface ChatPanelProps {
   plan?: PlanUsage;
   /** Claude's plan limits apply: false for Antigravity, which reports none. */
   showUsage?: boolean;
-  /** More chips for the composer bar, after the model (e.g. the session's database). */
+  /** Chips under the composer: the session's database and hosting. */
   composerExtras?: ReactNode;
+  /** What the AI may do on the session's database. */
+  access?: Access;
+  onAccessChange?: (access: Access) => void;
+  /** Shorten the conversation to a summary. */
+  onCompact?: () => void;
+  /** Versions on this computer, offered as "/version-…" tokens in the message. */
+  versions?: string[];
+  /** A question for the person above the composer (e.g. which Odoo version). */
+  question?: ReactNode;
   /** Pick and prepare a file to attach; null when the person cancels. */
   onAttach?: () => Promise<Attachment | null>;
   notice?: string;
@@ -56,6 +69,11 @@ export default function ChatPanel({
   usage = NO_USAGE,
   plan,
   composerExtras,
+  access,
+  onAccessChange,
+  onCompact,
+  versions = [],
+  question,
   showUsage = true,
   onAttach,
   onOpenSpec,
@@ -102,7 +120,28 @@ export default function ChatPanel({
     }
   }
 
+  // "/ver" at the end of the message: offer the matching version tokens.
+  const typed = tokenAt(draft);
+  const suggestions = typed ? versionTokens(versions).filter((t) => t.startsWith(typed) && t !== typed) : [];
+  const [pickedSuggestion, setPickedSuggestion] = useState(0);
+  const suggestion = suggestions[Math.min(pickedSuggestion, suggestions.length - 1)];
+  function complete(token: string) {
+    setDraft(draft.slice(0, draft.length - (typed?.length ?? 0)) + token + " ");
+    setPickedSuggestion(0);
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (suggestions.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : suggestions.length - 1;
+      setPickedSuggestion((i) => (i + step) % suggestions.length);
+      return;
+    }
+    if (suggestion && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) {
+      e.preventDefault();
+      complete(suggestion);
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       send();
@@ -149,7 +188,27 @@ export default function ChatPanel({
           <span className="spinner spinner-small" aria-hidden="true" /> {notice}
         </div>
       )}
+      {question}
       <form className="composer" onSubmit={send}>
+        {suggestions.length > 0 && (
+          <div className="token-suggestions" role="listbox" aria-label="Odoo versions to compare">
+            {suggestions.map((t) => (
+              <div
+                key={t}
+                role="option"
+                aria-selected={t === suggestion}
+                className="token-suggestion"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  complete(t);
+                }}
+              >
+                <code>{t}</code>
+                <small>compare with this version's source</small>
+              </div>
+            ))}
+          </div>
+        )}
         {attached.length > 0 && (
           <div className="attachments" role="group" aria-label="Attached">
             {attached.map((a) => (
@@ -182,7 +241,10 @@ export default function ChatPanel({
           rows={2}
           value={draft}
           disabled={!hasSession}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setPickedSuggestion(0);
+          }}
           onKeyDown={onKeyDown}
         />
         <div className="composer-bar">
@@ -202,16 +264,21 @@ export default function ChatPanel({
                 ) : (
                   <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
                     <path
-                      d="M10.5 4.5 5.4 9.6a1.4 1.4 0 0 0 2 2l5.3-5.3a2.8 2.8 0 0 0-4-4L3.4 7.6a4.2 4.2 0 0 0 6 6l4.1-4.1"
+                      d="M8 3v10M3 8h10"
                       fill="none"
                       stroke="currentColor"
-                      strokeWidth="1.3"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
                     />
                   </svg>
                 )}
               </button>
             )}
+            {access && onAccessChange && hasSession && (
+              <PermissionMenu access={access} disabled={running} onChange={onAccessChange} />
+            )}
+          </div>
+          <div className="composer-chips composer-chips-end">
             {models.length > 0 && (
               <ModelMenu
                 models={models}
@@ -224,7 +291,13 @@ export default function ChatPanel({
                 sessionProvider={sessionProvider}
               />
             )}
-            {hasSession && composerExtras}
+            {onCompact && hasSession && (
+              <ContextCircle
+                usage={usage}
+                disabled={running || usage.inputTokens === 0}
+                onCompact={onCompact}
+              />
+            )}
           </div>
           {running ? (
             <button
@@ -259,7 +332,10 @@ export default function ChatPanel({
           )}
         </div>
       </form>
-      <div className="composer-footer">{showUsage && <UsageMeter plan={plan} usage={usage} />}</div>
+      <div className="composer-footer">
+        <div className="composer-footer-chips">{hasSession && composerExtras}</div>
+        {showUsage && <UsageMeter plan={plan} usage={usage} />}
+      </div>
     </section>
   );
 }

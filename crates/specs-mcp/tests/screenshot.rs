@@ -111,6 +111,9 @@ async fn takes_a_screenshot_of_a_fresh_local_odoo_into_the_session() {
         r#"{"type":"excalidraw","elements":[],"files":{}}"#,
     )
     .unwrap();
+    // The person picked the version; the app made the database.
+    odoo_runtime::runtime::set_session_database(&session, Some("specs_19_0_sale_management_demo"))
+        .unwrap();
     let server = DiagramServer::new(&session).with_runtime(runtime.clone());
 
     let (server_io, client_io) = tokio::io::duplex(1 << 16);
@@ -140,11 +143,6 @@ async fn takes_a_screenshot_of_a_fresh_local_odoo_into_the_session() {
     runtime.stop_all().unwrap();
 
     assert_ne!(result.is_error, Some(true), "{answer}");
-    // In Auto, the session keeps the database its first screenshots used.
-    assert_eq!(
-        odoo_runtime::runtime::session_database(&session).as_deref(),
-        Some("specs_19_0_sale_management_demo")
-    );
     assert!(answer.contains("screenshots/sales_orders.png"), "{answer}");
     assert!(
         answer.contains("screenshots/quotation_form.png"),
@@ -290,8 +288,12 @@ async fn a_session_with_a_chosen_database_takes_its_screenshots_there() {
     assert!(session.join("screenshots/quotation_form.png").exists());
 }
 
-#[tokio::test]
-async fn without_a_database_the_sessions_version_decides() {
+/// Call `odoo_screenshots` on a session folder holding `session_json`; the answer
+/// and whether it was refused.
+async fn screenshots_in(
+    session_json: &str,
+    pages: serde_json::Value,
+) -> (String, bool, std::path::PathBuf, tempfile::TempDir) {
     let work = tempfile::tempdir().unwrap();
     let site = work.path().join("site");
     fake_odoo_site(&site);
@@ -303,15 +305,13 @@ async fn without_a_database_the_sessions_version_decides() {
         r#"{"type":"excalidraw","elements":[],"files":{}}"#,
     )
     .unwrap();
-    // The user chose 19.0 for this client; the AI asks for 18.0.
-    fs::write(session.join("session.json"), r#"{"version": "19.0"}"#).unwrap();
+    fs::write(session.join("session.json"), session_json).unwrap();
+    let before = runtime.databases().unwrap_or_default();
     let server = DiagramServer::new(&session).with_runtime(runtime.clone());
     let (server_io, client_io) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move { server.serve(server_io).await.unwrap().waiting().await });
     let client = Client.serve(client_io).await.unwrap();
-    let args = json!({"version": "18.0", "modules": ["sale_management"], "pages": [
-        {"page": "/odoo/sales/3", "name": "quotation_form"}
-    ]});
+    let args = json!({"version": "18.0", "modules": ["sale_management"], "pages": pages});
     let result = tokio::time::timeout(
         Duration::from_secs(120),
         client.call_tool(
@@ -328,7 +328,42 @@ async fn without_a_database_the_sessions_version_decides() {
         .filter_map(|c| c.as_text())
         .map(|t| t.text.clone())
         .collect();
+    assert_eq!(
+        runtime.databases().unwrap_or_default(),
+        before,
+        "no database is made"
+    );
     runtime.stop_all().unwrap();
-    assert_ne!(result.is_error, Some(true), "{answer}");
-    assert!(answer.contains("Odoo 19.0"), "{answer}");
+    (answer, result.is_error == Some(true), session, work)
+}
+
+#[tokio::test]
+async fn without_a_database_the_app_asks_the_person_for_a_version() {
+    let (answer, refused, session, _work) = screenshots_in(
+        r#"{"version": "19.0"}"#,
+        json!([{"page": "/odoo/sales/3", "name": "quotation_form"}]),
+    )
+    .await;
+    assert!(refused, "{answer}");
+    assert!(answer.contains("pick a version"), "{answer}");
+    assert_eq!(
+        fs::read_to_string(session.join(specs_core::project_databases::NEEDS_DATABASE_FILE))
+            .unwrap(),
+        "19.0",
+        "the app learns the version to suggest"
+    );
+}
+
+#[tokio::test]
+async fn a_read_only_session_never_gets_a_database() {
+    let (answer, refused, session, _work) = screenshots_in(
+        r#"{"access": "readOnly"}"#,
+        json!([{"page": "/odoo/sales/3", "name": "quotation_form"}]),
+    )
+    .await;
+    assert!(refused, "{answer}");
+    assert!(answer.contains("read only"), "{answer}");
+    assert!(!session
+        .join(specs_core::project_databases::NEEDS_DATABASE_FILE)
+        .exists());
 }

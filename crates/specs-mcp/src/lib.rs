@@ -20,12 +20,14 @@ use std::sync::Arc;
 use anyhow::{bail, ensure, Context, Result};
 use browser::{Element, Shot, Viewport};
 use excalidraw::{Color, Placement, Scene, Target};
-use odoo_runtime::runtime::{session_database, set_session_database, Runtime};
+use odoo_runtime::runtime::{session_database, Runtime};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{tool, tool_handler, tool_router, ServerHandler};
 use schemars::JsonSchema;
 use serde::Deserialize;
+use specs_core::project_databases::{NoDatabaseYet, NEEDS_DATABASE_FILE};
+use specs_core::workspace::Access;
 
 pub const SCENE_FILE: &str = "spec.excalidraw";
 
@@ -576,8 +578,9 @@ impl DiagramServer {
     }
 
     /// The session's Odoo, started if needed: its database (the one the user chose,
-    /// else one of the version, made when there is none), the version it runs and
-    /// whether the user chose it.
+    /// else the project's), the version it runs and whether the user chose it. No
+    /// database is made here: without one, the app is told to ask the user for a
+    /// version. Read only sessions use their database as it is.
     async fn odoo(
         &self,
         version: &str,
@@ -589,34 +592,57 @@ impl DiagramServer {
             .context("Odoo screenshots are not available: the local Odoo runtime is not set up.")?;
         // The version the user chose for the session wins over the one the AI asked for.
         let asked = session_version(&self.session_dir).unwrap_or_else(|| version.to_string());
-        let (modules, demo_data) = (modules.to_vec(), self.demo_data);
+        let modules = modules.to_vec();
         let session_dir = self.session_dir.clone();
         let (running, version, chosen) = tokio::task::spawn_blocking(move || {
-            let chosen = match project_database(&session_dir, &runtime, &asked, demo_data)? {
-                Some(name) => Some(name),
-                None => session_database(&session_dir)
-                    .filter(|name| runtime.databases().is_ok_and(|all| all.contains(name))),
+            let access = Access::of_session(&session_dir);
+            let existing = |name: &String| runtime.databases().is_ok_and(|all| all.contains(name));
+            let chosen = match access {
+                Access::ReadOnly => session_database(&session_dir).filter(existing),
+                Access::AskFirst | Access::Auto => {
+                    match project_database(&session_dir, &runtime)? {
+                        Some(name) => Some(name),
+                        None => session_database(&session_dir).filter(existing),
+                    }
+                }
             };
-            let (database, version) = match &chosen {
-                Some(name) => {
-                    let info = runtime.database_info(name)?;
-                    runtime.install_missing(name, &modules)?;
-                    let version = if info.version.is_empty() {
-                        asked
-                    } else {
-                        info.version
-                    };
-                    (name.clone(), version)
+            let Some(database) = chosen else {
+                if access == Access::ReadOnly {
+                    bail!(
+                        "This session is read only and has no database to look at. Answer from \
+the source (odoo_model, odoo_where_used), or ask the user to allow changes."
+                    );
                 }
-                None => {
-                    let name = runtime.database_for_version(&asked, &modules, demo_data)?;
-                    set_session_database(&session_dir, Some(&name))?;
-                    (name, asked)
-                }
+                let _ = fs::write(session_dir.join(NEEDS_DATABASE_FILE), &asked);
+                return Err(NoDatabaseYet.into());
+            };
+            let info = runtime.database_info(&database)?;
+            if access == Access::ReadOnly {
+                let missing: Vec<&String> = modules
+                    .iter()
+                    .filter(|m| !info.modules.contains(m))
+                    .collect();
+                ensure!(
+                    missing.is_empty(),
+                    "This session is read only: {} not installed and will not be. Use the \
+installed apps, or ask the user to allow changes.",
+                    missing
+                        .iter()
+                        .map(|m| m.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            } else {
+                runtime.install_missing(&database, &modules)?;
+            }
+            let version = if info.version.is_empty() {
+                asked
+            } else {
+                info.version
             };
             let _ = runtime.touch_database(&database);
             let running = runtime.ensure_running(&version, &database)?;
-            anyhow::Ok((running, version, chosen.is_some()))
+            anyhow::Ok((running, version, true))
         })
         .await
         .context("starting Odoo")??;
@@ -633,6 +659,27 @@ impl DiagramServer {
         prepare: Option<&browser::Prepare>,
     ) -> Result<Shooting> {
         ensure!(!pages.is_empty(), "Give at least one page.");
+        // A prototype, a record copy put in a state, or a clicked button changes
+        // records; a pop-up drawn over the page does not.
+        let changes_records = prepare.is_some()
+            || pages.iter().any(|p| {
+                p.scenario
+                    .as_ref()
+                    .is_some_and(|s| s.setup.is_some() || s.click.is_some())
+            });
+        match Access::of_session(&self.session_dir) {
+            _ if !changes_records => {}
+            Access::Auto => {}
+            Access::AskFirst => bail!(
+                "This session asks first: screens with a prototype or records in a given state \
+change the database. Describe what you would change and ask the user to switch to Auto, \
+or take the screens as they are."
+            ),
+            Access::ReadOnly => bail!(
+                "This session is read only: no prototype or records in a given state. Take the \
+screens as they are."
+            ),
+        }
         let mut files: Vec<String> = Vec::new();
         for page in pages {
             let stem = file_stem(&page.name)?;
@@ -1059,12 +1106,7 @@ impl ServerHandler for DiagramServer {}
 /// In a project chat, the project's database for it, made and set up when
 /// needed; `None` outside projects. A chat folder sits at
 /// `<workspace>/<project folder>/<chat id>`.
-fn project_database(
-    session_dir: &std::path::Path,
-    runtime: &Runtime,
-    version: &str,
-    demo_data: bool,
-) -> Result<Option<String>> {
+fn project_database(session_dir: &std::path::Path, runtime: &Runtime) -> Result<Option<String>> {
     let (Some(chat), Some(root)) = (
         session_dir.file_name().and_then(|n| n.to_str()),
         session_dir.parent().and_then(std::path::Path::parent),
@@ -1075,15 +1117,13 @@ fn project_database(
     if ws.project_of(chat).is_err() {
         return Ok(None);
     }
-    let defaults = specs_core::project_databases::DatabaseDefaults {
-        version: version.to_string(),
-        demo_data,
-    };
     let progress_file = session_dir.join(specs_core::project_databases::PROGRESS_FILE);
-    let found =
-        specs_core::project_databases::database_for_odoo(&ws, chat, runtime, &defaults, &mut |p| {
-            let _ = std::fs::write(&progress_file, p.to_string());
-        });
+    let found = specs_core::project_databases::database_for_odoo(&ws, chat, runtime, &mut |p| {
+        let _ = std::fs::write(&progress_file, p.to_string());
+    });
     let _ = std::fs::remove_file(&progress_file);
-    found
+    match found {
+        Err(e) if e.is::<NoDatabaseYet>() => Ok(None),
+        found => found,
+    }
 }

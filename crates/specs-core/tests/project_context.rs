@@ -182,6 +182,7 @@ fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
         version: Some("19.0"),
         project: Some("[Project context: X]"),
         text: "Draw it",
+        ..Default::default()
     };
     let out = prompt.render();
     assert!(out.starts_with("[Hosting: Odoo.sh, Odoo 19.0."), "{out}");

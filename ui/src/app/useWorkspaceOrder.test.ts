@@ -11,6 +11,7 @@ const session = (id: string, updated_at: number): SessionMeta => ({
   started: false,
   provider: "claude",
   conversation_id: null,
+  access: "auto" as const,
   database: null,
   hosting: null,
   version: null,

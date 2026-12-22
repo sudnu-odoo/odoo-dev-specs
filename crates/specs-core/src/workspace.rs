@@ -68,6 +68,36 @@ pub struct SessionMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pinned: Option<bool>,
+    /// What the AI may do on the session's Odoo database.
+    #[serde(default)]
+    pub access: Access,
+}
+
+/// What the AI may do on a session's database. The AI's Odoo tools read it from
+/// `session.json` on every call and refuse what it does not allow, whatever the
+/// AI says it was told.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Access {
+    /// Install the apps it needs, but change no records: it asks first.
+    AskFirst,
+    /// Install apps and make sample records for screens in a given state.
+    #[default]
+    Auto,
+    /// Read screens and source only; never set up or change a database.
+    ReadOnly,
+}
+
+impl Access {
+    /// Read the access of the session in `session_dir`; Auto when it is not set.
+    pub fn of_session(session_dir: &Path) -> Access {
+        fs::read_to_string(session_dir.join("session.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| serde_json::from_value(v["access"].clone()).ok())
+            .unwrap_or_default()
+    }
 }
 
 /// Where a client's Odoo runs. Stored in `session.json` as "online" or "sh".
@@ -319,6 +349,7 @@ impl Workspace {
             hosting: latest.as_ref().and_then(|m| m.hosting),
             version: latest.and_then(|m| m.version),
             pinned: None,
+            access: Access::default(),
         };
         let dir = project_dir.join(&meta.id);
         fs::create_dir_all(dir.join(SCREENSHOTS))?;
@@ -386,6 +417,10 @@ impl Workspace {
 
     pub fn set_hosting(&self, id: &str, hosting: Option<Hosting>) -> Result<SessionMeta> {
         self.update_meta(id, |m| m.hosting = hosting)
+    }
+
+    pub fn set_access(&self, id: &str, access: Access) -> Result<SessionMeta> {
+        self.update_meta(id, |m| m.access = access)
     }
 
     pub fn set_version(&self, id: &str, version: Option<&str>) -> Result<SessionMeta> {

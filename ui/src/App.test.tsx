@@ -51,6 +51,9 @@ vi.mock("./lib/api", () => ({
     databaseProjects: vi.fn(async () => ({ specs_db_sales: "Acme" })),
     setSessionDatabase: vi.fn(),
     odooProgress: vi.fn(async () => null),
+    sessionWaitsForDatabase: vi.fn(async () => null),
+    createSessionDatabase: vi.fn(async () => "specs_new"),
+    setSessionAccess: vi.fn(async () => {}),
     setupStatus: vi.fn(),
     onSetupProgress: vi.fn(),
     providerStatus: vi.fn(),
@@ -109,6 +112,7 @@ const meta = (id: string, title: string) => ({
   provider: "claude" as const,
   created_at: 0,
   conversation_id: null,
+  access: "auto" as const,
   database: null,
   hosting: null,
   version: null,
@@ -510,14 +514,14 @@ describe("App", () => {
 
   it("each session shows and changes the database its screenshots use", async () => {
     await openSession("Delivery window");
-    const chip = await screen.findByRole("button", { name: "Database: Automatic" });
+    const chip = await screen.findByRole("button", { name: "Database: No database" });
     await userEvent.click(chip);
     await userEvent.click(screen.getByRole("menuitemradio", { name: "Sales demo" }));
     expect(mocked.setSessionDatabase).toHaveBeenCalledWith(
       { project: "Acme", sessionId: "s1" },
       "specs_db_sales",
     );
-    expect(await screen.findByRole("button", { name: "Database: Sales demo" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Database: Sales demo · / })).toBeInTheDocument();
   });
 
   it("a fresh computer opens the setup, which installs the tools and uses the Odoo it finds", async () => {
@@ -576,7 +580,7 @@ describe("App", () => {
       running: false,
     });
     await openSession("Delivery window");
-    await userEvent.click(await screen.findByRole("button", { name: "Database: Automatic" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Database: No database" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "New database…" }));
     const dialog = await screen.findByRole("dialog", { name: "New database" });
     await within(dialog).findByDisplayValue("db-19-4");
@@ -593,7 +597,7 @@ describe("App", () => {
     let finish: (db: unknown) => void = () => {};
     mocked.createDatabase.mockImplementation(() => new Promise((resolve) => (finish = resolve)) as never);
     await openSession("Delivery window");
-    await userEvent.click(await screen.findByRole("button", { name: "Database: Automatic" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Database: No database" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "New database…" }));
     const dialog = await screen.findByRole("dialog", { name: "New database" });
     await within(dialog).findByDisplayValue("db-19-4");
@@ -645,6 +649,36 @@ describe("App", () => {
     await userEvent.click(screen.getByRole("menuitemradio", { name: "Odoo Online" }));
     expect(mocked.setSessionHosting).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" }, "online");
     expect(mocked.setSessionVersion).toHaveBeenCalledWith({ project: "Acme", sessionId: "s1" }, "saas-19.2");
+  });
+
+  it("asks which version when the AI needs Odoo, makes the database, then continues", async () => {
+    mocked.sessionWaitsForDatabase.mockResolvedValue("19.0");
+    mocked.odooVersions.mockResolvedValue({
+      downloaded: ["18.0", "19.0"].map((version) => ({
+        version,
+        community: { state: "ready" as const, linked: true },
+        enterprise: { state: "missing" as const },
+        updated: 0,
+        sizeBytes: 0,
+        communityPath: `/h/${version}/odoo`,
+        enterprisePath: null,
+        pythonReady: true,
+      })),
+      downloadsFolder: "/home/me/odoo-versions",
+    });
+    await openSession("Delivery window");
+    const question = await screen.findByRole("group", { name: "Odoo version for the database" });
+    mocked.sessionWaitsForDatabase.mockResolvedValue(null);
+    await userEvent.click(within(question).getByRole("button", { name: "19.0" }));
+    expect(mocked.createSessionDatabase).toHaveBeenCalledWith("s1", "19.0");
+    await waitFor(() =>
+      expect(mocked.sendMessage).toHaveBeenCalledWith(
+        { project: "Acme", sessionId: "s1" },
+        "The Odoo 19.0 database is ready. Continue.",
+        "sonnet",
+        null,
+      ),
+    );
   });
 
   it("attaches a report straight away, and sends it with the message", async () => {

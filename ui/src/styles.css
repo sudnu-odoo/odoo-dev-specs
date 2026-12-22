@@ -3861,3 +3861,259 @@ p {
 .artifacts .drawing-grid {
   margin: 0;
 }
+
+/* Session bottom bar: (+), permissions | model, context, send */
+.composer-chips.composer-chips-end {
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.composer-chips-end .menu-up {
+  left: auto;
+  right: 0;
+}
+.composer-footer {
+  justify-content: space-between;
+  gap: 8px;
+}
+.composer-footer-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.composer-footer-chips .model-chip {
+  background: transparent;
+  color: var(--muted);
+}
+.composer-footer-chips .model-chip:hover:not(:disabled) {
+  background: var(--active);
+  color: var(--text);
+}
+.db-chip-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.menu-danger {
+  color: var(--danger);
+}
+.menu-link.menu-danger[aria-disabled="true"] {
+  color: color-mix(in srgb, var(--danger) 45%, var(--muted));
+  cursor: not-allowed;
+}
+.context-circle {
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+}
+.context-circle[data-level="warm"] {
+  color: #b54708;
+}
+.context-circle[data-level="hot"] {
+  color: var(--danger);
+}
+
+/* Model picker: search, a column of services, their models, effort */
+.model-menu .menu.model-picker {
+  width: 400px;
+  padding: 0;
+  overflow: hidden;
+  max-height: none;
+}
+.model-picker-search {
+  width: calc(100% - 16px);
+  margin: 8px;
+}
+.model-picker-body {
+  display: flex;
+  border-top: 1px solid var(--border);
+  max-height: 320px;
+}
+.model-picker-services {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+.model-picker-services .menu-service-row {
+  flex-direction: column;
+  gap: 2px;
+}
+.model-service.menu-item {
+  flex-direction: column;
+  gap: 4px;
+  width: 72px;
+  padding: 8px 4px;
+  font-size: var(--fs-xs);
+  white-space: normal;
+  text-align: center;
+}
+.model-service[aria-checked="true"] {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.model-service .menu-note,
+.model-service .menu-lock-icon {
+  margin: 0;
+}
+.model-service-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.provider-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  color: #fff;
+  background: #6b7280;
+}
+.provider-badge[data-provider="claude"] {
+  background: #d97757;
+}
+.provider-badge[data-provider="antigravity"] {
+  background: #4285f4;
+}
+.model-picker-models {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  overflow-y: auto;
+}
+.model-picker-effort {
+  border-top: 1px solid var(--border);
+  padding: 4px 12px 12px;
+}
+.model-picker-effort-value {
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 500;
+}
+.effort-slider {
+  --at: 0;
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  margin: 8px 14px 0;
+}
+.effort-slider::before,
+.effort-slider::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  height: 2px;
+  border-radius: 2px;
+}
+.effort-slider::before {
+  right: 7px;
+  background: var(--border);
+}
+.effort-slider::after {
+  width: calc((100% - 14px) * var(--at));
+  background: var(--accent);
+}
+.effort-stop {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 16px;
+  cursor: pointer;
+  outline: none;
+}
+.effort-dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2px solid var(--border);
+}
+.effort-stop[aria-checked="true"] .effort-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.effort-stop:focus-visible .effort-dot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.effort-name {
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.effort-stop[aria-checked="true"] .effort-name {
+  color: var(--text);
+}
+
+/* "/version-…" suggestions above the message */
+.composer {
+  position: relative;
+}
+.token-suggestions {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 50;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.1);
+}
+.token-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+.token-suggestion[aria-selected="true"],
+.token-suggestion:hover {
+  background: var(--bg);
+}
+.token-suggestion small {
+  color: var(--muted);
+}
+
+/* The AI needs a database: which version */
+.version-question {
+  width: calc(100% - 32px);
+  max-width: 760px;
+  margin: 0 auto 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.version-question-text,
+.version-question-progress {
+  margin: 0 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.version-question-progress {
+  margin: 0;
+}
+.version-question-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.version-question-error {
+  margin: 8px 0 0;
+  color: var(--danger);
+}

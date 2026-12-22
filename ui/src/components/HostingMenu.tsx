@@ -21,6 +21,8 @@ export interface HostingMenuProps {
   /** The version list is still being fetched: say so rather than guess. */
   loading?: boolean;
   onChange: (hosting: Hosting, version: string) => void;
+  /** Only where the client's Odoo runs: the session's database gives its version. */
+  hostingOnly?: boolean;
 }
 
 /**
@@ -36,13 +38,16 @@ export default function HostingMenu({
   disabled,
   loading,
   onChange,
+  hostingOnly = false,
 }: HostingMenuProps) {
   const { open, setOpen, root } = usePopover();
 
   const all = newestFirst(here);
   const stable = all.filter((v) => !v.startsWith("saas-"));
   const current = HOSTINGS.find((h) => h.value === hosting);
-  const label = current ? `${current.title}${version ? ` · ${versionLabel(version)}` : ""}` : "Hosting?";
+  const label = current
+    ? `${current.title}${version && !hostingOnly ? ` · ${versionLabel(version)}` : ""}`
+    : "Hosting?";
 
   const versionFor = (h: Hosting): string => {
     if (h === "online")
@@ -86,23 +91,23 @@ export default function HostingMenu({
                 title={h.title}
                 detail={h.detail}
                 name={h.title}
-                onPick={() => pick(h.value, versionFor(h.value))}
+                onPick={() => pick(h.value, hostingOnly && version ? version : versionFor(h.value))}
               />
             ))}
           </div>
-          {hosting && loading && here.length === 0 && (
+          {!hostingOnly && hosting && loading && here.length === 0 && (
             <div role="status" className="menu-group menu-loading">
               <span className="spinner" aria-hidden="true" /> Loading versions…
             </div>
           )}
-          {hosting && !loading && versions.length === 0 && (
+          {!hostingOnly && hosting && !loading && versions.length === 0 && (
             <div role="status" className="menu-group menu-loading">
               {here.length === 0
                 ? "No Odoo source on this computer yet: add a version in Settings → Odoo versions."
                 : "No stable version on this computer: add one in Settings → Odoo versions."}
             </div>
           )}
-          {hosting && versions.length > 0 && (
+          {!hostingOnly && hosting && versions.length > 0 && (
             <div role="group" aria-label="Odoo version" className="menu-group">
               <div className="menu-head" aria-hidden="true">
                 Odoo version

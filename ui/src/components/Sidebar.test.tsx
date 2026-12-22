@@ -10,6 +10,7 @@ const session = (id: string, title: string) => ({
   provider: "claude" as const,
   created_at: 0,
   conversation_id: null,
+  access: "auto" as const,
   database: null,
   hosting: null,
   version: null,

@@ -4,6 +4,8 @@ import { useAppTheme } from "./lib/canvasTheme";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { useDatabases } from "./app/useDatabases";
 import { useOdooProgress } from "./app/useOdooProgress";
+import { useDatabaseQuestion } from "./app/useDatabaseQuestion";
+import VersionQuestion from "./components/VersionQuestion";
 import type { DatabaseInfo } from "./lib/types";
 import { useOdooVersions } from "./app/useOdooVersions";
 import { useSetup } from "./app/useSetup";
@@ -162,6 +164,15 @@ export default function App() {
   );
   const [customizing, setCustomizing] = useState<string | null>(null);
   const odooProgress = useOdooProgress(app.selected?.sessionId ?? null, app.chat.running);
+  const databaseQuestion = useDatabaseQuestion(app.selected?.sessionId ?? null, app.chat.running);
+  const refreshApp = app.refresh;
+  const pickVersion = async (version: string) => {
+    if (await databaseQuestion.create(version)) {
+      await refreshApp();
+      reloadDatabases();
+      await send(`The Odoo ${version} database is ready. Continue.`);
+    }
+  };
   const chatProject = app.selected?.project ?? "";
   const pickable = useMemo(
     () => chatDatabases(dbs.databases, dbs.owners, chatProject, sessionVersion),
@@ -216,9 +227,25 @@ export default function App() {
         (app.sessionProvider ?? app.models.find((m) => m.id === app.selectedModel)?.provider) !==
         "Antigravity"
       }
+      access={openSession?.access ?? "auto"}
+      onAccessChange={(access) => void app.setSessionAccess(access)}
+      onCompact={() => void send("/compact")}
+      versions={localVersions}
+      question={
+        databaseQuestion.waiting !== null ? (
+          <VersionQuestion
+            versions={localVersions}
+            suggested={databaseQuestion.waiting}
+            progress={databaseQuestion.progress}
+            error={databaseQuestion.error}
+            onPick={(v) => void pickVersion(v)}
+          />
+        ) : undefined
+      }
       composerExtras={
         <>
           <HostingMenu
+            hostingOnly
             hosting={sessionHosting}
             version={sessionVersion}
             versions={localVersions}
@@ -241,6 +268,15 @@ export default function App() {
               if (db) dbs.open(db);
             }}
             opening={!!sessionDatabase && dbs.busy[sessionDatabase] === "starting"}
+            onStop={() => {
+              const db = dbs.databases.find((d) => d.name === sessionDatabase);
+              if (db) void dbs.stop(db);
+            }}
+            onDelete={() => {
+              const db = dbs.databases.find((d) => d.name === sessionDatabase);
+              if (db) void dbs.remove(db, 0).then(() => app.setSessionDatabase(null));
+            }}
+            usedElsewhere={sessionDatabase ? Math.max(0, (usage[sessionDatabase] ?? 0) - 1) : 0}
           />
         </>
       }

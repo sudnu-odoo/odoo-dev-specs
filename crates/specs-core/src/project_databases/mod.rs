@@ -21,13 +21,6 @@ use crate::project_context::{
 };
 use crate::workspace::Workspace;
 
-/// How a project database is made when a chat needs one and the project has none.
-pub struct DatabaseDefaults {
-    /// Used when the chat has no Odoo version of its own.
-    pub version: String,
-    pub demo_data: bool,
-}
-
 /// A database the person makes in a project.
 #[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -94,17 +87,23 @@ pub enum VersionGuess {
 /// it waits: the AI's tools run in their own process, the app reads it.
 pub const PROGRESS_FILE: &str = "odoo-progress.txt";
 
+/// In a session's folder: the AI needed Odoo and there was no database. Holds
+/// the version the AI asked for; the app then asks the user to pick one.
+pub const NEEDS_DATABASE_FILE: &str = "odoo-needs-database.txt";
+
 /// What the AI's Odoo action waits for, shown as a line in the chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preparing {
-    CreatingDatabase,
+    CreatingDatabase { version: String, label: String },
     InstallingModules { done: usize, total: usize },
 }
 
 impl std::fmt::Display for Preparing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Preparing::CreatingDatabase => write!(f, "Creating database…"),
+            Preparing::CreatingDatabase { version, label } => {
+                write!(f, "Creating database {version} named {label}…")
+            }
             Preparing::InstallingModules { done, total } => {
                 write!(f, "Installing client modules… {done} of {total}")
             }
@@ -112,8 +111,60 @@ impl std::fmt::Display for Preparing {
     }
 }
 
+/// The AI needed Odoo, but the session has no database to use yet. Databases
+/// are only made once the person picks a version ([`create_session_database`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoDatabaseYet;
+
+impl std::fmt::Display for NoDatabaseYet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "This session has no Odoo database yet. The app now asks the user which Odoo \
+version to create it in: stop here, tell the user to pick a version below, and continue \
+once they say the database is ready."
+        )
+    }
+}
+
+impl std::error::Error for NoDatabaseYet {}
+
+/// Make the session's database in `version`, after the person picked it: a new
+/// database of the session's project (with its customizations) or, outside
+/// projects, a standard one. The session's version becomes the database's.
+///
+/// # Errors
+/// The session cannot be read, or the database cannot be made or set up.
+pub fn create_session_database(
+    ws: &Workspace,
+    chat: &str,
+    runtime: &Runtime,
+    version: &str,
+    demo_data: bool,
+    progress: &mut dyn FnMut(Preparing),
+) -> Result<String> {
+    let project = ws.project_of(chat)?;
+    let name = if project.trim().is_empty() {
+        progress(Preparing::CreatingDatabase {
+            version: version.to_string(),
+            label: format!("Odoo {version}"),
+        });
+        runtime.database_for_version(version, &[], demo_data)?
+    } else {
+        let new = first_database(ws, &project, version, demo_data)?;
+        progress(Preparing::CreatingDatabase {
+            version: version.to_string(),
+            label: new.label.clone(),
+        });
+        create_reporting(ws, &project, &new, runtime, progress)?
+    };
+    ws.set_database(chat, Some(&name))?;
+    ws.set_version(chat, Some(version))?;
+    Ok(name)
+}
+
 /// The database the AI's Odoo action uses in a project chat: the chat's own,
-/// else the project's default, else a new one. Client modules it lacks are
+/// else the project's default; [`NoDatabaseYet`] when the project has none. Client modules it lacks are
 /// installed first; changed ones wait for "Update now". A chat outside
 /// projects gets its chosen database when that one has customizations of its
 /// own, else `None` (the caller picks one by version).
@@ -124,14 +175,13 @@ pub fn database_for_odoo(
     ws: &Workspace,
     chat: &str,
     runtime: &Runtime,
-    defaults: &DatabaseDefaults,
     progress: &mut dyn FnMut(Preparing),
 ) -> Result<Option<String>> {
     let project = ws.project_of(chat)?;
     if project.trim().is_empty() {
         return loose_chat_database(ws, chat, runtime, progress);
     }
-    let database = chat_database(ws, &project, chat, runtime, defaults, progress)?;
+    let database = chat_database(ws, &project, chat, runtime)?;
     install_customizations(
         ws,
         &project,
@@ -460,14 +510,12 @@ pub fn delete_project(ws: &Workspace, project: &str, runtime: &Runtime) -> Resul
 }
 
 /// The chat's database when it is one of the project's; else the project's
-/// default database, made when there is none. The chat is pointed at it.
+/// default database. The chat is pointed at it.
 fn chat_database(
     ws: &Workspace,
     project: &str,
     chat: &str,
     runtime: &Runtime,
-    defaults: &DatabaseDefaults,
-    progress: &mut dyn FnMut(Preparing),
 ) -> Result<LinkedDatabase> {
     let existing = runtime.databases()?;
     let databases: Vec<LinkedDatabase> = linked_databases(ws, project)?
@@ -487,13 +535,7 @@ fn chat_database(
         .or(databases.first())
     {
         Some(default) => default.clone(),
-        None => {
-            let version = meta.version.unwrap_or_else(|| defaults.version.clone());
-            progress(Preparing::CreatingDatabase);
-            let new = first_database(ws, project, &version, defaults.demo_data)?;
-            let name = create_reporting(ws, project, &new, runtime, progress)?;
-            linked(ws, project, &name)?
-        }
+        None => return Err(NoDatabaseYet.into()),
     };
     ws.set_database(chat, Some(&database.name))?;
     Ok(database)

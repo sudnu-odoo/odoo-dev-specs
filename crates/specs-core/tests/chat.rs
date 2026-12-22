@@ -371,3 +371,41 @@ async fn an_unreadable_project_context_warns_and_user_text_grants_nothing() {
         "no grants without the context"
     );
 }
+
+#[tokio::test]
+async fn each_message_tells_the_ai_what_it_may_do_on_the_database() {
+    let env = env();
+    env.send("Draw it").await;
+    assert!(env
+        .session_file("stdin.txt")
+        .contains("[Database access: Auto."));
+    env.ws
+        .set_access(&env.session.id, specs_core::workspace::Access::ReadOnly)
+        .unwrap();
+    env.send("And now?").await;
+    let prompt = env.session_file("stdin.txt");
+    assert!(prompt.contains("[Database access: Read only."), "{prompt}");
+}
+
+#[test]
+fn version_tokens_ask_to_compare_the_source_of_each_version() {
+    let prompt = specs_core::chat::Prompt {
+        text: "How did /version-sh-19.0 and /version-saas-19.3 change the quotation?",
+        ..Default::default()
+    }
+    .render();
+    assert!(
+        prompt.contains("[Compare the Odoo source of 19.0 (Odoo.sh) and saas-19.3 (Odoo Online)"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.ends_with("How did /version-sh-19.0 and /version-saas-19.3 change the quotation?")
+    );
+}
+
+#[tokio::test]
+async fn compact_reaches_the_cli_as_its_own_command() {
+    let env = env();
+    env.send("/compact").await;
+    assert_eq!(env.session_file("stdin.txt").trim(), "/compact");
+}

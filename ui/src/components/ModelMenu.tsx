@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { Model } from "../lib/types";
 import { usePopover } from "../app/usePopover";
 
@@ -101,8 +101,13 @@ export default function ModelMenu({
   const [name, level] = current ? chipName(current) : ["Default model", ""];
   const takesEffort = !!onEffortChange && !!current && !current.effort;
   const chipLevel = level || (takesEffort && effort ? effortLabel(effort) : "");
-  const listed = groups.find(([p]) => p === viewed)?.[1] ?? groups[0]?.[1] ?? [];
-  const showServices = groups.length > 1;
+  const [query, setQuery] = useState("");
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  // Searching looks through every service's models; otherwise the viewed service's.
+  const listed = words.length
+    ? models.filter((m) => words.every((w) => `${m.label} ${m.provider ?? ""}`.toLowerCase().includes(w)))
+    : (groups.find(([p]) => p === viewed)?.[1] ?? groups[0]?.[1] ?? []);
+  const showServices = groups.length > 1 && !words.length;
 
   return (
     <div className="model-menu" ref={root}>
@@ -115,7 +120,10 @@ export default function ModelMenu({
         disabled={disabled}
         onClick={() => {
           // Opening shows the chosen model's service; the person can then browse others.
-          if (!open) setViewed(current?.provider ?? groups[0]?.[0] ?? "");
+          if (!open) {
+            setViewed(current?.provider ?? groups[0]?.[0] ?? "");
+            setQuery("");
+          }
           setOpen((o) => !o);
         }}
       >
@@ -126,90 +134,127 @@ export default function ModelMenu({
         </svg>
       </button>
       {open && (
-        <div className="menu menu-up" role="menu" aria-label="Model and effort">
-          {showServices && (
-            <div role="group" aria-label="AI service" className="menu-group">
-              <div className="menu-head" aria-hidden="true">
-                AI service
-              </div>
-              {groups.map(([provider, group]) => {
-                // A started session stays with its provider: the others are not a login matter.
-                const other = !!sessionProvider && provider !== sessionProvider;
-                const locked = !other && group.every((m) => m.locked);
-                return (
-                  <div key={provider} className="menu-service-row">
-                    <Item
-                      checked={provider === viewed}
-                      disabled={other || locked}
-                      title={
-                        other
-                          ? `This session uses ${sessionProvider}; start a new session to use ${provider}`
-                          : locked
-                            ? `Log in to use ${provider}`
-                            : undefined
-                      }
-                      onPick={() => setViewed(provider)}
-                    >
-                      <span>{provider}</span>
-                      {other && <span className="menu-note">new session</span>}
-                      {locked && (
-                        <span className="menu-lock-icon" aria-hidden="true">
-                          🔒
-                        </span>
-                      )}
-                      {provider === viewed && <Check />}
-                    </Item>
-                    {locked && (
-                      <button
-                        type="button"
-                        className="menu-login"
-                        aria-label={`Log in to ${provider}`}
-                        onClick={() => {
-                          onLogin?.(provider.toLowerCase());
-                          setOpen(false);
-                        }}
+        <div className="menu menu-up model-picker" role="menu" aria-label="Model and effort">
+          <input
+            autoFocus
+            className="menu-search model-picker-search"
+            aria-label="Search models"
+            placeholder="Search models"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              const first = listed.find((m) => !m.locked);
+              if (e.key === "Enter" && first) {
+                e.preventDefault();
+                onChange?.(first.id);
+                setOpen(false);
+              }
+            }}
+          />
+          <div className="model-picker-body">
+            {showServices && (
+              <div role="group" aria-label="AI service" className="model-picker-services">
+                {groups.map(([provider, group]) => {
+                  // A started session stays with its provider: the others are not a login matter.
+                  const other = !!sessionProvider && provider !== sessionProvider;
+                  const locked = !other && group.every((m) => m.locked);
+                  return (
+                    <div key={provider} className="menu-service-row">
+                      <Item
+                        checked={provider === viewed}
+                        disabled={other || locked}
+                        title={
+                          other
+                            ? `This session uses ${sessionProvider}; start a new session to use ${provider}`
+                            : locked
+                              ? `Log in to use ${provider}`
+                              : undefined
+                        }
+                        onPick={() => setViewed(provider)}
+                        className="menu-item model-service"
                       >
-                        Log in
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-          <div role="group" aria-label={viewed ? `${viewed} models` : "Models"} className="menu-group">
-            <div className="menu-head" aria-hidden="true">
-              {viewed ? `${viewed} models` : "Models"}
-            </div>
-            {listed.map((m) => (
-              <Item
-                key={m.id}
-                checked={m.id === selected}
-                disabled={m.locked}
-                onPick={() => {
-                  onChange?.(m.id);
-                  setOpen(false);
-                }}
-              >
-                <span>{m.label}</span>
-                {m.id === selected && <Check />}
-              </Item>
-            ))}
-          </div>
-          {takesEffort && (current.provider ?? "") === viewed && (
-            <div role="group" aria-label="Effort" className="menu-group">
-              <div className="menu-head" aria-hidden="true">
-                Effort
+                        <span
+                          className="provider-badge"
+                          data-provider={provider.toLowerCase()}
+                          aria-hidden="true"
+                        >
+                          {provider.slice(0, 1)}
+                        </span>
+                        <span className="model-service-name">{provider}</span>
+                        {other && <span className="menu-note">new session</span>}
+                        {locked && (
+                          <span className="menu-lock-icon" aria-hidden="true">
+                            🔒
+                          </span>
+                        )}
+                      </Item>
+                      {locked && (
+                        <button
+                          type="button"
+                          className="menu-login"
+                          aria-label={`Log in to ${provider}`}
+                          onClick={() => {
+                            onLogin?.(provider.toLowerCase());
+                            setOpen(false);
+                          }}
+                        >
+                          Log in
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              <div className="menu-segments">
+            )}
+            <div
+              role="group"
+              aria-label={words.length ? "Matching models" : viewed ? `${viewed} models` : "Models"}
+              className="model-picker-models"
+            >
+              <div className="menu-head" aria-hidden="true">
+                {words.length ? "Matching models" : viewed || "Models"}
+              </div>
+              {listed.length === 0 && <p className="menu-empty">No model matches.</p>}
+              {listed.map((m) => (
+                <Item
+                  key={m.id}
+                  checked={m.id === selected}
+                  disabled={m.locked}
+                  onPick={() => {
+                    onChange?.(m.id);
+                    setOpen(false);
+                  }}
+                >
+                  <span>{m.label}</span>
+                  {m.id === selected && <Check />}
+                </Item>
+              ))}
+            </div>
+          </div>
+          {takesEffort && (current.provider ?? "") === viewed && !words.length && (
+            <div role="group" aria-label="Effort" className="model-picker-effort">
+              <div className="menu-head" aria-hidden="true">
+                Effort <span className="model-picker-effort-value">{effortLabel(effort)}</span>
+              </div>
+              {/* A slider of stops: each stop is still a radio item for keyboards and readers. */}
+              <div
+                className="effort-slider"
+                style={
+                  {
+                    "--at": EFFORTS.indexOf(effort as (typeof EFFORTS)[number]) / (EFFORTS.length - 1),
+                  } as CSSProperties
+                }
+              >
                 {EFFORTS.map((e) => (
                   <Item
                     key={e || "default"}
-                    className="menu-segment"
+                    className="effort-stop"
                     checked={e === effort}
+                    title={effortLabel(e)}
                     onPick={() => onEffortChange?.(e)}
                   >
-                    {effortLabel(e)}
+                    <span className="effort-dot" aria-hidden="true" />
+                    <span className="effort-name">{effortLabel(e)}</span>
                   </Item>
                 ))}
               </div>
