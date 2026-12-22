@@ -13,7 +13,7 @@ use crate::providers::Provider;
 pub struct Model {
     /// Value passed to the CLI's `--model` flag.
     pub id: String,
-    /// Short human label, e.g. "Sonnet (balanced)".
+    /// Short human label, e.g. "Sonnet 5.5".
     pub label: String,
     /// Provider name, used to group the picker.
     pub provider: String,
@@ -81,9 +81,10 @@ pub fn models(provider: Provider) -> Vec<Model> {
     let name = provider.display_name();
     let list: &[(&str, &str, Option<Effort>)] = match provider {
         Provider::Claude => &[
-            ("sonnet", "Sonnet (balanced)", None),
-            ("opus", "Opus (most capable)", None),
-            ("haiku", "Haiku (fastest)", None),
+            // The CLI's aliases, named after the models they stand for today.
+            ("sonnet", "Sonnet 5.5", None),
+            ("opus", "Opus 5.5", None),
+            ("haiku", "Haiku 5.5", None),
         ],
         Provider::Antigravity => &[
             (

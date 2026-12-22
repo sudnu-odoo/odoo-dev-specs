@@ -2654,6 +2654,10 @@ dialog.modal:focus {
   margin: 0;
   padding: 0;
 }
+/* The divider is on the straight item, not the rounded row, so it never curves. */
+.project-list > li {
+  border-bottom: 1px solid var(--border);
+}
 .project-row {
   display: flex;
   align-items: center;
@@ -2664,7 +2668,6 @@ dialog.modal:focus {
   text-align: left;
   background: none;
   border: 0;
-  border-bottom: 1px solid var(--border);
   padding: 16px 12px;
   cursor: pointer;
 }
@@ -3185,6 +3188,50 @@ p {
   cursor: default;
   color: var(--muted);
 }
+/* One height for every control at the top of a sheet: close, toggle, actions. */
+.sheet .sheet-close {
+  width: 32px;
+  height: 32px;
+}
+.sheet-actions .btn,
+.sheet-actions .list-selection-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  line-height: 1;
+}
+.sheet-actions .view-toggle {
+  height: 32px;
+  box-sizing: border-box;
+}
+.sheet-actions .view-toggle button {
+  width: 26px;
+  height: 26px;
+}
+.confirm-message {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.btn.btn-danger-solid {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+.btn.btn-danger-solid:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 85%, black);
+}
+/* A content sheet's empty state is only as tall as it needs. */
+.sheet-fit .sheet-empty-state {
+  min-height: 160px;
+}
+/* A list sheet keeps one size, however many rows it holds. */
+.dialog.sheet.sheet-list {
+  height: min(80vh, 760px);
+  max-height: none;
+}
 /* Under the title: selection on the left, toggle and primary action on the right. */
 .sheet-actions {
   display: flex;
@@ -3488,13 +3535,29 @@ p {
 .tree-project-header[draggable="true"] {
   cursor: grab;
 }
-.tree-project-header[data-reorder="before"],
-.tree-session[data-reorder="before"] {
-  box-shadow: inset 0 2px var(--accent);
+/* Where a dragged row lands: a straight line, not a border that follows the
+   rounded corners. Sticky project headers are already positioned. */
+.tree-session {
+  position: relative;
 }
-.tree-project-header[data-reorder="after"],
-.tree-session[data-reorder="after"] {
-  box-shadow: inset 0 -2px var(--accent);
+.tree-project-header[data-reorder]::after,
+.tree-session[data-reorder]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.tree-project-header[data-reorder="before"]::after,
+.tree-session[data-reorder="before"]::after {
+  top: -1px;
+}
+.tree-project-header[data-reorder="after"]::after,
+.tree-session[data-reorder="after"]::after {
+  bottom: -1px;
 }
 
 /* Project databases: an Odoo-style list with a selection bar, and one database's page. */
@@ -3934,12 +3997,6 @@ p {
 .version-question-error {
   margin: 8px 0 0;
   color: var(--danger);
-}
-
-/* One size for every detail pop-up, however many rows it holds. */
-.dialog.sheet {
-  height: min(80vh, 760px);
-  max-height: none;
 }
 
 /* Standard hover for anything clickable that is a row or a card: a soft lift. */

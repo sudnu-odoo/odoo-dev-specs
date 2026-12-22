@@ -155,8 +155,8 @@ beforeEach(() => {
   mocked.loadScene.mockResolvedValue('{"type":"excalidraw","elements":[]}');
   mocked.checkEnvironment.mockResolvedValue({ checks: [] });
   mocked.listModels.mockResolvedValue([
-    { id: "sonnet", label: "Sonnet (balanced)", provider: "Claude", locked: false },
-    { id: "opus", label: "Opus (most capable)", provider: "Claude", locked: false },
+    { id: "sonnet", label: "Sonnet 5.5", provider: "Claude", locked: false },
+    { id: "opus", label: "Opus 5.5", provider: "Claude", locked: false },
   ]);
   mocked.getSettings.mockResolvedValue({ provider: "claude", defaultVersion: "19.0", demoData: true });
   mocked.openDiagramWindow.mockResolvedValue(undefined);

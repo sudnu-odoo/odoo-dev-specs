@@ -19,7 +19,7 @@ const EFFORT_LABELS: Record<string, string> = {
 const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 
 /**
- * The name on the chip: "Sonnet (balanced)" -> "Sonnet"; a built-in level stays,
+ * The name on the chip: "Sonnet 5.5" stays "Sonnet 5.5"; a built-in level stays,
  * quietly: "Gemini 3.8 Flash (Low)" -> ["Gemini 3.8 Flash", "Low"].
  */
 export function chipName(model: Model): [string, string] {

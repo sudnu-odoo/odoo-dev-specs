@@ -188,8 +188,10 @@ export default function ProjectContextDialog({
     body,
     total,
     foot,
+    size = "fit",
   }: {
     total?: ReactNode;
+    size?: "list" | "fit";
     title: string;
     lead?: string;
     tools?: ReactNode;
@@ -200,6 +202,7 @@ export default function ProjectContextDialog({
   }) => (
     <Sheet
       title={title}
+      size={size}
       lead={lead}
       tools={tools}
       action={action}
@@ -318,6 +321,7 @@ export default function ProjectContextDialog({
         remove(f.name, () => run("files", () => actions.removeFile(project, f.name)));
       return popup({
         title: "Files",
+        size: "list",
         total:
           files.length > 0 && filesLayout === "list" ? (
             <div className="sheet-total" aria-label="Total size">

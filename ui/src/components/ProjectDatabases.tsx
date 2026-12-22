@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import NewDatabaseDialog, { type Included } from "./NewDatabaseDialog";
 import ProjectDatabaseDetails from "./ProjectDatabaseDetails";
 import RowMenu from "./RowMenu";
+import ConfirmDialog from "./ConfirmDialog";
 import { SheetContent, SheetEmpty } from "./Sheet";
 import { Icon } from "./Icon";
 import type { ProjectContextActions } from "./ProjectContextDialog";
@@ -141,16 +142,18 @@ export default function ProjectDatabases({
     run(label, async () => {
       for (const name of names) await action(name);
     });
-  const remove = (names: string[]) => {
-    const what =
-      names.length === 1
-        ? (shown.find((d) => d.name === names[0])?.label ?? names[0])
-        : `${names.length} databases`;
-    if (!window.confirm(`Delete ${what}? Its data is lost.`)) return;
+  const [deleting, setDeleting] = useState<string[] | null>(null);
+  const remove = (names: string[]) => setDeleting(names);
+  const confirmDelete = (names: string[]) => {
+    setDeleting(null);
     setSelected((s) => s.filter((n) => !names.includes(n)));
     if (viewing && names.includes(viewing)) setViewing(null);
     void each("delete", names, (n) => actions.deleteDatabase(project, n));
   };
+  const deletingWhat = (names: string[]) =>
+    names.length === 1
+      ? (shown.find((d) => d.name === names[0])?.label ?? names[0])
+      : `${names.length} databases`;
 
   const heading = current ? (
     <nav className="sheet-crumbs" aria-label="Breadcrumb">
@@ -395,6 +398,16 @@ export default function ProjectDatabases({
         </>
       )}
 
+      {deleting && (
+        <ConfirmDialog
+          title={deleting.length === 1 ? "Delete database?" : "Delete databases?"}
+          message={`${deletingWhat(deleting)} and all its data will be deleted. This cannot be undone.`}
+          action="Delete"
+          danger
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => confirmDelete(deleting)}
+        />
+      )}
       {creating && (
         <NewDatabaseDialog
           defaultVersion={suggested}

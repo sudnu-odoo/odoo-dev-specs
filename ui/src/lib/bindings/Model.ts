@@ -7,7 +7,7 @@ export type Model = {
  */
 id: string, 
 /**
- * Short human label, e.g. "Sonnet (balanced)".
+ * Short human label, e.g. "Sonnet 5.5".
  */
 label: string, 
 /**

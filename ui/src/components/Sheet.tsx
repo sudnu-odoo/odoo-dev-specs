@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import Modal, { SHEET_WIDTH } from "./Modal";
+
+const FIT_WIDTH = "min(640px, 92vw)";
 import { Icon } from "./Icon";
 
 export interface SheetProps {
@@ -17,6 +19,11 @@ export interface SheetProps {
   /** Under the body: notes, errors, a summary. */
   foot?: ReactNode;
   className?: string;
+  /**
+   * "list": one fixed size whatever it holds (files, artifacts, databases);
+   * "fit": narrower, as tall as its content (instructions, memory).
+   */
+  size?: "list" | "fit";
   /** E.g. "list-body" for an edge-to-edge list. */
   bodyClassName?: string;
   children: ReactNode;
@@ -38,12 +45,13 @@ export default function Sheet({
   foot,
   className = "",
   bodyClassName,
+  size = "list",
   children,
 }: SheetProps) {
   return (
-    <Modal label={title} onClose={onClose} width={SHEET_WIDTH}>
+    <Modal label={title} onClose={onClose} width={size === "fit" ? FIT_WIDTH : SHEET_WIDTH}>
       <SheetContent
-        {...{ title, heading, onClose, tools, action, lead, bar, foot, className, bodyClassName }}
+        {...{ title, heading, onClose, tools, action, lead, bar, foot, className, bodyClassName, size }}
       >
         {children}
       </SheetContent>
@@ -63,10 +71,11 @@ export function SheetContent({
   foot,
   className = "",
   bodyClassName = "",
+  size = "list",
   children,
 }: SheetProps) {
   return (
-    <div className={`dialog sheet ${className}`}>
+    <div className={`dialog sheet sheet-${size} ${className}`}>
       <div className="sheet-head">
         {heading ?? <h2>{title}</h2>}
         <div className="sheet-tools">

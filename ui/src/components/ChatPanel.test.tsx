@@ -4,8 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import ChatPanel, { type ChatPanelProps } from "./ChatPanel";
 
 const MODELS = [
-  { id: "sonnet", label: "Sonnet (balanced)", provider: "Claude", locked: false },
-  { id: "opus", label: "Opus (most capable)", provider: "Claude", locked: false },
+  { id: "sonnet", label: "Sonnet 5.5", provider: "Claude", locked: false },
+  { id: "opus", label: "Opus 5.5", provider: "Claude", locked: false },
 ];
 
 function setup(overrides: Partial<ChatPanelProps> = {}) {
@@ -218,11 +218,8 @@ describe("ChatPanel model picker and usage", () => {
     expect(modelButton()).toHaveTextContent("Sonnet");
     expect(modelButton()).not.toHaveTextContent("balanced");
     await userEvent.click(modelButton());
-    const opus = screen.getByRole("menuitemradio", { name: "Opus (most capable)" });
-    expect(screen.getByRole("menuitemradio", { name: /Sonnet \(balanced\)/ })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
+    const opus = screen.getByRole("menuitemradio", { name: "Opus 5.5" });
+    expect(screen.getByRole("menuitemradio", { name: /Sonnet 5.5/ })).toHaveAttribute("aria-checked", "true");
     await userEvent.click(opus);
     expect(props.onModelChange).toHaveBeenCalledWith("opus");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -236,8 +233,8 @@ describe("ChatPanel model picker and usage", () => {
   });
 
   const TWO_SERVICES = [
-    { id: "sonnet", label: "Sonnet (balanced)", provider: "Claude", locked: false },
-    { id: "opus", label: "Opus (most capable)", provider: "Claude", locked: false },
+    { id: "sonnet", label: "Sonnet 5.5", provider: "Claude", locked: false },
+    { id: "opus", label: "Opus 5.5", provider: "Claude", locked: false },
     {
       id: "gemini-3.8-flash-low",
       label: "Gemini 3.8 Flash (Low)",

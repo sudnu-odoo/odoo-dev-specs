@@ -132,17 +132,20 @@ describe("ProjectDatabases", () => {
 
   it("deletes the selected databases only after confirming", async () => {
     const a = actions();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
     show(a);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Select Acme test" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Acme standard" }));
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    let confirm = await screen.findByRole("alertdialog", { name: "Delete databases?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(a.deleteDatabase).not.toHaveBeenCalled();
+
     await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    confirm = await screen.findByRole("alertdialog", { name: "Delete databases?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(a.deleteDatabase).toHaveBeenCalledTimes(2));
     expect(a.deleteDatabase).toHaveBeenCalledWith("Acme", "specs_test");
     expect(a.deleteDatabase).toHaveBeenCalledWith("Acme", "specs_standard");
-    confirm.mockRestore();
   });
 
   it("makes a database with the client's setup, in the client modules' version", async () => {

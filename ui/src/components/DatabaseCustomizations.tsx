@@ -57,7 +57,7 @@ export default function DatabaseCustomizations({ database, actions, onClose }: D
   };
 
   return (
-    <Sheet title="Client modules and Studio" className="database-customizations" onClose={onClose}>
+    <Sheet size="fit" title="Client modules and Studio" className="database-customizations" onClose={onClose}>
       {owner && (
         <ProjectContextDialog
           project={owner}
