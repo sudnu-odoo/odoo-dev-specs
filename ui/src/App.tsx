@@ -34,7 +34,7 @@ import { pickFile } from "./lib/pickFile";
 import { pickFolder } from "./lib/pickFolder";
 import { openExternal } from "./lib/openExternal";
 
-const contextActions: ProjectPageActions = {
+const contextActions: ProjectPageActions & DatabaseCustomizationsActions = {
   overview: api.projectOverview,
   openFile: api.openProjectFile,
   loadScene: api.loadScene,
@@ -57,11 +57,15 @@ const contextActions: ProjectPageActions = {
   installCustomization: api.installProjectCustomization,
   clientModulesVersion: api.clientModulesVersion,
   openDatabase: async (name) => openExternal(await api.startDatabase(name)),
+  ownCustomizations: api.ownDatabaseCustomizations,
   stopDatabase: api.stopDatabase,
   pickFile,
   pickFolder,
 };
 import SearchPalette from "./components/SearchPalette";
+import DatabaseCustomizations, {
+  type DatabaseCustomizationsActions,
+} from "./components/DatabaseCustomizations";
 import { useShortcut } from "./app/useShortcut";
 import { getTextSize, setTextSize, stepTextSize, useAppTextSize } from "./lib/textSize";
 
@@ -150,6 +154,7 @@ export default function App() {
   );
   const sessionHosting = openSession?.hosting ?? null;
   const sessionVersion = openSession?.version ?? null;
+  const [customizing, setCustomizing] = useState<string | null>(null);
   const odooProgress = useOdooProgress(app.selected?.sessionId ?? null, app.chat.running);
   const chatProject = app.selected?.project ?? "";
   const pickable = useMemo(
@@ -222,6 +227,7 @@ export default function App() {
             disabled={app.chat.running}
             onChange={(name) => app.setSessionDatabase(name)}
             onManage={() => setView("databases")}
+            onCustomize={!chatProject && sessionDatabase ? () => setCustomizing(sessionDatabase) : undefined}
             onCreate={() => setNewDatabaseFor(app.selected)}
             creating={!!creatingFor && sameSession(creatingFor, app.selected)}
             onOpen={() => {
@@ -296,7 +302,13 @@ export default function App() {
           </div>
         )}
         {view === "databases" ? (
-          <DatabasesPage dbs={dbs} usage={usage} defaultVersion={startVersion} versions={localVersions} />
+          <DatabasesPage
+            dbs={dbs}
+            usage={usage}
+            defaultVersion={startVersion}
+            versions={localVersions}
+            onCustomize={setCustomizing}
+          />
         ) : view === "project" && pageProject && app.projects.some((p) => p.name === pageProject) ? (
           <ProjectPage
             project={app.projects.find((p) => p.name === pageProject)!}
@@ -400,6 +412,16 @@ export default function App() {
             setView("project");
             setReveal({ project: name, at: Date.now() });
             setDialog(null);
+          }}
+        />
+      )}
+      {customizing && (
+        <DatabaseCustomizations
+          database={customizing}
+          actions={contextActions}
+          onClose={() => {
+            setCustomizing(null);
+            void dbs.reload();
           }}
         />
       )}

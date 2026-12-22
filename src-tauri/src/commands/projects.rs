@@ -194,6 +194,19 @@ pub async fn database_projects(
     with_workspace(&state, project_databases::owners).await
 }
 
+/// The owner name under which a database outside projects gets client modules
+/// and Studio customizations; the project commands accept it.
+#[tauri::command]
+pub async fn own_database_customizations(
+    state: State<'_, AppState>,
+    database: String,
+) -> CmdResult<String> {
+    with_workspace(&state, move |ws| {
+        project_databases::own_customizations(ws, &database)
+    })
+    .await
+}
+
 /// The Odoo version the client modules are written for, to suggest for a new
 /// database.
 #[tauri::command]

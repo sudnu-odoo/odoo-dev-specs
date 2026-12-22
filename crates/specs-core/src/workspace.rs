@@ -422,6 +422,13 @@ impl Workspace {
     }
 
     pub(crate) fn project_dir(&self, project: &str) -> Result<PathBuf> {
+        if let Some(database) = project.strip_prefix(DATABASE_OWNER) {
+            // A database outside projects keeps its customizations like a
+            // project would, in a hidden folder that is never listed.
+            let dir = self.root.join(".databases").join(validate_name(database)?);
+            fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+            return Ok(dir);
+        }
         let dir = self.root.join(validate_name(project)?);
         if !dir.is_dir() || dir.join(REMOVED).exists() {
             bail!("The project \"{project}\" does not exist.");
@@ -449,6 +456,10 @@ fn member_of(dir: &Path, folder: &str) -> String {
 }
 
 /// Project names become folder names: keep them to one safe path component.
+/// Prefix of the owner name under which a database outside projects keeps its
+/// client modules and Studio customizations.
+pub const DATABASE_OWNER: &str = ".databases/";
+
 fn validate_name(name: &str) -> Result<&str> {
     let name = name.trim();
     ensure!(!name.is_empty(), "The name cannot be empty.");

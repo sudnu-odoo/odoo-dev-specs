@@ -8,30 +8,28 @@ import type { VersionInfo } from "./VersionInfo";
 /**
  * Everything the setup screen shows.
  */
-export type SetupStatus = {
-  system: SystemReport;
-  /**
-   * Odoo versions ready to use (their source is on this computer), newest first.
-   */
-  versions: Array<string>;
-  /**
-   * The versions in use, with where their files are.
-   */
-  sources: Array<VersionInfo>;
-  /**
-   * Folders in use that were moved or deleted since.
-   */
-  broken: Array<BrokenSource>;
-  /**
-   * Odoo source found on the computer that is not used yet.
-   */
-  found: Array<FoundSource>;
-  /**
-   * At least one AI assistant is installed and logged in.
-   */
-  aiReady: boolean;
-  /**
-   * Long steps still going or finished in this run of the app.
-   */
-  tasks: { [key in string]: Task };
-};
+export type SetupStatus = { system: SystemReport, 
+/**
+ * Odoo versions ready to use (their source is on this computer), newest first.
+ */
+versions: Array<string>, 
+/**
+ * The versions in use, with where their files are.
+ */
+sources: Array<VersionInfo>, 
+/**
+ * Folders in use that were moved or deleted since.
+ */
+broken: Array<BrokenSource>, 
+/**
+ * Odoo source found on the computer that is not used yet.
+ */
+found: Array<FoundSource>, 
+/**
+ * At least one AI assistant is installed and logged in.
+ */
+aiReady: boolean, 
+/**
+ * Long steps still going or finished in this run of the app.
+ */
+tasks: { [key in string]: Task }, };

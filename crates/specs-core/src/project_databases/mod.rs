@@ -110,7 +110,8 @@ impl std::fmt::Display for Preparing {
 /// The database the AI's Odoo action uses in a project chat: the chat's own,
 /// else the project's default, else a new one. Client modules it lacks are
 /// installed first; changed ones wait for "Update now". A chat outside
-/// projects gets `None`.
+/// projects gets its chosen database when that one has customizations of its
+/// own, else `None` (the caller picks one by version).
 ///
 /// # Errors
 /// The chat cannot be read, or the database cannot be made or set up.
@@ -123,7 +124,7 @@ pub fn database_for_odoo(
 ) -> Result<Option<String>> {
     let project = ws.project_of(chat)?;
     if project.trim().is_empty() {
-        return Ok(None);
+        return loose_chat_database(ws, chat, runtime, progress);
     }
     let database = chat_database(ws, &project, chat, runtime, defaults, progress)?;
     install_customizations(
@@ -135,6 +136,33 @@ pub fn database_for_odoo(
         progress,
     )?;
     Ok(Some(database.name))
+}
+
+fn loose_chat_database(
+    ws: &Workspace,
+    chat: &str,
+    runtime: &Runtime,
+    progress: &mut dyn FnMut(Preparing),
+) -> Result<Option<String>> {
+    let Some(name) = ws.session(chat)?.database else {
+        return Ok(None);
+    };
+    let owner = format!("{}{name}", crate::workspace::DATABASE_OWNER);
+    let customized =
+        project_context::dir(ws, &owner)?.exists() && !project_modules(ws, &owner)?.is_empty();
+    if !customized || !runtime.databases()?.contains(&name) {
+        return Ok(None);
+    }
+    let database = linked(ws, &owner, &name)?;
+    install_customizations(
+        ws,
+        &owner,
+        &database,
+        runtime,
+        Updates::MissingOnly,
+        progress,
+    )?;
+    Ok(Some(name))
 }
 
 /// The project's databases that still exist, in order, with where each client
@@ -320,6 +348,20 @@ pub fn install_on_all(ws: &Workspace, project: &str, runtime: &Runtime) -> Resul
     }
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
+}
+
+/// The owner name under which a database outside projects gets client modules
+/// and Studio customizations: every function taking a project accepts it.
+///
+/// # Errors
+/// The database belongs to a project, or its store cannot be made.
+pub fn own_customizations(ws: &Workspace, database: &str) -> Result<String> {
+    if let Some(project) = project_context::owner_of(ws, database)? {
+        anyhow::bail!("This database belongs to the project {project}.");
+    }
+    let owner = format!("{}{database}", crate::workspace::DATABASE_OWNER);
+    link_database(ws, &owner, database)?;
+    Ok(owner)
 }
 
 /// Every database that belongs to a project, with its project.

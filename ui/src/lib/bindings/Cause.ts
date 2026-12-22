@@ -3,16 +3,4 @@
 /**
  * Why a requirement is not met: the setup screen explains each one.
  */
-export type Cause =
-  | "postgresMissing"
-  | "postgresNoCluster"
-  | "postgresStopped"
-  | "postgresPortTaken"
-  | "postgresNoRole"
-  | "postgresNoAccess"
-  | "pythonMissing"
-  | "pythonTooOld"
-  | "pythonNoVenv"
-  | "gitMissing"
-  | "pdfToolsMissing"
-  | "chromeMissing";
+export type Cause = "postgresMissing" | "postgresNoCluster" | "postgresStopped" | "postgresPortTaken" | "postgresNoRole" | "postgresNoAccess" | "pythonMissing" | "pythonTooOld" | "pythonNoVenv" | "gitMissing" | "pdfToolsMissing" | "chromeMissing";

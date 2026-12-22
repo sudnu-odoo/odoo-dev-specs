@@ -4,26 +4,24 @@ import type { Status } from "./Status";
 /**
  * One checked requirement, ready to show in Settings.
  */
-export type Check = {
-  /**
-   * Stable identifier, e.g. "git" or "postgresql".
-   */
-  key: string;
-  /**
-   * Short human label, e.g. "PostgreSQL".
-   */
-  label: string;
-  status: Status;
-  /**
-   * What was found (a version, a path, "not found"…).
-   */
-  detail: string;
-  /**
-   * What to do about it, shown only when not `Ok`.
-   */
-  hint: string | null;
-  /**
-   * Whether the app is unusable without this (missing → blocks first run).
-   */
-  required: boolean;
-};
+export type Check = { 
+/**
+ * Stable identifier, e.g. "git" or "postgresql".
+ */
+key: string, 
+/**
+ * Short human label, e.g. "PostgreSQL".
+ */
+label: string, status: Status, 
+/**
+ * What was found (a version, a path, "not found"…).
+ */
+detail: string, 
+/**
+ * What to do about it, shown only when not `Ok`.
+ */
+hint: string | null, 
+/**
+ * Whether the app is unusable without this (missing → blocks first run).
+ */
+required: boolean, };

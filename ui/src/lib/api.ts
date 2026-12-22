@@ -85,6 +85,9 @@ export const api = {
     invoke<void>("install_project_customization", { project, databases, customization }),
   clientModulesVersion: (project: string) => invoke<VersionGuess>("client_modules_version", { project }),
   /** Database name → the project it belongs to. */
+  /** The owner name under which a database outside projects keeps its client modules and Studio export. */
+  ownDatabaseCustomizations: (database: string) =>
+    invoke<string>("own_database_customizations", { database }),
   databaseProjects: () => invoke<Record<string, string>>("database_projects"),
   /** Link a folder of the client's modules (an Odoo.sh repository). */
   addProjectModuleFolder: (project: string, path: string) =>

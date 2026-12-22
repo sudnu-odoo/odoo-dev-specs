@@ -37,6 +37,8 @@ export interface ProjectContextDialogProps {
   embedded?: boolean;
   /** Called after a change, so the page can refresh its lists. */
   onChanged?: () => void;
+  /** Only the client modules and Studio export (a database outside projects). */
+  customizationsOnly?: boolean;
 }
 
 const FILE_KINDS: { name: string; extensions: string[] }[] = [];
@@ -59,7 +61,11 @@ export default function ProjectContextDialog({
   onClose,
   embedded = false,
   onChanged,
+  customizationsOnly = false,
 }: ProjectContextDialogProps) {
+  const installing = customizationsOnly
+    ? "Installing into this database…"
+    : "Installing into the project's databases…";
   const [ctx, setCtx] = useState<ProjectContext | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState("");
@@ -197,7 +203,7 @@ export default function ProjectContextDialog({
         <div className="sheet-body">{body}</div>
         {busy === "install" && (
           <p role="status" className="sheet-note">
-            Installing into the project's databases…
+            {installing}
           </p>
         )}
         {error && (
@@ -415,16 +421,20 @@ export default function ProjectContextDialog({
 
   const content = (
     <>
-      <ul className="context-rows" aria-label="Project context">
-        {row("instructions", "note", "Instructions", ctx?.instructions ? "Set" : null)}
-        {row("files", "files", "Files", ctx?.files.length ? plural(ctx.files.length, "file") : null)}
-        {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null)}
+      <ul className="context-rows" aria-label={customizationsOnly ? "Customizations" : "Project context"}>
+        {!customizationsOnly && (
+          <>
+            {row("instructions", "note", "Instructions", ctx?.instructions ? "Set" : null)}
+            {row("files", "files", "Files", ctx?.files.length ? plural(ctx.files.length, "file") : null)}
+            {row("memory", "brain", "Memory", memory.length ? plural(memory.length, "note") : null)}
+          </>
+        )}
         {row("studio", "wand", "Studio", studio[0]?.name ?? null)}
         {row("modules", "code", "Custom modules", moduleCount ? plural(moduleCount, "module") : null)}
       </ul>
       {busy === "install" && !detail && (
         <p role="status" className="context-hint">
-          Installing into the project's databases…
+          {installing}
         </p>
       )}
       {note && (

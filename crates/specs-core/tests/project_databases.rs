@@ -436,7 +436,7 @@ fn adding_client_modules_to_a_project_without_a_database_makes_none() {
 }
 
 #[test]
-fn a_chat_outside_projects_gets_no_project_database() {
+fn a_loose_chat_without_customizations_gets_no_database_from_here() {
     let env = Env::new();
     let chat = env
         .ws
@@ -536,4 +536,72 @@ fn a_module_gone_from_the_folder_but_still_installed_is_shown_as_removed() {
         env.state_of(&db, "acme_legacy"),
         ModuleState::RemovedFromFolder
     );
+}
+
+#[test]
+fn a_database_outside_projects_gets_client_modules_too() {
+    let env = Env::new();
+    let db = env
+        .runtime
+        .create_database(&NewDatabase {
+            label: "Sales demo".into(),
+            version: "19.0".into(),
+            modules: vec![],
+            demo_data: false,
+            enterprise: false,
+        })
+        .unwrap()
+        .name;
+    let owner = project_databases::own_customizations(&env.ws, &db).unwrap();
+    let repo = env.dir.path().join("loose-repo");
+    fs::create_dir_all(repo.join("acme_sale")).unwrap();
+    fs::write(repo.join("acme_sale/__manifest__.py"), "{'name': 'X'}").unwrap();
+    project_context::add_module_folder(&env.ws, &owner, &repo).unwrap();
+
+    project_databases::install_on_all(&env.ws, &owner, &env.runtime).unwrap();
+
+    assert!(env.installed_on(&db, "acme_sale"));
+    let details = project_databases::details(&env.ws, &owner, &db, &env.runtime).unwrap();
+    assert_eq!(details.module_states[0].state, ModuleState::UpToDate);
+    assert!(project_databases::owners(&env.ws).unwrap().is_empty());
+    let projects: Vec<String> = env.ws.list().unwrap().into_iter().map(|p| p.name).collect();
+    assert_eq!(projects, ["Acme"]);
+}
+
+#[test]
+fn a_loose_chat_installs_its_databases_new_client_modules_before_odoo() {
+    let env = Env::new();
+    let db = env
+        .runtime
+        .create_database(&NewDatabase {
+            label: "Sales demo".into(),
+            version: "19.0".into(),
+            modules: vec![],
+            demo_data: false,
+            enterprise: false,
+        })
+        .unwrap()
+        .name;
+    let owner = project_databases::own_customizations(&env.ws, &db).unwrap();
+    let repo = env.dir.path().join("loose-repo");
+    fs::create_dir_all(repo.join("acme_sale")).unwrap();
+    fs::write(repo.join("acme_sale/__manifest__.py"), "{'name': 'X'}").unwrap();
+    project_context::add_module_folder(&env.ws, &owner, &repo).unwrap();
+    let chat = env
+        .ws
+        .create_session("", "Loose chat", Provider::Claude)
+        .unwrap()
+        .id;
+    env.ws.set_database(&chat, Some(&db)).unwrap();
+
+    let mut lines = Vec::new();
+    let used =
+        project_databases::database_for_odoo(&env.ws, &chat, &env.runtime, &defaults(), &mut |p| {
+            lines.push(p.to_string())
+        })
+        .unwrap();
+
+    assert_eq!(used, Some(db.clone()));
+    assert!(env.installed_on(&db, "acme_sale"));
+    assert_eq!(lines, ["Installing client modules… 1 of 1"]);
 }

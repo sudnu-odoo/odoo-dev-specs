@@ -3,18 +3,16 @@
 /**
  * Is GitHub's tool there, and can the app's key read Odoo's repositories?
  */
-export type GithubStatus = {
-  installed: boolean;
-  /**
-   * The app's key reads Odoo Community (any GitHub account can).
-   */
-  connected: boolean;
-  /**
-   * It also reads Odoo Enterprise (the account has access).
-   */
-  enterprise: boolean;
-  /**
-   * GitHub did not answer (offline, or blocked by the network).
-   */
-  unreachable: boolean;
-};
+export type GithubStatus = { installed: boolean, 
+/**
+ * The app's key reads Odoo Community (any GitHub account can).
+ */
+connected: boolean, 
+/**
+ * It also reads Odoo Enterprise (the account has access).
+ */
+enterprise: boolean, 
+/**
+ * GitHub did not answer (offline, or blocked by the network).
+ */
+unreachable: boolean, };

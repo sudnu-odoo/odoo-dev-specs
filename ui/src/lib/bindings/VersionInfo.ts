@@ -4,25 +4,20 @@ import type { SourceState } from "./SourceState";
 /**
  * A version on this computer, for the versions list.
  */
-export type VersionInfo = {
-  version: string;
-  community: SourceState;
-  enterprise: SourceState;
-  /**
-   * Unix time in milliseconds of the last update (0 when unknown).
-   */
-  updated: number;
-  /**
-   * The version's own files: its worktrees and Python environment.
-   */
-  sizeBytes: number;
-  /**
-   * Where each edition's files really are (a download or the person's folder).
-   */
-  communityPath: string | null;
-  enterprisePath: string | null;
-  /**
-   * Odoo's Python packages are installed for this version.
-   */
-  pythonReady: boolean;
-};
+export type VersionInfo = { version: string, community: SourceState, enterprise: SourceState, 
+/**
+ * Unix time in milliseconds of the last update (0 when unknown).
+ */
+updated: number, 
+/**
+ * The version's own files: its worktrees and Python environment.
+ */
+sizeBytes: number, 
+/**
+ * Where each edition's files really are (a download or the person's folder).
+ */
+communityPath: string | null, enterprisePath: string | null, 
+/**
+ * Odoo's Python packages are installed for this version.
+ */
+pythonReady: boolean, };

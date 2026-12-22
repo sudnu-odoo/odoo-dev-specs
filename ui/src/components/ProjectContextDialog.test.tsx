@@ -153,7 +153,7 @@ describe("ProjectContextDialog", () => {
     await waitFor(() => expect(a.installModules).toHaveBeenCalledWith("Acme"));
   });
 
-  it("installs even when the project has no database: the first one is made", async () => {
+  it("asks to install even when the project has no database (none is made for it)", async () => {
     const a = actions(empty);
     embedded(a);
     await userEvent.click(await screen.findByRole("button", { name: "View studio" }));

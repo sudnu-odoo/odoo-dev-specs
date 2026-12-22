@@ -29,9 +29,15 @@ const SALES = db({
 });
 const AUTO = db({ name: "specs_19_0_stock_demo", label: "Auto 19.0: stock", modules: ["stock"], auto: true });
 
-function setup(over: Partial<Databases> = {}, usage: Record<string, number> = {}, versions?: string[]) {
+function setup(
+  over: Partial<Databases> = {},
+  usage: Record<string, number> = {},
+  versions?: string[],
+  onCustomize?: (database: string) => void,
+) {
   const dbs = {
     databases: [AUTO, SALES],
+    owners: {},
     busy: {},
     creating: false,
     error: null,
@@ -52,7 +58,13 @@ function setup(over: Partial<Databases> = {}, usage: Record<string, number> = {}
     ...over,
   } as unknown as Databases;
   render(
-    <DatabasesPage dbs={dbs} usage={usage} versions={versions} defaultVersion={versions?.[0] ?? "19.0"} />,
+    <DatabasesPage
+      dbs={dbs}
+      usage={usage}
+      versions={versions}
+      defaultVersion={versions?.[0] ?? "19.0"}
+      onCustomize={onCustomize}
+    />,
   );
   return dbs;
 }
@@ -162,6 +174,20 @@ describe("DatabasesPage", () => {
     const row = screen.getByRole("listitem", { name: "Sales demo" });
     expect(row).toHaveTextContent("Copying…");
     expect(within(row).getByRole("button", { name: "Open" })).toBeDisabled();
+  });
+
+  it("gives client modules to databases outside projects; project ones show their project", async () => {
+    const onCustomize = vi.fn();
+    setup({ owners: { specs_19_0_stock_demo: "Acme" } }, {}, undefined, onCustomize);
+    const sales = screen.getByRole("listitem", { name: "Sales demo" });
+    await userEvent.click(within(sales).getByRole("button", { name: "More actions for Sales demo" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Client modules and Studio…" }));
+    expect(onCustomize).toHaveBeenCalledWith("specs_db_sales");
+
+    const owned = screen.getByRole("listitem", { name: "Auto 19.0: stock" });
+    expect(within(owned).getByText(/project Acme/)).toBeTruthy();
+    await userEvent.click(within(owned).getByRole("button", { name: /More actions/ }));
+    expect(screen.queryByRole("menuitem", { name: "Client modules and Studio…" })).toBeNull();
   });
 
   it("renames and duplicates from the row menu", async () => {

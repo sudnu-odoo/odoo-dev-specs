@@ -6,10 +6,12 @@ import type { ProjectDatabase } from "../lib/bindings/ProjectDatabase";
 
 export interface ProjectDatabaseDetailsProps {
   database: ProjectDatabase;
-  project: string;
+  /** Null for a database outside projects. */
+  project: string | null;
   busy: string | null;
   error: string | null;
-  onBack: () => void;
+  /** Absent when the details are shown on their own. */
+  onBack?: () => void;
   onOpen: () => void;
   /** Install (or update) a customization on this database. */
   onInstall: (customization: Customization) => void;
@@ -31,16 +33,19 @@ export default function ProjectDatabaseDetails({
   const standard = !d.clientModules && !d.studio;
   return (
     <div className="database-details">
-      <button type="button" className="btn-link database-details-back" onClick={onBack}>
-        ← Databases
-      </button>
+      {onBack && (
+        <button type="button" className="btn-link database-details-back" onClick={onBack}>
+          ← Databases
+        </button>
+      )}
       <div className="database-details-head">
         <div>
           <h2>
             {d.label} {d.isDefault && <span className="context-hint">★ default</span>}
           </h2>
           <p className="context-hint">
-            {d.version} {d.enterprise ? "Enterprise" : "Community"} · in project {project} · used by {d.chats}{" "}
+            {d.version} {d.enterprise ? "Enterprise" : "Community"} ·{" "}
+            {project ? `in project ${project}` : "outside projects"} · used by {d.chats}{" "}
             {d.chats === 1 ? "chat" : "chats"}
           </p>
         </div>
@@ -163,7 +168,7 @@ function ModuleRow({
       <code>{m.name}</code>
       <span className={`state state-${stateTone(s)}`}>{stateLabel(s)}</span>
       <span className="context-hint">
-        {s.kind === "updateReady" && "Files changed. Updates before the next AI reply."}
+        {s.kind === "updateReady" && "Files changed. Update when you are ready."}
         {s.kind === "cantInstall" && reasonText(s.reason)}
         {s.kind === "removedFromFolder" && "Still installed on this database."}
       </span>

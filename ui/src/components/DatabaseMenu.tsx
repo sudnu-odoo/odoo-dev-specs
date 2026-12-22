@@ -10,6 +10,8 @@ export interface DatabaseMenuProps {
   disabled?: boolean;
   onChange: (name: string | null) => void;
   onManage: () => void;
+  /** Manage the client modules and Studio export of the chosen database. */
+  onCustomize?: () => void;
   onCreate?: () => void;
   creating?: boolean;
   onOpen?: () => void;
@@ -36,6 +38,7 @@ export default function DatabaseMenu({
   disabled,
   onChange,
   onManage,
+  onCustomize,
   onCreate,
   creating = false,
   onOpen,
@@ -175,6 +178,19 @@ export default function DatabaseMenu({
                 }}
               >
                 New database…
+              </button>
+            )}
+            {onCustomize && current && (
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item menu-link"
+                onClick={() => {
+                  setOpen(false);
+                  onCustomize();
+                }}
+              >
+                Client modules and Studio…
               </button>
             )}
             <button

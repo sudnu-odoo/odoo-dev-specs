@@ -12,6 +12,8 @@ export interface DatabasesPageProps {
   defaultVersion?: string;
   /** The Odoo versions on this computer. */
   versions?: string[];
+  /** Manage the client modules and Studio export of a database outside projects. */
+  onCustomize?: (database: string) => void;
 }
 
 const selectFocus = {
@@ -32,7 +34,13 @@ const BUSY_TEXT: Record<DatabaseBusy, string> = {
   deleting: "Deleting…",
 };
 
-export default function DatabasesPage({ dbs, usage, defaultVersion = "19.0", versions }: DatabasesPageProps) {
+export default function DatabasesPage({
+  dbs,
+  usage,
+  defaultVersion = "19.0",
+  versions,
+  onCustomize,
+}: DatabasesPageProps) {
   const container = useRef<HTMLElement>(null);
   const [creatingForm, setCreatingForm] = useState(false);
   const [asking, setAsking] = useState<{ kind: "rename" | "duplicate"; db: DatabaseInfo } | null>(null);
@@ -260,7 +268,9 @@ export default function DatabasesPage({ dbs, usage, defaultVersion = "19.0", ver
             key={db.name}
             db={db}
             usedBy={usage[db.name] ?? 0}
+            project={dbs.owners[db.name] ?? null}
             busy={dbs.busy[db.name]}
+            onCustomize={onCustomize && !dbs.owners[db.name] ? () => onCustomize(db.name) : undefined}
             onOpen={() => dbs.open(db)}
             onStop={() => dbs.stop(db)}
             onRename={() => setAsking({ kind: "rename", db })}
@@ -277,7 +287,10 @@ export default function DatabasesPage({ dbs, usage, defaultVersion = "19.0", ver
 interface RowProps {
   db: DatabaseInfo;
   usedBy: number;
+  /** The project it belongs to, if any. */
+  project: string | null;
   busy?: DatabaseBusy;
+  onCustomize?: () => void;
   onOpen: () => void;
   onStop: () => void;
   onRename: () => void;
@@ -289,7 +302,9 @@ interface RowProps {
 function DatabaseRow({
   db,
   usedBy,
+  project,
   busy,
+  onCustomize,
   onOpen,
   onStop,
   onRename,
@@ -303,7 +318,10 @@ function DatabaseRow({
     appsText(db.modules),
     db.enterprise ? "Enterprise" : "Community",
     db.demoData ? "demo data" : "no demo data",
-  ].join(" · ");
+    project ? `project ${project}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const status = [
     busy ? BUSY_TEXT[busy] : db.running ? "Running" : "Stopped",
     sizeText(db.sizeBytes),
@@ -343,6 +361,7 @@ function DatabaseRow({
         label={db.label}
         disabled={!!busy}
         items={[
+          ...(onCustomize ? [{ text: "Client modules and Studio…", run: onCustomize }] : []),
           { text: "Rename", run: onRename },
           { text: "Duplicate", run: onDuplicate },
           { text: "Reset to fresh", run: onReset },
