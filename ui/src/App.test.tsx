@@ -502,7 +502,7 @@ describe("App", () => {
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Databases" }));
     expect(await screen.findByRole("heading", { name: "Databases" })).toBeInTheDocument();
-    expect(screen.getByRole("listitem", { name: "Sales demo" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: "Sales demo" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Delivery window" }));
     expect(screen.queryByRole("heading", { name: "Databases" })).not.toBeInTheDocument();
     expect(await screen.findByRole("textbox", { name: "Message" })).toBeInTheDocument();
