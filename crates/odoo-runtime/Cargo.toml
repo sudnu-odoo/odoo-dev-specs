@@ -14,5 +14,10 @@ serde.workspace = true
 serde_json.workspace = true
 libc = "0.2"
 
+[features]
+# Fake Odoo tools for other crates' tests.
+testing = []
+
 [dev-dependencies]
 tempfile.workspace = true
+odoo-runtime = { path = ".", features = ["testing"] }

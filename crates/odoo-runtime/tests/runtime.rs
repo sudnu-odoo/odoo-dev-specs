@@ -1,26 +1,19 @@
-//! The Odoo runtime against fake `git`, `python`, `psql` and `dropdb` programs:
-//! no network, PostgreSQL or real Odoo needed. The fake Odoo "server" is Python's
-//! static web server on the requested port.
+//! The Odoo runtime against the fake programs of `odoo_runtime::testing`.
 
 use std::fs;
 use std::net::TcpStream;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use odoo_runtime::runtime::{Runtime, Tools};
+use odoo_runtime::testing::fake_tools;
 use tempfile::TempDir;
 
 /// Tests write scripts and then run them; one at a time avoids "Text file busy".
 fn serial() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|p| p.into_inner())
-}
-
-fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 struct Env {
@@ -35,148 +28,7 @@ impl Env {
         let serial = serial();
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        let (log, dbs, bin) = (d.join("calls.log"), d.join("databases.txt"), d.join("bin"));
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(
-            &dbs,
-            existing
-                .iter()
-                .map(|n| format!("{n}\n"))
-                .collect::<String>(),
-        )
-        .unwrap();
-        let log = log.display();
-        let dbs = dbs.display();
-
-        // git, as the runtime uses it: a shared bare repository per edition, a shallow
-        // fetch per version (refused while `deny` exists), a worktree per version
-        // (a tiny "Odoo" checkout), the branch list, and updates.
-        script(
-            &bin.join("git"),
-            &format!(
-                r#"echo "git $*" >> '{log}'
-[ -n "$GIT_SSH_COMMAND" ] && echo "ssh: $GIT_SSH_COMMAND" >> '{d}/ssh.log'
-case "$*" in
-  *"init --bare"*) for last; do :; done; mkdir -p "$last"; exit 0;;
-  *ls-remote*)
-    [ -f '{d}/slow' ] && sleep 30
-    [ -f '{d}/deny' ] && {{ echo 'git@github.com: Permission denied (publickey).' >&2; exit 128; }}
-    printf 'a\trefs/heads/16.0\na\trefs/heads/17.0\na\trefs/heads/saas-17.4\na\trefs/heads/18.0\na\trefs/heads/saas-18.4\na\trefs/heads/19.0\na\trefs/heads/saas-19.1\na\trefs/heads/saas-19.2\na\trefs/heads/master\na\trefs/heads/19.0-fix-something\n'
-    exit 0;;
-  *" fetch "*)
-    [ -f '{d}/deny' ] && {{ echo 'git@github.com: Permission denied (publickey).' >&2; echo 'fatal: Could not read from remote repository.' >&2; exit 128; }}
-    printf 'Receiving objects:  50%% (5/10)\r' >&2
-    printf 'Receiving objects: 100%% (10/10), done.\n' >&2
-    printf 'Resolving deltas: 100%% (3/3), done.\n' >&2
-    exit 0;;
-  *"worktree add"*)
-    prev=""; target=""; for a in "$@"; do [ "$prev" = "--force" ] && target="$a"; prev="$a"; done
-    mkdir -p "$target/addons" "$target/odoo/addons" "$target/web_enterprise"
-    echo '#!/bin/sh' > "$target/odoo-bin"
-    echo 'version_info = (19, 0, 0, FINAL, 0)' > "$target/odoo/release.py"
-    printf 'psycopg2==2.9.9\npython-ldap==3.4.4\nlxml==5.2.1\n' > "$target/requirements.txt"
-    echo ".git" > "$target/.git"
-    exit 0;;
-  *"worktree remove"*)
-    prev=""; for a in "$@"; do [ "$prev" = "--force" ] && rm -rf "$a"; prev="$a"; done; exit 0;;
-  *"worktree prune"*) exit 0;;
-  *"reset --hard"*) exit 0;;
-esac
-exit 0"#,
-                d = d.display()
-            ),
-        );
-        // python: -m venv DIR | -m pip install -r FILE | <odoo-bin> args...
-        let fail = if fail_create { "exit 1" } else { ":" };
-        script(
-            &bin.join("python3"),
-            &format!(
-                r#"echo "env PYTHONPATH=$PYTHONPATH PYTHONHOME=$PYTHONHOME NOUSERSITE=$PYTHONNOUSERSITE" >> '{d}/env.log'
-if [ "$1" = "-c" ]; then
-  echo "python -c $2" >> '{log}'
-  [ -f '{d}/broken-imports' ] && {{ echo "ModuleNotFoundError: No module named 'babel'" >&2; exit 1; }}
-  exit 0
-fi
-if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
-  echo "python -m venv" >> '{log}'
-  mkdir -p "$3/bin"; ln -sf "$0" "$3/bin/python"; exit 0
-fi
-if [ "$1" = "-m" ] && [ "$2" = "pip" ]; then
-  echo "pip $*" >> '{log}'
-  for last; do :; done
-  cp "$last" '{d}/pip-requirements.txt'; exit 0
-fi
-echo "odoo $*" >> '{log}'
-db=""; port=""; init=""; prev=""
-for a in "$@"; do
-  [ "$prev" = "-d" ] && db="$a"; [ "$prev" = "--http-port" ] && port="$a"
-  [ "$a" = "--stop-after-init" ] && init=1; prev="$a"
-done
-if [ -n "$init" ]; then
-  # Like odoo-bin: the database exists as soon as it starts, ready only at the end.
-  grep -qx "$db" '{dbs}' || echo "$db" >> '{dbs}'
-  sleep 0.3
-  {fail}
-  touch '{d}/ready-'"$db"
-  # Remember what is installed, for the installed-apps query.
-  prev=""; for a in "$@"; do [ "$prev" = "-i" ] && echo "$a" | tr ',' '\n' >> '{d}/modules-'"$db"; prev="$a"; done
-  exit 0
-fi
-# A server that ignores the polite stop (ignored signals stay ignored across exec).
-[ -f '{d}/stubborn' ] && trap '' TERM
-if [ -f '{d}/crash' ]; then
-  # A worker left in the server's process group, then the server dies.
-  sleep 60 & echo $! > '{d}/worker.pid'; exit 3
-fi
-exec /usr/bin/python3 -m http.server "$port" --bind 127.0.0.1"#,
-                d = d.display()
-            ),
-        );
-        // psql -d DB -At -c SQL: copies a database, lists installed apps, or lists databases.
-        script(
-            &bin.join("psql"),
-            &format!(
-                r#"echo "psql" >> '{log}'
-db="$2"; for last; do :; done
-case "$last" in
-  *"CREATE DATABASE"*)
-    echo "psql $last" >> '{log}'
-    new=$(echo "$last" | cut -d'"' -f2); old=$(echo "$last" | cut -d'"' -f4)
-    echo "$new" >> '{dbs}'; cp '{d}/modules-'"$old" '{d}/modules-'"$new" 2>/dev/null; exit 0;;
-  *ir_module_module*)
-    # A database with no Odoo in it has no such table.
-    [ -e '{d}/empty-'"$db" ] && {{ echo 'ERROR:  relation "ir_module_module" does not exist' >&2; exit 1; }}
-    cat '{d}/modules-'"$db" 2>/dev/null; exit 0;;
-esac
-cat '{dbs}'"#,
-                d = d.display()
-            ),
-        );
-        script(
-            &bin.join("dropdb"),
-            &format!(
-                r#"echo "dropdb $*" >> '{log}'
-for last; do :; done
-grep -vx "$last" '{dbs}' > '{dbs}.tmp'; mv '{dbs}.tmp' '{dbs}'"#
-            ),
-        );
-
-        // ssh-keygen -t ed25519 -N "" -C ... -f KEY: a fake key pair.
-        script(
-            &bin.join("ssh-keygen"),
-            &format!(
-                r#"echo "ssh-keygen $*" >> '{log}'
-for last; do :; done
-echo PRIVATE > "$last"; echo "ssh-ed25519 AAAAfake odoo-dev-specs" > "$last.pub""#
-            ),
-        );
-        let tools = Tools {
-            git: bin.join("git"),
-            python: bin.join("python3"),
-            psql: bin.join("psql"),
-            dropdb: bin.join("dropdb"),
-            ssh_keygen: bin.join("ssh-keygen"),
-        };
+        let tools = fake_tools(d, existing, fail_create);
         let rt = Runtime::new(d.join("runtime"), tools)
             .with_odoo_git_url("https://example.invalid/odoo.git")
             .with_downloads_dir(d.join("odoo-versions"))
@@ -189,11 +41,7 @@ echo PRIVATE > "$last"; echo "ssh-ed25519 AAAAfake odoo-dev-specs" > "$last.pub"
     }
 
     fn calls(&self) -> Vec<String> {
-        fs::read_to_string(self.dir.path().join("calls.log"))
-            .unwrap_or_default()
-            .lines()
-            .map(String::from)
-            .collect()
+        odoo_runtime::testing::calls(self.dir.path())
     }
 
     fn count(&self, prefix: &str) -> usize {
