@@ -10,126 +10,150 @@ export interface ProjectDatabaseDetailsProps {
   database: ProjectDatabase;
   busy: string | null;
   error: string | null;
-  /** Absent when the details are not in a side panel. */
-  onClose?: () => void;
   onOpen: () => void;
   onStop?: () => void;
+  /** Make it the database new sessions of the project use. */
+  onSetDefault?: () => void;
   /** Install (or update) a customization on this database. */
   onInstall: (customization: Customization) => void;
   /** Where the person changes the custom modules and the Studio import. */
-  customizations?: ReactNode;
+  /** Where the project's custom modules or Studio import are changed, per tab. */
+  customizations?: (row: "modules" | "studio") => ReactNode;
 }
 
-/** One database: what it is, every custom module and where it stands, and what to do about it. */
+type Tab = "modules" | "studio";
+
+/**
+ * One database as an Odoo form: actions on top, its facts as a strip of
+ * stats, and a tab for its custom modules and one for its Studio import.
+ */
 export default function ProjectDatabaseDetails({
   database: d,
   busy,
   error,
-  onClose,
   onOpen,
   onStop,
+  onSetDefault,
   onInstall,
   customizations,
 }: ProjectDatabaseDetailsProps) {
+  const [tab, setTab] = useState<Tab>("modules");
   const pending = d.moduleStates.some(
     (m) => m.state.kind === "notInstalled" || m.state.kind === "updateReady",
   );
   return (
-    <section className="database-details" aria-label={`${d.label} details`}>
-      <header className="database-details-head">
-        <div>
-          <h2>{d.label}</h2>
-          <code className="database-details-id">{d.name}</code>
-        </div>
-        {onClose && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close details"
-            title="Close"
-            onClick={onClose}
-          >
-            <Icon name="close" size={18} />
-          </button>
-        )}
-      </header>
-
-      <dl className="database-facts">
-        <Fact term="Version" value={`${d.version} ${d.enterprise ? "Enterprise" : "Community"}`} />
-        <Fact term="Status" value={d.running ? "Running" : "Stopped"} />
-        <Fact term="Size" value={d.sizeBytes ? sizeText(d.sizeBytes) : "—"} />
-        <Fact term="Custom code" value={d.customLines ? `${d.customLines.toLocaleString()} lines` : "—"} />
-        <Fact term="Sessions" value={String(d.chats)} />
-        <Fact term="Last used" value={d.lastUsed ? usedText(d.lastUsed) : "—"} />
-      </dl>
-
-      <div className="database-details-actions">
+    <section className="database-form" aria-label={`${d.label} details`}>
+      <div className="database-form-actions">
         <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onOpen}>
-          {busy === "open" ? "Starting…" : "Open in browser"}
+          <Icon name="external" size={14} /> {busy === "open" ? "Starting…" : "Open in browser"}
         </button>
         {d.running && onStop && (
           <button type="button" className="btn" disabled={busy !== null} onClick={onStop}>
             Stop
           </button>
         )}
+        {onSetDefault && !d.isDefault && (
+          <button type="button" className="btn" disabled={busy !== null} onClick={onSetDefault}>
+            Set as default
+          </button>
+        )}
       </div>
 
-      {customizations && <div className="database-details-customizations">{customizations}</div>}
+      <header className="database-form-title">
+        <h3>{d.label}</h3>
+        {d.isDefault && (
+          <span className="tag" title="New sessions in this project use it">
+            Default
+          </span>
+        )}
+        <code className="database-details-id">{d.name}</code>
+      </header>
 
-      <section className="database-details-section">
-        <div className="database-details-section-head">
-          <h3>Custom modules</h3>
-          {(pending || !d.clientModules) && (
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={busy !== null}
-              onClick={() => onInstall("clientModules")}
-            >
-              {d.clientModules ? "Install and update all" : "Install custom modules"}
-            </button>
-          )}
-        </div>
-        {!d.clientModules ? (
-          <p className="context-hint">Not installed on this database.</p>
-        ) : d.moduleStates.length === 0 ? (
-          <p className="context-hint">No custom modules yet.</p>
+      <dl className="database-stats">
+        <Stat term="Version" value={`${d.version} ${d.enterprise ? "Enterprise" : "Community"}`} />
+        <Stat term="Status" value={d.running ? "Running" : "Stopped"} running={d.running} />
+        <Stat term="Size" value={d.sizeBytes ? sizeText(d.sizeBytes) : "—"} />
+        <Stat term="Custom code" value={d.customLines ? `${d.customLines.toLocaleString()} lines` : "—"} />
+        <Stat term="Sessions" value={String(d.chats)} />
+        <Stat term="Last used" value={d.lastUsed ? usedText(d.lastUsed) : "—"} />
+      </dl>
+
+      <div className="form-tabs" role="tablist" aria-label="Customizations">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "modules"}
+          className="form-tab"
+          onClick={() => setTab("modules")}
+        >
+          Custom modules <span className="project-count">{d.moduleStates.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "studio"}
+          className="form-tab"
+          onClick={() => setTab("studio")}
+        >
+          Studio import
+        </button>
+      </div>
+
+      <div className="form-tab-panel" role="tabpanel">
+        {tab === "modules" ? (
+          <>
+            <div className="form-tab-tools">
+              {(pending || !d.clientModules) && (
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  disabled={busy !== null}
+                  onClick={() => onInstall("clientModules")}
+                >
+                  {d.clientModules ? "Install and update all" : "Install custom modules"}
+                </button>
+              )}
+            </div>
+            {!d.clientModules ? (
+              <p className="context-hint">Not installed on this database.</p>
+            ) : d.moduleStates.length === 0 ? (
+              <p className="context-hint">No custom modules yet.</p>
+            ) : (
+              <ul className="module-states" aria-label="Custom modules">
+                {d.moduleStates.map((m) => (
+                  <ModuleRow
+                    key={m.name}
+                    module={m}
+                    disabled={busy !== null}
+                    onInstall={() => onInstall("clientModules")}
+                  />
+                ))}
+              </ul>
+            )}
+          </>
         ) : (
-          <ul className="module-states" aria-label="Custom modules">
-            {d.moduleStates.map((m) => (
-              <ModuleRow
-                key={m.name}
-                module={m}
+          <div className="form-tab-tools form-tab-studio">
+            {d.studioState ? (
+              <span className={`state state-${stateTone(d.studioState)}`}>{stateLabel(d.studioState)}</span>
+            ) : (
+              <p className="context-hint">
+                {d.studio ? "No Studio import yet." : "Not installed on this database."}
+              </p>
+            )}
+            {(!d.studio || (d.studioState && d.studioState.kind !== "upToDate")) && (
+              <button
+                type="button"
+                className="btn btn-small"
                 disabled={busy !== null}
-                onInstall={() => onInstall("clientModules")}
-              />
-            ))}
-          </ul>
+                onClick={() => onInstall("studio")}
+              >
+                {d.studioState?.kind === "updateReady" ? "Update" : "Install"}
+              </button>
+            )}
+          </div>
         )}
-      </section>
-
-      <section className="database-details-section">
-        <div className="database-details-section-head">
-          <h3>Studio import</h3>
-          {(!d.studio || (d.studioState && d.studioState.kind !== "upToDate")) && (
-            <button
-              type="button"
-              className="btn btn-small"
-              disabled={busy !== null}
-              onClick={() => onInstall("studio")}
-            >
-              {d.studioState?.kind === "updateReady" ? "Update" : "Install"}
-            </button>
-          )}
-        </div>
-        {d.studioState ? (
-          <span className={`state state-${stateTone(d.studioState)}`}>{stateLabel(d.studioState)}</span>
-        ) : (
-          <p className="context-hint">
-            {d.studio ? "No Studio import yet." : "Not installed on this database."}
-          </p>
-        )}
-      </section>
+        {customizations && <div className="database-details-customizations">{customizations(tab)}</div>}
+      </div>
 
       {busy === "install" && (
         <p role="status" className="context-hint">
@@ -145,11 +169,16 @@ export default function ProjectDatabaseDetails({
   );
 }
 
-function Fact({ term, value }: { term: string; value: string }) {
+function Stat({ term, value, running }: { term: string; value: string; running?: boolean }) {
   return (
-    <div>
+    <div className="database-stat">
       <dt>{term}</dt>
-      <dd>{value}</dd>
+      <dd>
+        {running !== undefined && (
+          <span className="database-dot" data-running={running ? "true" : undefined} aria-hidden="true" />
+        )}
+        {value}
+      </dd>
     </div>
   );
 }

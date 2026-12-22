@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import NewDatabaseDialog, { type Included } from "./NewDatabaseDialog";
 import ProjectDatabaseDetails from "./ProjectDatabaseDetails";
+import RowMenu from "./RowMenu";
+import { Icon } from "./Icon";
 import type { ProjectContextActions } from "./ProjectContextDialog";
 import { stateLabel, stateTone, summarize } from "../lib/moduleStates";
 import { usedText } from "../lib/odooApps";
@@ -34,14 +36,16 @@ export interface ProjectDatabasesProps {
   /** After a database or the customizations changed. */
   onChanged: () => void;
   /** Where the custom modules and the Studio import are changed, shown in the details. */
-  customizations?: ReactNode;
+  /** Where the project's custom modules or Studio import are changed, per tab. */
+  customizations?: (row: "modules" | "studio") => ReactNode;
+  onClose: () => void;
 }
 
 const ZIP = [{ name: "Zip", extensions: ["zip"] }];
 
 /**
- * The project's databases as an Odoo list. Selecting some offers to add custom
- * modules or a Studio import to all of them; a row opens its details beside the list.
+ * The project's databases as an Odoo list in a pop-up. Selecting some offers to
+ * add custom modules or a Studio import to all of them; a row opens its form.
  */
 export default function ProjectDatabases({
   project,
@@ -52,6 +56,7 @@ export default function ProjectDatabases({
   versions,
   onChanged,
   customizations,
+  onClose,
 }: ProjectDatabasesProps) {
   const [databases, setDatabases] = useState<ProjectDatabase[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -125,160 +130,207 @@ export default function ProjectDatabases({
   const toggle = (name: string) =>
     setSelected((s) => (s.includes(name) ? s.filter((n) => n !== name) : [...s, name]));
 
+  const setDefault = (name: string) => run("default", () => actions.setDefaultDatabase(project, name));
+
   return (
-    <div className={"project-databases" + (current ? " with-details" : "")}>
-      <div className="project-databases-list">
-        <div className="list-toolbar">
+    <div className="dialog sheet databases-sheet">
+      <div className="sheet-head">
+        {current ? (
+          <nav className="sheet-crumbs" aria-label="Breadcrumb">
+            <button type="button" className="sheet-crumb-link" onClick={() => setViewing(null)}>
+              Databases
+            </button>
+            <span aria-hidden="true">/</span>
+            <span className="sheet-crumb-current">{current.label}</span>
+          </nav>
+        ) : (
+          <h2>Databases</h2>
+        )}
+        <div className="sheet-tools">
           <button
             type="button"
-            className="btn btn-primary"
-            disabled={busy !== null}
-            onClick={() => setCreating(true)}
+            className="icon-btn sheet-close"
+            aria-label="Close"
+            title="Close"
+            onClick={onClose}
           >
-            {busy === "create" ? "Creating…" : "New database"}
+            <Icon name="close" size={18} />
           </button>
-          {selected.length > 0 && (
-            <div className="list-selection" role="toolbar" aria-label="Selected databases">
-              <button
-                type="button"
-                className="list-selection-count"
-                aria-label="Clear selection"
-                onClick={() => setSelected([])}
-              >
-                {selected.length} selected <span aria-hidden="true">✕</span>
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy !== null}
-                onClick={() => addTo(selected, "clientModules")}
-              >
-                Add custom module
-              </button>
-              <button
-                type="button"
-                className="btn"
-                disabled={busy !== null}
-                onClick={() => addTo(selected, "studio")}
-              >
-                Add Studio import
-              </button>
-            </div>
-          )}
         </div>
-
-        {databases && shown.length === 0 ? (
-          <p className="project-empty">
-            No database yet. One is made when a session first needs Odoo, or click New database.
-          </p>
-        ) : (
-          <table className="odoo-list">
-            <thead>
-              <tr>
-                <th className="odoo-list-check">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all databases"
-                    checked={allSelected}
-                    onChange={() => setSelected(allSelected ? [] : shown.map((d) => d.name))}
-                  />
-                </th>
-                <th>Name</th>
-                <th>Version</th>
-                <th>Custom modules</th>
-                <th>Studio</th>
-                <th>Last used</th>
-                <th className="odoo-list-number">Sessions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((d) => (
-                <tr
-                  key={d.name}
-                  className={
-                    [selected.includes(d.name) && "selected", viewing === d.name && "viewing"]
-                      .filter(Boolean)
-                      .join(" ") || undefined
-                  }
-                  onClick={() => setViewing(d.name)}
-                >
-                  <td className="odoo-list-check" onClick={(e) => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${d.label}`}
-                      checked={selected.includes(d.name)}
-                      onChange={() => toggle(d.name)}
-                    />
-                  </td>
-                  <td>
-                    <span className="odoo-list-name-cell">
-                      <button
-                        type="button"
-                        className={"star" + (d.isDefault ? " on" : "")}
-                        aria-label={
-                          d.isDefault ? `${d.label} is the default database` : `Make ${d.label} the default`
-                        }
-                        title={d.isDefault ? "Default: new sessions use it" : "Make default"}
-                        disabled={d.isDefault || busy !== null}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void run("default", () => actions.setDefaultDatabase(project, d.name));
-                        }}
-                      >
-                        {d.isDefault ? "★" : "☆"}
-                      </button>
-                      <button type="button" className="odoo-list-name" onClick={() => setViewing(d.name)}>
-                        {d.label}
-                      </button>
-                      {d.running && <span className="database-dot" data-running="true" title="Running" />}
-                    </span>
-                  </td>
-                  <td>
-                    {d.version} {d.enterprise ? "Enterprise" : "Community"}
-                  </td>
-                  <td>
-                    <ClientModulesCell database={d} />
-                  </td>
-                  <td>
-                    {d.studioState ? (
-                      <span className={`state state-${stateTone(d.studioState)}`}>
-                        {stateLabel(d.studioState)}
-                      </span>
-                    ) : (
-                      <span className="context-hint">—</span>
-                    )}
-                  </td>
-                  <td className="context-hint">{d.lastUsed ? usedText(d.lastUsed) : "—"}</td>
-                  <td className="odoo-list-number">{d.chats}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-
-        {busy === "install" && !current && (
-          <p role="status" className="context-hint">
-            Installing… this can take a few minutes.
-          </p>
-        )}
-        {error && !current && (
-          <div role="alert" className="dialog-error">
-            {error}
-          </div>
-        )}
       </div>
 
-      {current && (
-        <ProjectDatabaseDetails
-          database={current}
-          busy={busy}
-          error={error}
-          onClose={() => setViewing(null)}
-          onOpen={() => run("open", () => actions.openDatabase(current.name))}
-          onStop={() => run("stop", () => actions.stopDatabase(current.name))}
-          onInstall={(customization) => install([current.name], customization)}
-          customizations={customizations}
-        />
+      {current ? (
+        <div className="sheet-body">
+          <ProjectDatabaseDetails
+            database={current}
+            busy={busy}
+            error={error}
+            onOpen={() => run("open", () => actions.openDatabase(current.name))}
+            onStop={() => run("stop", () => actions.stopDatabase(current.name))}
+            onSetDefault={() => setDefault(current.name)}
+            onInstall={(customization) => install([current.name], customization)}
+            customizations={customizations}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="list-control">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy !== null}
+              onClick={() => setCreating(true)}
+            >
+              {busy === "create" ? "Creating…" : "New database"}
+            </button>
+            {selected.length > 0 && (
+              <div className="list-selection" role="toolbar" aria-label="Selected databases">
+                <button
+                  type="button"
+                  className="list-selection-count"
+                  aria-label="Clear selection"
+                  onClick={() => setSelected([])}
+                >
+                  {selected.length} selected <span aria-hidden="true">✕</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={() => addTo(selected, "clientModules")}
+                >
+                  <Icon name="code" size={14} /> Add custom module
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={() => addTo(selected, "studio")}
+                >
+                  <Icon name="wand" size={14} /> Add Studio import
+                </button>
+              </div>
+            )}
+            <span className="list-count">
+              {shown.length} database{shown.length === 1 ? "" : "s"}
+            </span>
+          </div>
+
+          <div className="sheet-body list-body">
+            {databases && shown.length === 0 ? (
+              <p className="project-empty">
+                No database yet. One is made when a session first needs Odoo, or click New database.
+              </p>
+            ) : (
+              <table className="odoo-list">
+                <thead>
+                  <tr>
+                    <th className="odoo-list-check">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all databases"
+                        checked={allSelected}
+                        onChange={() => setSelected(allSelected ? [] : shown.map((d) => d.name))}
+                      />
+                    </th>
+                    <th>Name</th>
+                    <th>Version</th>
+                    <th>Custom modules</th>
+                    <th>Studio</th>
+                    <th>Last used</th>
+                    <th className="odoo-list-number">Sessions</th>
+                    <th className="odoo-list-actions" aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((d) => (
+                    <tr
+                      key={d.name}
+                      className={selected.includes(d.name) ? "selected" : undefined}
+                      onClick={() => setViewing(d.name)}
+                    >
+                      <td className="odoo-list-check" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${d.label}`}
+                          checked={selected.includes(d.name)}
+                          onChange={() => toggle(d.name)}
+                        />
+                      </td>
+                      <td>
+                        <span className="odoo-list-name-cell">
+                          <button type="button" className="odoo-list-name" onClick={() => setViewing(d.name)}>
+                            {d.label}
+                          </button>
+                          {d.isDefault && (
+                            <span className="tag" title="New sessions in this project use it">
+                              Default
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="odoo-list-version">
+                          <span
+                            className="database-dot"
+                            data-running={d.running ? "true" : undefined}
+                            title={d.running ? "Running" : "Stopped"}
+                          />
+                          {d.version} {d.enterprise ? "Enterprise" : "Community"}
+                        </span>
+                      </td>
+                      <td>
+                        <ClientModulesCell database={d} />
+                      </td>
+                      <td>
+                        {d.studioState ? (
+                          <span className={`state state-${stateTone(d.studioState)}`}>
+                            {stateLabel(d.studioState)}
+                          </span>
+                        ) : (
+                          <span className="context-hint">—</span>
+                        )}
+                      </td>
+                      <td className="context-hint">{d.lastUsed ? usedText(d.lastUsed) : "—"}</td>
+                      <td className="odoo-list-number">{d.chats}</td>
+                      <td className="odoo-list-actions" onClick={(e) => e.stopPropagation()}>
+                        <RowMenu
+                          label={d.label}
+                          items={[
+                            ...(d.isDefault
+                              ? []
+                              : [
+                                  {
+                                    text: "Set as default",
+                                    icon: "pin" as const,
+                                    run: () => setDefault(d.name),
+                                  },
+                                ]),
+                            {
+                              text: "Open in browser",
+                              icon: "external" as const,
+                              run: () => void run("open", () => actions.openDatabase(d.name)),
+                            },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {busy === "install" && (
+            <p role="status" className="sheet-note">
+              Installing… this can take a few minutes.
+            </p>
+          )}
+          {error && (
+            <div role="alert" className="dialog-error">
+              {error}
+            </div>
+          )}
+        </>
       )}
 
       {creating && (
@@ -298,8 +350,19 @@ export default function ProjectDatabases({
   );
 }
 
+/** Like Odoo's progress bar: how many of the custom modules are up to date. */
 function ClientModulesCell({ database }: { database: ProjectDatabase }) {
   const summary = database.clientModules ? summarize(database.moduleStates) : null;
   if (!summary) return <span className="context-hint">—</span>;
-  return <span className={`state state-${summary.tone}`}>{summary.text}</span>;
+  const inProject = database.moduleStates.filter((m) => m.state.kind !== "removedFromFolder");
+  const done = inProject.filter((m) => m.state.kind === "upToDate").length;
+  const share = inProject.length ? done / inProject.length : 0;
+  return (
+    <span className="module-progress">
+      <span className={`module-progress-bar tone-${summary.tone}`} aria-hidden="true">
+        <i style={{ width: `${Math.round(share * 100)}%` }} />
+      </span>
+      <span className={`state state-${summary.tone}`}>{summary.text}</span>
+    </span>
+  );
 }

@@ -102,14 +102,14 @@ function ProjectContents({
     } else refresh();
   }
 
-  const customizations = (
+  const customizations = (row: "modules" | "studio") => (
     <ProjectContextDialog
       key={contextKey}
       project={name}
       actions={actions}
       onClose={() => {}}
       embedded
-      rows={["modules", "studio"]}
+      rows={[row]}
       onChanged={refresh}
     />
   );
@@ -214,37 +214,20 @@ function ProjectContents({
       )}
       {popup === "databases" && (
         <Modal label="Databases" onClose={() => setPopup(null)} width={SHEET_WIDTH}>
-          <div className="dialog sheet databases-sheet">
-            <div className="sheet-head">
-              <h2>Databases</h2>
-              <div className="sheet-tools">
-                <button
-                  type="button"
-                  className="icon-btn sheet-close"
-                  aria-label="Close"
-                  title="Close"
-                  onClick={() => setPopup(null)}
-                >
-                  <Icon name="close" size={18} />
-                </button>
-              </div>
-            </div>
-            <div className="sheet-body">
-              <ProjectDatabases
-                project={name}
-                actions={actions}
-                clientModules={clientModules}
-                hasStudio={hasStudio}
-                defaultVersion={defaultVersion}
-                versions={versions}
-                customizations={customizations}
-                onChanged={() => {
-                  refresh();
-                  setContextKey((n) => n + 1);
-                }}
-              />
-            </div>
-          </div>
+          <ProjectDatabases
+            project={name}
+            actions={actions}
+            clientModules={clientModules}
+            hasStudio={hasStudio}
+            defaultVersion={defaultVersion}
+            versions={versions}
+            customizations={customizations}
+            onClose={() => setPopup(null)}
+            onChanged={() => {
+              refresh();
+              setContextKey((n) => n + 1);
+            }}
+          />
         </Modal>
       )}
     </div>

@@ -69,6 +69,7 @@ const show = (a: ProjectDatabaseActions, onChanged = vi.fn()) =>
       hasStudio
       defaultVersion="19.0"
       onChanged={onChanged}
+      onClose={vi.fn()}
     />,
   );
 
@@ -105,10 +106,13 @@ describe("ProjectDatabases", () => {
     expect(screen.getByRole("toolbar", { name: "Selected databases" })).toBeTruthy();
   });
 
-  it("makes a database the default for new chats", async () => {
+  it("tags the default database and makes another one the default for new sessions", async () => {
     const a = actions();
     show(a);
-    await userEvent.click(await screen.findByRole("button", { name: "Make Acme test the default" }));
+    const row = (await screen.findByRole("button", { name: "Acme client setup" })).closest("tr")!;
+    expect(within(row).getByText("Default")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "More actions for Acme test" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Set as default/ }));
     expect(a.setDefaultDatabase).toHaveBeenCalledWith("Acme", "specs_test");
   });
 
@@ -144,15 +148,16 @@ describe("ProjectDatabases", () => {
     expect(within(modules).getByText("Can't install")).toBeTruthy();
     expect(within(modules).getByText(/Needs “partner_firstname”/)).toBeTruthy();
     expect(within(modules).getByText("Removed from folder")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Close details" }));
-    expect(screen.queryByRole("list", { name: "Custom modules" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Acme test" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Databases" }));
+    expect(screen.getByRole("table")).toBeTruthy();
   });
 
   it("installs the client modules on a standard database from its page", async () => {
     const a = actions();
     show(a);
     await userEvent.click(await screen.findByRole("button", { name: "Acme standard" }));
-    expect(screen.getAllByText("Not installed on this database.").length).toBe(2);
+    expect(screen.getByText("Not installed on this database.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Install custom modules" }));
     expect(a.installCustomization).toHaveBeenCalledWith("Acme", ["specs_standard"], "clientModules");
   });
