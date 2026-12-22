@@ -3,6 +3,7 @@ import type { Attachment } from "./lib/bindings/Attachment";
 import { useAppTheme } from "./lib/canvasTheme";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { useDatabases } from "./app/useDatabases";
+import type { DatabaseInfo } from "./lib/types";
 import { useOdooVersions } from "./app/useOdooVersions";
 import { useSetup } from "./app/useSetup";
 import { newestFirst, preferredVersion } from "./lib/versions";
@@ -62,6 +63,21 @@ const contextActions: ProjectPageActions = {
 import SearchPalette from "./components/SearchPalette";
 import { useShortcut } from "./app/useShortcut";
 import { getTextSize, setTextSize, stepTextSize, useAppTextSize } from "./lib/textSize";
+
+/**
+ * The databases a chat may pick: its project's own (a database belongs to one
+ * project), or, outside projects, those of no project in the chat's version
+ * (only they can serve its screenshots).
+ */
+function chatDatabases(
+  all: DatabaseInfo[],
+  owners: Record<string, string>,
+  project: string,
+  version: string | null,
+): DatabaseInfo[] {
+  if (project) return all.filter((d) => owners[d.name] === project);
+  return all.filter((d) => !owners[d.name] && (!version || d.version === version));
+}
 
 export default function App() {
   useAppTheme();
@@ -133,6 +149,11 @@ export default function App() {
   );
   const sessionHosting = openSession?.hosting ?? null;
   const sessionVersion = openSession?.version ?? null;
+  const chatProject = app.selected?.project ?? "";
+  const pickable = useMemo(
+    () => chatDatabases(dbs.databases, dbs.owners, chatProject, sessionVersion),
+    [dbs.databases, dbs.owners, chatProject, sessionVersion],
+  );
   const sessionDatabase = openSession?.database ?? null;
   const reloadDatabases = dbs.reload;
   useEffect(() => {
@@ -194,10 +215,7 @@ export default function App() {
             onChange={app.setSessionTarget}
           />
           <DatabaseMenu
-            // Only databases of the session's version can serve its screenshots.
-            databases={
-              sessionVersion ? dbs.databases.filter((d) => d.version === sessionVersion) : dbs.databases
-            }
+            databases={pickable}
             selected={sessionDatabase}
             disabled={app.chat.running}
             onChange={(name) => app.setSessionDatabase(name)}

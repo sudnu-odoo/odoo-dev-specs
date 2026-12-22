@@ -1,7 +1,7 @@
 use super::databases::with_odoo;
 use super::{with_workspace, AppState, CmdResult};
 use specs_core::project_databases::{
-    self, Customization, DatabaseDefaults, NewProjectDatabase, ProjectDatabase, VersionGuess,
+    self, Customization, NewProjectDatabase, ProjectDatabase, VersionGuess,
 };
 use specs_core::workspace::ProjectInfo;
 use tauri::State;
@@ -140,12 +140,7 @@ pub async fn project_databases(
     project: String,
 ) -> CmdResult<Vec<ProjectDatabase>> {
     let ws = state.workspace.clone();
-    with_odoo(&state, move |o| {
-        // Changed modules show as such as soon as the page opens.
-        specs_core::project_context::sync_addons(&ws, &project)?;
-        project_databases::list(&ws, &project, o)
-    })
-    .await
+    with_odoo(&state, move |o| project_databases::list(&ws, &project, o)).await
 }
 
 /// Make a database in the project (can take minutes).
@@ -188,6 +183,15 @@ pub async fn install_project_customization(
         project_databases::install_on(&ws, &project, &databases, customization, o)
     })
     .await
+}
+
+/// Every database that belongs to a project, with its project: chats pick only
+/// from their project's databases.
+#[tauri::command]
+pub async fn database_projects(
+    state: State<'_, AppState>,
+) -> CmdResult<std::collections::BTreeMap<String, String>> {
+    with_workspace(&state, project_databases::owners).await
 }
 
 /// The Odoo version the client modules are written for, to suggest for a new
@@ -241,18 +245,13 @@ pub async fn leave_out_project_module(
     .await
 }
 
-/// Install the project's customizations into each of its databases, making the
-/// first database when the project has none (can take minutes).
+/// Install the project's customizations on the databases that get them, right
+/// after they were added or imported (can take minutes). A project without a
+/// database gets none: the first is made when the AI needs Odoo.
 #[tauri::command]
 pub async fn install_project_modules(state: State<'_, AppState>, project: String) -> CmdResult<()> {
     let ws = state.workspace.clone();
-    let settings = state.settings.load();
-    let defaults = DatabaseDefaults {
-        version: settings.default_version,
-        demo_data: settings.demo_data,
-    };
     with_odoo(&state, move |o| {
-        project_databases::ensure_database(&ws, &project, o, &defaults)?;
         project_databases::install_on_all(&ws, &project, o)
     })
     .await

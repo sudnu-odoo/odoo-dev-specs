@@ -67,7 +67,6 @@ impl Env {
     fn prepare(&self, chat: &str) -> String {
         project_databases::prepare_chat_database(&self.ws, chat, &self.runtime, &defaults())
             .unwrap()
-            .database
     }
 
     /// The last odoo-bin call that installed modules on `db`.
@@ -94,8 +93,9 @@ fn defaults() -> DatabaseDefaults {
     }
 }
 
-fn copies_dir(ws: &Workspace) -> std::path::PathBuf {
-    project_context::dir(ws, "Acme").unwrap().join("addons")
+/// Where the test's client modules are linked from: Odoo runs them from there.
+fn client_repo(env: &Env) -> std::path::PathBuf {
+    env.dir.path().join("client-repo").canonicalize().unwrap()
 }
 
 fn installs(call: &str, module: &str, addons: &Path) -> bool {
@@ -121,7 +121,7 @@ fn a_chat_in_a_project_without_a_database_gets_one_with_the_client_modules() {
     );
     let install = env.last_install_on(&db);
     assert!(
-        installs(&install, "acme_sale", &copies_dir(&env.ws)),
+        installs(&install, "acme_sale", &client_repo(&env)),
         "{install}"
     );
 }
@@ -163,7 +163,7 @@ fn client_modules_added_after_the_database_are_installed_before_the_next_turn() 
 
     let install = env.last_install_on(&db);
     assert!(
-        installs(&install, "acme_stock", &copies_dir(&env.ws)),
+        installs(&install, "acme_stock", &client_repo(&env)),
         "{install}"
     );
 }
@@ -247,7 +247,7 @@ fn client_modules_can_be_installed_on_a_standard_database_later() {
 
     let install = env.last_install_on(&standard);
     assert!(
-        installs(&install, "acme_sale", &copies_dir(&env.ws)),
+        installs(&install, "acme_sale", &client_repo(&env)),
         "{install}"
     );
     assert!(project_databases::list(&env.ws, "Acme", &env.runtime).unwrap()[0].client_modules);
@@ -262,6 +262,8 @@ fn a_database_belongs_to_one_project_only() {
     let err = project_context::link_database(&env.ws, "Telbix", &db).unwrap_err();
 
     assert!(format!("{err:#}").contains("Acme"), "{err:#}");
+    let owners = project_databases::owners(&env.ws).unwrap();
+    assert_eq!(owners.get(&db).map(String::as_str), Some("Acme"));
 }
 
 #[test]
@@ -371,7 +373,6 @@ fn installed_client_modules_are_up_to_date_until_their_files_change() {
 
     let file = env.dir.path().join("client-repo/acme_stock/models.py");
     fs::write(file, "# changed by the consultant").unwrap();
-    project_context::sync_addons(&env.ws, "Acme").unwrap();
 
     assert_eq!(env.state_of(&db, "acme_stock"), ModuleState::UpdateReady);
     assert_eq!(env.state_of(&db, "acme_sale"), ModuleState::UpToDate);
@@ -453,7 +454,6 @@ fn a_module_gone_from_the_folder_but_still_installed_is_shown_as_removed() {
     let db = env.prepare(&env.chat());
 
     fs::remove_dir_all(env.dir.path().join("client-repo/acme_legacy")).unwrap();
-    project_context::sync_addons(&env.ws, "Acme").unwrap();
 
     assert_eq!(
         env.state_of(&db, "acme_legacy"),

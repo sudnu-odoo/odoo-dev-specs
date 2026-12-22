@@ -3,4 +3,4 @@
 /**
  * Odoo source found on the computer (e.g. an odev worktree), by version.
  */
-export type FoundSource = { version: string, community: string, enterprise: string | null, };
+export type FoundSource = { version: string; community: string; enterprise: string | null };

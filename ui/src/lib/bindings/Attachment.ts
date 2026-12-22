@@ -3,25 +3,27 @@
 /**
  * An attached file, as the chat shows it and the AI is told about it.
  */
-export type Attachment = { 
-/**
- * The file the person chose, e.g. "quotation.pdf".
- */
-name: string, 
-/**
- * What is kept for the AI, relative to the session: the text of a document
- * (e.g. "attachments/quotation.md"), or a picture or code file as it is.
- */
-storedFile: string, 
-/**
- * The layout picture, relative to the session.
- */
-layoutImage: string | null, pages: number, 
-/**
- * How many pieces of personal data were removed.
- */
-removed: number, 
-/**
- * Its pages are pictures without text (a scan): only the layout can be used.
- */
-scanned: boolean, };
+export type Attachment = {
+  /**
+   * The file the person chose, e.g. "quotation.pdf".
+   */
+  name: string;
+  /**
+   * What is kept for the AI, relative to the session: the text of a document
+   * (e.g. "attachments/quotation.md"), or a picture or code file as it is.
+   */
+  storedFile: string;
+  /**
+   * The layout picture, relative to the session.
+   */
+  layoutImage: string | null;
+  pages: number;
+  /**
+   * How many pieces of personal data were removed.
+   */
+  removed: number;
+  /**
+   * Its pages are pictures without text (a scan): only the layout can be used.
+   */
+  scanned: boolean;
+};

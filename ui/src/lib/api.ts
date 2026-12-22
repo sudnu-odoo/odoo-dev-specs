@@ -84,6 +84,8 @@ export const api = {
   installProjectCustomization: (project: string, databases: string[], customization: Customization) =>
     invoke<void>("install_project_customization", { project, databases, customization }),
   clientModulesVersion: (project: string) => invoke<VersionGuess>("client_modules_version", { project }),
+  /** Database name → the project it belongs to. */
+  databaseProjects: () => invoke<Record<string, string>>("database_projects"),
   /** Link a folder of the client's modules (an Odoo.sh repository). */
   addProjectModuleFolder: (project: string, path: string) =>
     invoke<ModuleFolder>("add_project_module_folder", { project, path }),

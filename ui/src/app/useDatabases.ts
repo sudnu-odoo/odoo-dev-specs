@@ -10,13 +10,18 @@ export type DatabaseBusy = "starting" | "stopping" | "copying" | "resetting" | "
 /** The local Odoo databases and the actions on them. */
 export function useDatabases() {
   const [databases, setDatabases] = useState<DatabaseInfo[]>([]);
+  /** Database name → the project it belongs to. */
+  const [owners, setOwners] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, DatabaseBusy>>({});
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      setDatabases(await api.listDatabases());
+      const [all, byProject] = await Promise.all([api.listDatabases(), api.databaseProjects()]);
+      setDatabases(all);
+      // A fresh but equal map would re-render every reader for nothing.
+      setOwners((old) => (JSON.stringify(old) === JSON.stringify(byProject) ? old : byProject));
     } catch (e) {
       setError(String(e));
     }
@@ -132,6 +137,7 @@ export function useDatabases() {
 
   return {
     databases,
+    owners,
     formFor,
     busy,
     creating,

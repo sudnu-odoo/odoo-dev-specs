@@ -5,8 +5,10 @@ import type { VersionInfo } from "./VersionInfo";
  * The Odoo versions on this computer, and where downloads go. Local only, so it
  * answers at once; the versions Odoo publishes come from `odoo_published_versions`.
  */
-export type OdooVersions = { downloaded: Array<VersionInfo>, 
-/**
- * The folder downloads go to, e.g. ~/odoo-versions (one folder per version).
- */
-downloadsFolder: string, };
+export type OdooVersions = {
+  downloaded: Array<VersionInfo>;
+  /**
+   * The folder downloads go to, e.g. ~/odoo-versions (one folder per version).
+   */
+  downloadsFolder: string;
+};

@@ -64,6 +64,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             projects::set_default_project_database,
             projects::install_project_customization,
             projects::client_modules_version,
+            projects::database_projects,
             projects::add_project_module_folder,
             projects::remove_project_module_folder,
             projects::leave_out_project_module,

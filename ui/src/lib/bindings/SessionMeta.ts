@@ -2,30 +2,36 @@
 import type { Hosting } from "./Hosting";
 import type { Provider } from "./Provider";
 
-export type SessionMeta = { id: string, title: string, provider: Provider, 
-/**
- * Unix time in milliseconds.
- */
-created_at: number, updated_at: number, 
-/**
- * True once the AI CLI has a conversation for this session (later turns resume it).
- */
-started: boolean, 
-/**
- * The provider's own conversation id, for CLIs that pick it themselves (Antigravity).
- */
-conversation_id: string | null, 
-/**
- * The local Odoo database the session's screenshots use (`None` = Auto, not
- * chosen yet). Kept in its own file, which the screenshot tool also writes.
- */
-database: string | null, 
-/**
- * Where the client's Odoo runs; `None` until chosen. The AI is told it with
- * every message.
- */
-hosting: Hosting | null, 
-/**
- * The client's Odoo version: an Odoo branch, e.g. "19.0" or "saas-19.2".
- */
-version: string | null, pinned?: boolean, };
+export type SessionMeta = {
+  id: string;
+  title: string;
+  provider: Provider;
+  /**
+   * Unix time in milliseconds.
+   */
+  created_at: number;
+  updated_at: number;
+  /**
+   * True once the AI CLI has a conversation for this session (later turns resume it).
+   */
+  started: boolean;
+  /**
+   * The provider's own conversation id, for CLIs that pick it themselves (Antigravity).
+   */
+  conversation_id: string | null;
+  /**
+   * The local Odoo database the session's screenshots use (`None` = Auto, not
+   * chosen yet). Kept in its own file, which the screenshot tool also writes.
+   */
+  database: string | null;
+  /**
+   * Where the client's Odoo runs; `None` until chosen. The AI is told it with
+   * every message.
+   */
+  hosting: Hosting | null;
+  /**
+   * The client's Odoo version: an Odoo branch, e.g. "19.0" or "saas-19.2".
+   */
+  version: string | null;
+  pinned?: boolean;
+};

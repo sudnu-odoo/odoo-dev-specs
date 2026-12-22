@@ -17,7 +17,7 @@ pub use self::states::{CantInstallReason, ModuleState, ModuleStatus};
 pub use crate::project_context::Customization;
 use crate::project_context::{
     self, client_module_dirs, link_database, linked_databases, project_modules, set_included,
-    sync_addons, LinkedDatabase, ProjectModule,
+    LinkedDatabase, ProjectModule,
 };
 use crate::workspace::Workspace;
 
@@ -26,14 +26,6 @@ pub struct DatabaseDefaults {
     /// Used when the chat has no Odoo version of its own.
     pub version: String,
     pub demo_data: bool,
-}
-
-/// The project database a chat will run on, ready for an AI turn.
-pub struct PreparedDatabase {
-    pub database: String,
-    /// What went wrong without stopping the turn, e.g. a client module whose
-    /// copy could not be refreshed and is installed from its last copy.
-    pub problems: Vec<String>,
 }
 
 /// A database the person makes in a project.
@@ -106,16 +98,12 @@ pub fn prepare_chat_database(
     chat: &str,
     runtime: &Runtime,
     defaults: &DatabaseDefaults,
-) -> Result<PreparedDatabase> {
+) -> Result<String> {
     let project = ws.project_of(chat)?;
     ensure!(!project.trim().is_empty(), "This chat is not in a project.");
-    let problems = sync_addons(ws, &project)?;
     let database = chat_database(ws, &project, chat, runtime, defaults)?;
     install_customizations(ws, &project, &database, runtime)?;
-    Ok(PreparedDatabase {
-        database: database.name,
-        problems,
-    })
+    Ok(database.name)
 }
 
 /// The project's databases that still exist, in order, with where each client
@@ -227,7 +215,6 @@ pub fn create(
         new.client_modules,
     )?;
     set_included(ws, project, &name, Customization::Studio, new.studio)?;
-    sync_addons(ws, project)?;
     install_customizations(ws, project, &linked(ws, project, &name)?, runtime)?;
     Ok(name)
 }
@@ -255,7 +242,7 @@ pub fn install_on(
     for db in databases {
         set_included(ws, project, db, customization, true)?;
     }
-    let mut errors = sync_addons(ws, project)?;
+    let mut errors = Vec::new();
     for db in databases {
         let done =
             linked(ws, project, db).and_then(|d| install_customizations(ws, project, &d, runtime));
@@ -267,41 +254,13 @@ pub fn install_on(
     Ok(())
 }
 
-/// Make the project's first database when it has none (see
-/// [`prepare_chat_database`] for what it is made with).
-///
-/// # Errors
-/// The database cannot be made or its customizations cannot be installed.
-pub fn ensure_database(
-    ws: &Workspace,
-    project: &str,
-    runtime: &Runtime,
-    defaults: &DatabaseDefaults,
-) -> Result<()> {
-    if !list(ws, project, runtime)?.is_empty() {
-        return Ok(());
-    }
-    let version = match client_modules_version(ws, project)? {
-        VersionGuess::One(version) => version,
-        VersionGuess::Unknown | VersionGuess::Mixed(_) => defaults.version.clone(),
-    };
-    create(
-        ws,
-        project,
-        &first_database(ws, project, &version, defaults.demo_data)?,
-        runtime,
-    )?;
-    Ok(())
-}
-
 /// Put what each database of the project should get on it, installing what it
 /// lacks.
 ///
 /// # Errors
 /// One or more databases could not be updated; each is named in the error.
 pub fn install_on_all(ws: &Workspace, project: &str, runtime: &Runtime) -> Result<()> {
-    // Installed from the last good copy, but the person should know it is old.
-    let mut errors = sync_addons(ws, project)?;
+    let mut errors = Vec::new();
     for db in linked_databases(ws, project)? {
         if let Err(e) = install_customizations(ws, project, &db, runtime) {
             errors.push(format!("{}: {e:#}", db.name));
@@ -309,6 +268,22 @@ pub fn install_on_all(ws: &Workspace, project: &str, runtime: &Runtime) -> Resul
     }
     ensure!(errors.is_empty(), "{}", errors.join("\n"));
     Ok(())
+}
+
+/// Every database that belongs to a project, with its project.
+///
+/// # Errors
+/// The projects cannot be read.
+pub fn owners(ws: &Workspace) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut owners = std::collections::BTreeMap::new();
+    for project in ws.list()? {
+        for db in linked_databases(ws, &project.name)? {
+            owners
+                .entry(db.name)
+                .or_insert_with(|| project.name.clone());
+        }
+    }
+    Ok(owners)
 }
 
 /// Older versions let a database be linked to several projects. Keep each such
@@ -466,11 +441,9 @@ fn install_customizations(
         version: &info.version,
         available: &available,
     };
-    // A module not copied yet waits for the next sync.
     let workable: Vec<&ProjectModule> = modules
         .iter()
-        .filter(|m| gets(database, m.customization))
-        .filter(|m| !m.stamp.is_empty() && blocker(m, &target).is_none())
+        .filter(|m| gets(database, m.customization) && blocker(m, &target).is_none())
         .collect();
     let mut folders: Vec<std::path::PathBuf> = workable
         .iter()

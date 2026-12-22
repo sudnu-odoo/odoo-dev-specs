@@ -16,10 +16,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
 
 use anyhow::{ensure, Context, Result};
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil::write_atomic;
@@ -33,9 +31,6 @@ const INSTRUCTIONS: &str = "instructions.md";
 const MODULES: &str = "modules";
 const MEMORY: &str = "memory.md";
 const SETTINGS: &str = "project.json";
-const ADDONS: &str = "addons";
-/// In a module's copy: the fingerprint of the module it was copied from.
-const SYNCED: &str = ".synced";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -77,9 +72,6 @@ pub enum ModuleSource {
 pub struct ContextModule {
     pub name: String,
     pub source: ModuleSource,
-    /// Records of business data (contacts, products...) left out when imported.
-    #[serde(default)]
-    pub removed_records: u32,
     /// Where a custom module was imported from.
     #[serde(default)]
     pub path: Option<String>,
@@ -138,14 +130,6 @@ pub struct LinkedDatabase {
     pub is_default: bool,
     pub client_modules: bool,
     pub studio: bool,
-}
-
-/// What a database runs with: the folders on the addons path, and the modules to
-/// install.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Addons {
-    pub folders: Vec<PathBuf>,
-    pub modules: Vec<String>,
 }
 
 /// The project's context folder; it may not exist yet (see [`create_dir`]).
@@ -207,7 +191,6 @@ pub fn read(ws: &Workspace, project: &str) -> Result<ProjectContext> {
             .unwrap_or(ContextModule {
                 source: source_of(&e.path()),
                 name,
-                removed_records: 0,
                 path: None,
             })
         })
@@ -376,7 +359,7 @@ fn folder_modules(f: &FolderSetting) -> Vec<String> {
 }
 
 /// Link a folder of the client's modules (one module or a repository of them): it
-/// is read where it is, so the project follows the repository.
+/// is read and installed where it is, so the project follows the repository.
 pub fn add_module_folder(ws: &Workspace, project: &str, path: &Path) -> Result<ModuleFolder> {
     ensure!(path.is_dir(), "Choose the folder of the client's modules.");
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
@@ -430,100 +413,32 @@ fn linked_modules(root: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Bring the copies of the linked folders' modules up to date, customer records
-/// left out, and remove copies no longer linked. Returns what could not be done;
-/// a module whose copy failed keeps its last copy.
-///
-/// # Errors
-/// The project's context folder cannot be found.
-pub fn sync_addons(ws: &Workspace, project: &str) -> Result<Vec<String>> {
-    let root = dir(ws, project)?;
-    let linked = root.join(ADDONS);
-    let modules = linked_modules(&root);
-    let mut problems = Vec::new();
-    for (name, module) in &modules {
-        if let Err(e) = sync_module(module, &linked.join(name)) {
-            problems.push(format!("{name} could not be copied again: {e:#}"));
-        }
-    }
-    for e in entries(&linked)? {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !modules.iter().any(|(n, _)| *n == name) {
-            if let Err(e) = remove_dir(&e.path()) {
-                problems.push(format!("{e:#}"));
-            }
-        }
-    }
-    Ok(problems)
-}
-
-/// What a database of the project runs with: the copies of the linked modules
-/// made by [`sync_addons`] and the uploaded custom modules (client modules), and
-/// the Studio export, each when the database gets it.
-pub fn addons(ws: &Workspace, project: &str, database: &LinkedDatabase) -> Result<Addons> {
-    let root = dir(ws, project)?;
-    let linked = root.join(ADDONS);
-    let mut folders = vec![];
-    let mut modules: Vec<String> = Vec::new();
-    if database.client_modules {
-        modules = linked_modules(&root)
-            .into_iter()
-            .map(|(name, _)| name)
-            .filter(|name| linked.join(name).is_dir())
-            .collect();
-        if !modules.is_empty() {
-            folders.push(linked);
-        }
-    }
-    let uploaded: Vec<String> = read(ws, project)?
-        .modules
-        .into_iter()
-        .filter(|m| match m.source {
-            ModuleSource::Module => database.client_modules,
-            ModuleSource::Studio => database.studio,
-        })
-        .map(|m| m.name)
-        .collect();
-    if !uploaded.is_empty() {
-        folders.push(modules_dir(ws, project)?);
-        modules.extend(uploaded);
-    }
-    Ok(Addons { folders, modules })
-}
-
 /// A module the client gave the project, as databases install it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectModule {
     pub name: String,
     pub customization: Customization,
-    /// The folder Odoo installs it from (a copy without customer records).
+    /// The folder Odoo installs it from: where it is linked from, or its upload.
     pub dir: PathBuf,
     /// Changes whenever one of its files is added, removed or changed.
     pub stamp: String,
 }
 
-/// Every module the client gave the project: the copies of the linked modules
-/// (made by [`sync_addons`]; a module not copied yet has an empty stamp) and the
-/// uploaded ones.
+/// Every module the client gave the project: the linked ones, where they are,
+/// and the uploaded ones.
 ///
 /// # Errors
 /// The project's context folder cannot be found.
 pub fn project_modules(ws: &Workspace, project: &str) -> Result<Vec<ProjectModule>> {
-    let root = dir(ws, project)?;
-    let copies = root.join(ADDONS);
-    let mut modules: Vec<ProjectModule> = linked_modules(&root)
-        .into_iter()
-        .map(|(name, _)| {
-            let dir = copies.join(&name);
-            let stamp = fs::read_to_string(dir.join(SYNCED)).unwrap_or_default();
-            ProjectModule {
-                name,
-                customization: Customization::ClientModules,
-                dir,
-                stamp,
-            }
-        })
-        .collect();
+    let mut modules = Vec::new();
+    for (name, dir) in linked_modules(&dir(ws, project)?) {
+        modules.push(ProjectModule {
+            stamp: fingerprint(&dir)?,
+            name,
+            customization: Customization::ClientModules,
+            dir,
+        });
+    }
     let uploaded = modules_dir(ws, project)?;
     for m in read(ws, project)?.modules {
         let dir = uploaded.join(&m.name);
@@ -558,20 +473,6 @@ pub fn client_module_dirs(ws: &Workspace, project: &str) -> Result<Vec<PathBuf>>
             .map(|m| uploaded.join(m.name)),
     );
     Ok(dirs)
-}
-
-/// Copy a module again only when one of its files was added, removed or changed
-/// since the last copy. The old copy stays until the new one is complete.
-fn sync_module(from: &Path, to: &Path) -> Result<()> {
-    const STAMP: &str = SYNCED;
-    let stamp = fingerprint(from)?;
-    if fs::read_to_string(to.join(STAMP)).is_ok_and(|s| s == stamp) {
-        return Ok(());
-    }
-    let staged = stage_dir(to)?;
-    copy_module(from, staged.path())?;
-    fs::write(staged.path().join(STAMP), stamp)?;
-    replace_dir(staged, to)
 }
 
 /// A hash of every file's path, size and modification time under `dir`.
@@ -691,8 +592,7 @@ pub fn import_modules(ws: &Workspace, project: &str, path: &Path) -> Result<Vec<
     import(ws, project, path, ModuleSource::Module)
 }
 
-/// Records of business data (contacts, products, orders...) are left out: only
-/// how Odoo is customized stays.
+/// Copy the modules found at `path` into the project, as they are.
 fn import(
     ws: &Workspace,
     project: &str,
@@ -739,12 +639,10 @@ fn import(
             .into_owned();
         let target = target_root.join(&name);
         let staged = stage_dir(&target)?;
-        let removed =
-            copy_module(&module, staged.path()).with_context(|| format!("copying {name}"))?;
+        copy_module(&module, staged.path()).with_context(|| format!("copying {name}"))?;
         let info = ContextModule {
             name,
             source: kind,
-            removed_records: removed,
             path: (kind == ModuleSource::Module).then(|| module.display().to_string()),
         };
         write_atomic(
@@ -807,16 +705,12 @@ and say when a request touches one.",
             names.join(", ")
         ));
     }
-    if !ctx.module_folders.is_empty() {
-        let names: Vec<String> = ctx
-            .module_folders
-            .iter()
-            .flat_map(|f| f.modules.clone())
-            .collect();
+    for folder in &ctx.module_folders {
         out.push_str(&format!(
-            "\nThe client's custom modules, in {ADDONS}/: {}. Read them there before saying \
+            "\nThe client's custom modules in {}: {}. Read them there before saying \
 what exists or proposing a change.",
-            names.join(", ")
+            folder.path,
+            folder.modules.join(", ")
         ));
     }
     let memory = root.join(MEMORY);
@@ -895,74 +789,21 @@ fn source_of(module: &Path) -> ModuleSource {
     }
 }
 
-/// Models whose records say how Odoo is customized, not who the client works with.
-fn is_customization(model: &str) -> bool {
-    model.starts_with("ir.")
-        || model.starts_with("base.automation")
-        || model.starts_with("mail.template")
-        || model.starts_with("mail.activity.type")
-        || model.starts_with("report.paperformat")
-        || model.starts_with("res.groups")
-        || model.starts_with("studio.")
-        || model.starts_with("web_studio.")
-        || model.starts_with("website.page")
-        || model.starts_with("product.attribute")
-        || model.starts_with("uom.")
-}
-
-/// Copy a module, leaving out records of business data; returns how many were left out.
-fn copy_module(from: &Path, to: &Path) -> Result<u32> {
+/// Copy a module as it is, less caches and hidden folders.
+fn copy_module(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
-    let mut removed = 0;
     for entry in fs::read_dir(from)?.flatten() {
         let path = entry.path();
         let name = entry.file_name();
         let target = to.join(&name);
         let lower = name.to_string_lossy().to_lowercase();
         if path.is_dir() {
-            if lower.starts_with('.') || lower == "__pycache__" {
-                continue;
-            }
-            removed += copy_module(&path, &target)?;
-        } else if lower.ends_with(".xml") {
-            let text = fs::read_to_string(&path)
-                .with_context(|| format!("reading {} as text", path.display()))?;
-            let (clean, n) = without_business_records(&text);
-            removed += n;
-            fs::write(&target, clean)?;
-        } else if lower.ends_with(".csv") {
-            // A CSV file loads the records of the model it is named after.
-            let model = lower.trim_end_matches(".csv").replace('_', ".");
-            if is_customization(&model) {
-                fs::copy(&path, &target)?;
-            } else {
-                removed += fs::read_to_string(&path)
-                    .map(|t| t.lines().count().saturating_sub(1) as u32)
-                    .unwrap_or(0);
+            if !lower.starts_with('.') && lower != "__pycache__" {
+                copy_module(&path, &target)?;
             }
         } else if !lower.ends_with(".pyc") {
             fs::copy(&path, &target)?;
         }
     }
-    Ok(removed)
-}
-
-fn without_business_records(xml: &str) -> (String, u32) {
-    static RECORD: OnceLock<Regex> = OnceLock::new();
-    let re = RECORD.get_or_init(|| {
-        Regex::new(
-            r#"(?s)[ \t]*<record\b[^>]*\bmodel="([^"]+)"[^>]*?(?:/>|>.*?</record>)[ \t]*\n?"#,
-        )
-        .unwrap()
-    });
-    let mut removed = 0;
-    let clean = re.replace_all(xml, |c: &regex::Captures| {
-        if is_customization(&c[1]) {
-            c[0].to_string()
-        } else {
-            removed += 1;
-            String::new()
-        }
-    });
-    (clean.into_owned(), removed)
+    Ok(())
 }

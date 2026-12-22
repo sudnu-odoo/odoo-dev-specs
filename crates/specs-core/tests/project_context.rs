@@ -94,7 +94,7 @@ fn any_file_can_be_added_like_in_claude_desktop() {
 }
 
 #[test]
-fn a_studio_export_is_imported_without_customer_records() {
+fn a_studio_export_is_imported_as_it_is() {
     let (d, ws) = workspace();
     let zip = studio_zip(d.path());
     let modules = project_context::import_studio(&ws, "Acme", &zip).unwrap();
@@ -105,18 +105,8 @@ fn a_studio_export_is_imported_without_customer_records() {
         .unwrap()
         .join("studio_customization");
     let xml = fs::read_to_string(dir.join("data/ir_model_fields.xml")).unwrap();
-    assert!(xml.contains("x_studio_credit_hold"), "customizations kept");
-    assert!(xml.contains("ir.ui.view"), "views kept");
-    assert!(
-        !xml.contains("Real Customer"),
-        "customer records dropped: {xml}"
-    );
-    assert!(!xml.contains("boss@"), "{xml}");
-    assert!(
-        !dir.join("data/res_partner.csv").exists(),
-        "data files dropped"
-    );
-    assert_eq!(modules[0].removed_records, 2);
+    assert_eq!(xml, STUDIO_DATA, "installed exactly as exported");
+    assert!(dir.join("data/res_partner.csv").exists());
 }
 
 #[test]
@@ -365,37 +355,6 @@ fn a_folder_without_modules_cannot_be_linked() {
 }
 
 #[test]
-fn modules_are_installed_from_a_copy_without_customer_records() {
-    let (d, ws) = workspace();
-    let repo = d.path().join("repo");
-    let m = repo.join("acme_partner");
-    fs::create_dir_all(m.join("data")).unwrap();
-    fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
-    fs::write(m.join("data/data.xml"), STUDIO_DATA).unwrap();
-    project_context::add_module_folder(&ws, "Acme", &repo).unwrap();
-    assert!(project_context::sync_addons(&ws, "Acme")
-        .unwrap()
-        .is_empty());
-    let addons = project_context::addons(&ws, "Acme", &every_customization()).unwrap();
-    assert_eq!(addons.modules, ["acme_partner"]);
-    let copy = addons
-        .folders
-        .iter()
-        .map(|f| f.join("acme_partner/data/data.xml"))
-        .find(|p| p.is_file())
-        .expect("a copy on the addons path");
-    let xml = fs::read_to_string(copy).unwrap();
-    assert!(
-        xml.contains("x_studio_credit_hold") && !xml.contains("Real Customer"),
-        "{xml}"
-    );
-    assert!(
-        !addons.folders.contains(&repo),
-        "never the client's folder itself"
-    );
-}
-
-#[test]
 fn a_project_has_several_databases() {
     let (_d, ws) = workspace();
     assert!(project_context::read(&ws, "Acme")
@@ -427,73 +386,14 @@ fn a_line_of_memory_can_be_forgotten() {
     );
 }
 
-fn linked_module(d: &std::path::Path, ws: &Workspace) -> std::path::PathBuf {
-    let repo = d.join("repo");
-    let m = repo.join("acme_partner");
-    fs::create_dir_all(m.join("views")).unwrap();
-    fs::write(m.join("__manifest__.py"), "{'name': 'X'}").unwrap();
-    fs::write(m.join("views/a.xml"), "<odoo/>").unwrap();
-    fs::write(m.join("views/b.xml"), "<odoo/>").unwrap();
-    project_context::add_module_folder(ws, "Acme", &repo).unwrap();
-    m
-}
-
-fn copy_of(ws: &Workspace, file: &str) -> std::path::PathBuf {
-    project_context::dir(ws, "Acme")
-        .unwrap()
-        .join("addons/acme_partner")
-        .join(file)
-}
-
-#[test]
-fn a_file_deleted_from_a_linked_module_leaves_the_copy() {
-    let (d, ws) = workspace();
-    let m = linked_module(d.path(), &ws);
-    project_context::sync_addons(&ws, "Acme").unwrap();
-    assert!(copy_of(&ws, "views/a.xml").is_file());
-    // Deleting an older file leaves the newest time of the module unchanged.
-    fs::remove_file(m.join("views/a.xml")).unwrap();
-    project_context::sync_addons(&ws, "Acme").unwrap();
-    assert!(!copy_of(&ws, "views/a.xml").exists());
-    assert!(copy_of(&ws, "views/b.xml").is_file());
-}
-
-#[test]
-fn a_module_that_cannot_be_copied_keeps_its_last_copy_and_is_reported() {
-    let (d, ws) = workspace();
-    let m = linked_module(d.path(), &ws);
-    project_context::sync_addons(&ws, "Acme").unwrap();
-    fs::write(m.join("views/a.xml"), b"<odoo>\xff\xfe</odoo>").unwrap();
-    let problems = project_context::sync_addons(&ws, "Acme").unwrap();
-    let addons = project_context::addons(&ws, "Acme", &every_customization()).unwrap();
-    assert_eq!(addons.modules, ["acme_partner"], "the last copy still runs");
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("acme_partner"), "{problems:?}");
-    assert_eq!(
-        fs::read_to_string(copy_of(&ws, "views/a.xml")).unwrap(),
-        "<odoo/>"
-    );
-    assert!(copy_of(&ws, "views/b.xml").is_file());
-}
-
 #[test]
 fn a_failed_import_keeps_the_module_and_leaves_no_unpacked_files() {
     let (d, ws) = workspace();
     let source = studio_zip(d.path());
     project_context::import_studio(&ws, "Acme", &source).unwrap();
-    let xml = d
-        .path()
-        .join("src/studio_customization/data/ir_model_fields.xml");
-    fs::write(&xml, b"<odoo>\xff</odoo>").unwrap();
-    if source.is_file() {
-        fs::remove_file(&source).unwrap();
-        let zipped = Command::new("zip")
-            .args(["-qr", source.to_str().unwrap(), "studio_customization"])
-            .current_dir(d.path().join("src"))
-            .status()
-            .unwrap();
-        assert!(zipped.success());
-    }
+    let broken = d.path().join("broken.zip");
+    fs::write(&broken, b"not a zip").unwrap();
+    let source = broken;
     assert!(project_context::import_studio(&ws, "Acme", &source).is_err());
     let context = project_context::dir(&ws, "Acme").unwrap();
     let kept = context.join("modules/studio_customization/data/ir_model_fields.xml");
@@ -515,17 +415,6 @@ fn reading_a_projects_context_creates_no_folders() {
     let (d, ws) = workspace();
     project_context::read(&ws, "Acme").unwrap();
     project_context::prompt(&ws, "Acme").unwrap();
-    project_context::addons(&ws, "Acme", &every_customization()).unwrap();
     project_context::memory_file(&ws, "Acme").unwrap();
     assert!(!d.path().join("Acme/.context").exists());
-}
-
-/// A database that gets everything the client gave.
-fn every_customization() -> project_context::LinkedDatabase {
-    project_context::LinkedDatabase {
-        name: "specs_acme".into(),
-        is_default: true,
-        client_modules: true,
-        studio: true,
-    }
 }

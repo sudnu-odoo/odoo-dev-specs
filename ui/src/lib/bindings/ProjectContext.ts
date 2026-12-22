@@ -3,16 +3,20 @@ import type { ContextFile } from "./ContextFile";
 import type { ContextModule } from "./ContextModule";
 import type { ModuleFolder } from "./ModuleFolder";
 
-export type ProjectContext = { instructions: string, 
-/**
- * What the assistant keeps about the client from one session to the next.
- */
-memory: string, 
-/**
- * The project's local databases (they install its modules).
- */
-databases: Array<string>, 
-/**
- * Folders of the client's custom modules (an Odoo.sh repository), linked.
- */
-moduleFolders: Array<ModuleFolder>, files: Array<ContextFile>, modules: Array<ContextModule>, };
+export type ProjectContext = {
+  instructions: string;
+  /**
+   * What the assistant keeps about the client from one session to the next.
+   */
+  memory: string;
+  /**
+   * The project's local databases (they install its modules).
+   */
+  databases: Array<string>;
+  /**
+   * Folders of the client's custom modules (an Odoo.sh repository), linked.
+   */
+  moduleFolders: Array<ModuleFolder>;
+  files: Array<ContextFile>;
+  modules: Array<ContextModule>;
+};

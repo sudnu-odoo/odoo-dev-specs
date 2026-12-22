@@ -33,14 +33,13 @@ function actions(start: ProjectContext): ProjectContextActions & { ctx: ProjectC
       const m: ContextModule = {
         name: "studio_customization",
         source: "studio",
-        removedRecords: 3,
         path: null,
       };
       a.ctx = { ...a.ctx, modules: [...a.ctx.modules.filter((x) => x.source !== "studio"), m] };
       return [m];
     }),
     importModules: vi.fn(async () => {
-      const m: ContextModule = { name: "acme_online", source: "module", removedRecords: 0, path: null };
+      const m: ContextModule = { name: "acme_online", source: "module", path: null };
       a.ctx = { ...a.ctx, modules: [...a.ctx.modules, m] };
       return [m];
     }),

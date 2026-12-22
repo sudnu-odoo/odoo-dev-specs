@@ -115,18 +115,13 @@ export default function ProjectContextDialog({
     setDetail(d);
   }
 
-  const imported = (mods: ContextModule[]) => {
-    const removed = mods.reduce((n, m) => n + m.removedRecords, 0);
-    if (removed) setNote(`${plural(removed, "customer record")} left out.`);
-  };
-
   const addFile = async () => {
     const path = await actions.pickFile("Add a file to the project", FILE_KINDS);
     if (path) await run("files", async () => void (await actions.addFile(project, path)));
   };
   const importStudio = async () => {
     const path = await actions.pickFile("Studio export", ZIP);
-    if (path) await changeModules("studio", async () => imported(await actions.importStudio(project, path)));
+    if (path) await changeModules("studio", async () => void (await actions.importStudio(project, path)));
   };
   const addFolder = async () => {
     const path = await actions.pickFolder("Folder of the client's modules");
@@ -349,7 +344,7 @@ export default function ProjectContextDialog({
                   m.name,
                   "wand",
                   m.name,
-                  m.removedRecords > 0 ? `${plural(m.removedRecords, "record")} left out` : null,
+                  null,
                   remove(m.name, () => run("studio", () => actions.removeModule(project, m.name))),
                 ),
               )}

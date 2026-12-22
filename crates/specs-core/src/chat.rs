@@ -134,9 +134,6 @@ fn prepare_context(
     // The AI is told where the client's Odoo runs with every message, so a change
     // of hosting during a session reaches it; the chat keeps only what was typed.
     let mut warnings = Vec::new();
-    if !project.trim().is_empty() {
-        warnings.extend(prepare_project_database(workspace, session_id, assistant));
-    }
     let project_prompt = match crate::project_context::prompt(workspace, &project) {
         Ok(context) => context,
         Err(e) => {
@@ -197,6 +194,13 @@ fn build_invocation(
             workspace,
             &context.project,
         )?);
+        // The client's linked modules are read where they are.
+        read_dirs.extend(
+            crate::project_context::read(workspace, &context.project)?
+                .module_folders
+                .into_iter()
+                .map(|f| std::path::PathBuf::from(f.path)),
+        );
     }
     let spec = TurnSpec {
         prompt,
@@ -292,37 +296,4 @@ async fn run_and_record(
         is_error: true,
         message: Some("No answer.".into()),
     }))
-}
-
-/// Get the chat's project database ready (see
-/// [`crate::project_databases::prepare_chat_database`]); returns what the person
-/// should be told.
-fn prepare_project_database(
-    workspace: &Workspace,
-    session_id: &str,
-    assistant: &AssistantConfig,
-) -> Vec<String> {
-    let Some(dir) = &assistant.runtime_dir else {
-        return Vec::new();
-    };
-    let runtime = odoo_runtime::runtime::Runtime::for_app(
-        dir.clone(),
-        odoo_runtime::runtime::Tools::default(),
-    );
-    let defaults = crate::project_databases::DatabaseDefaults {
-        version: assistant.default_version.clone(),
-        demo_data: assistant.demo_data,
-    };
-    match crate::project_databases::prepare_chat_database(
-        workspace, session_id, &runtime, &defaults,
-    ) {
-        Ok(prepared) => prepared
-            .problems
-            .into_iter()
-            .map(|p| format!("The client's modules may be out of date: {p}"))
-            .collect(),
-        Err(e) => vec![format!(
-            "The project's database could not be prepared: {e:#}"
-        )],
-    }
 }
