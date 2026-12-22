@@ -179,6 +179,20 @@ pub async fn project_databases(
     with_odoo(&state, move |o| project_databases::list(&ws, &project, o)).await
 }
 
+/// Drop one of the project's databases.
+#[tauri::command]
+pub async fn delete_project_database(
+    state: State<'_, AppState>,
+    project: String,
+    database: String,
+) -> CmdResult<()> {
+    let ws = state.workspace.clone();
+    with_odoo(&state, move |o| {
+        project_databases::delete(&ws, &project, &database, o)
+    })
+    .await
+}
+
 /// Make a database in the project (can take minutes).
 #[tauri::command]
 pub async fn create_project_database(

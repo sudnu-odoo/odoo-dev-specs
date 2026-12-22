@@ -8,7 +8,7 @@
 //!     instructions.md
 //!     memory.md      what the assistant learned about the client, across sessions
 //!     project.json   settings (the client's test database)
-//!     attachments/   files (a PDF as its text, personal data removed)
+//!     attachments/   files, as uploaded
 //!     modules/       uploaded modules (a Studio export, a zip), as given
 //! ```
 
@@ -53,7 +53,7 @@ pub struct ProjectContext {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ContextFile {
-    /// As listed, e.g. "meeting notes.md" or "quotation.md" (from quotation.pdf).
+    /// As uploaded, e.g. "quotation.pdf".
     pub name: String,
     pub bytes: u64,
 }
@@ -563,16 +563,9 @@ pub fn set_instructions(ws: &Workspace, project: &str, text: &str) -> Result<()>
     )
 }
 
-/// Add any file, as a session attachment is kept: its text without personal
-/// data, a picture or code as it is, any other file only named.
+/// Add any file to the project, kept exactly as uploaded.
 pub fn add_file(ws: &Workspace, project: &str, path: &Path) -> Result<ContextFile> {
-    let a =
-        crate::attachments::attach_document(&create_dir(ws, project)?, path, &Default::default())?;
-    let name = Path::new(&a.stored_file)
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let name = crate::attachments::keep(&create_dir(ws, project)?, path)?;
     let bytes = fs::metadata(files_dir(ws, project)?.join(&name))
         .map(|m| m.len())
         .unwrap_or(0);

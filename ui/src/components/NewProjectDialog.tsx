@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import Modal from "./Modal";
-import { Icon } from "./Icon";
+import { DialogHead } from "./Sheet";
 
 export interface NewProjectDialogProps {
   /** Names already used, refused before asking the app. */
@@ -40,12 +40,7 @@ export default function NewProjectDialog({ existing, onCreate, onCancel }: NewPr
         onSubmit={submit}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
       >
-        <div className="sheet-head">
-          <h2>New project</h2>
-          <button type="button" className="icon-btn sheet-close" aria-label="Close" onClick={onCancel}>
-            <Icon name="close" size={18} />
-          </button>
-        </div>
+        <DialogHead title="New project" onClose={onCancel} />
         <p className="project-create-lead">Keep a client's sessions, files and instructions together.</p>
         <label className="project-create-field">
           <span>Project name</span>

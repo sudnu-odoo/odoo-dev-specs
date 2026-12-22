@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
-import Modal, { SHEET_WIDTH } from "./Modal";
+import Modal from "./Modal";
+import Sheet, { SheetEmpty } from "./Sheet";
+import ViewToggle, { useLayout } from "./ViewToggle";
 import { Icon, type IconName } from "./Icon";
 import type { ProjectContext } from "../lib/bindings/ProjectContext";
 import type { ContextFile } from "../lib/bindings/ContextFile";
@@ -56,6 +58,9 @@ function size(bytes: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** "PDF", "XLSX"…: what a file is, at a glance. */
+const extension = (name: string) => (name.includes(".") ? name.split(".").pop()!.toUpperCase() : "FILE");
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export default function ProjectContextDialog({
@@ -74,6 +79,7 @@ export default function ProjectContextDialog({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [filesLayout, setFilesLayout] = useLayout("filesLayout");
 
   useEffect(() => {
     let current = true;
@@ -177,45 +183,46 @@ export default function ProjectContextDialog({
   const popup = ({
     title,
     lead,
+    tools,
+    action,
     body,
+    total,
     foot,
   }: {
+    total?: ReactNode;
     title: string;
     lead?: string;
+    tools?: ReactNode;
+    /** The primary action, at the top right. */
+    action?: ReactNode;
     body: ReactNode;
     foot?: ReactNode;
   }) => (
-    <Modal label={title} onClose={() => setDetail(null)} width={SHEET_WIDTH}>
-      <div className="dialog sheet">
-        <div className="sheet-head">
-          <h2>{title}</h2>
-          <div className="sheet-tools">
-            <button
-              type="button"
-              className="icon-btn sheet-close"
-              aria-label="Close"
-              title="Close"
-              onClick={() => setDetail(null)}
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </div>
-        </div>
-        {lead && <p className="sheet-lead">{lead}</p>}
-        <div className="sheet-body">{body}</div>
-        {busy === "install" && (
-          <p role="status" className="sheet-note">
-            {installing}
-          </p>
-        )}
-        {error && (
-          <div role="alert" className="dialog-error">
-            {error}
-          </div>
-        )}
-        {foot && <div className="sheet-foot">{foot}</div>}
-      </div>
-    </Modal>
+    <Sheet
+      title={title}
+      lead={lead}
+      tools={tools}
+      action={action}
+      onClose={() => setDetail(null)}
+      foot={
+        <>
+          {total}
+          {busy === "install" && (
+            <p role="status" className="sheet-note">
+              {installing}
+            </p>
+          )}
+          {error && (
+            <div role="alert" className="dialog-error">
+              {error}
+            </div>
+          )}
+          {foot && <div className="sheet-foot">{foot}</div>}
+        </>
+      }
+    >
+      {body}
+    </Sheet>
   );
 
   const tool = (label: string, onClick: () => void) => (
@@ -275,8 +282,8 @@ export default function ProjectContextDialog({
         body: (
           <ul className="sheet-list" aria-label="Memory">
             {memory.length === 0 && (
-              <li className="sheet-empty">
-                Nothing yet. The assistant adds what it learns about the client.
+              <li>
+                <SheetEmpty title="No memory" hint="The assistant adds what it learns about the client." />
               </li>
             )}
             {memory.map((line) => {
@@ -304,47 +311,61 @@ export default function ProjectContextDialog({
           <span className="sheet-summary">Written by the assistant · {plural(memory.length, "note")}</span>
         ),
       }),
-    files: () =>
-      popup({
+    files: () => {
+      const files = ctx?.files ?? [];
+      const total = files.reduce((n, f) => n + Number(f.bytes), 0);
+      const removeFile = (f: ContextFile) =>
+        remove(f.name, () => run("files", () => actions.removeFile(project, f.name)));
+      return popup({
         title: "Files",
-        body: (
-          <>
-            {ctx?.files.length === 0 ? (
-              <div className="sheet-empty-state">
-                <p>No project files yet.</p>
-                <p className="sheet-lead">Add reference files to share across this project's sessions.</p>
-                {tool("Add files", addFile)}
-              </div>
-            ) : (
-              <div className="sheet-toolbar">{tool("Add files", addFile)}</div>
-            )}
-            <ul className="sheet-list">
-              {ctx?.files.map((f) =>
-                item(
-                  f.name,
-                  "files",
-                  f.name,
-                  size(f.bytes),
-                  remove(f.name, () => run("files", () => actions.removeFile(project, f.name))),
-                ),
-              )}
+        total:
+          files.length > 0 && filesLayout === "list" ? (
+            <div className="sheet-total" aria-label="Total size">
+              <span>{plural(files.length, "file")}</span>
+              <span>{size(total)}</span>
+            </div>
+          ) : undefined,
+        tools: files.length > 0 && <ViewToggle layout={filesLayout} onChange={setFilesLayout} />,
+        action: tool("Add files", addFile),
+        body:
+          files.length === 0 ? (
+            <SheetEmpty
+              title="No files"
+              hint="Add reference files to share across this project's sessions."
+            />
+          ) : filesLayout === "list" ? (
+            <ul className="sheet-list" aria-label="Files">
+              {files.map((f) => item(f.name, "files", f.name, size(f.bytes), removeFile(f)))}
             </ul>
-          </>
-        ),
-      }),
+          ) : (
+            <ul className="file-grid" aria-label="Files">
+              {files.map((f) => (
+                <li key={f.name} className="file-card">
+                  <span className="file-card-kind" aria-hidden="true">
+                    {extension(f.name)}
+                  </span>
+                  <span className="file-card-name" title={f.name}>
+                    {f.name}
+                  </span>
+                  <span className="context-hint">{size(f.bytes)}</span>
+                  {removeFile(f)}
+                </li>
+              ))}
+            </ul>
+          ),
+      });
+    },
     studio: () =>
       popup({
         title: "Studio",
+        action: tool(studio.length ? "Replace export" : "Import Studio export", importStudio),
         body: (
           <>
-            {studio.length === 0 ? (
-              <div className="sheet-empty-state">
-                <p>No Studio export yet.</p>
-                <p className="sheet-lead">Import the client's Odoo Studio export for this project.</p>
-                {tool("Import Studio export", importStudio)}
-              </div>
-            ) : (
-              <div className="sheet-toolbar">{tool("Replace export", importStudio)}</div>
+            {studio.length === 0 && (
+              <SheetEmpty
+                title="No Studio export"
+                hint="Import the client's Odoo Studio export for this project."
+              />
             )}
             <ul className="sheet-list">
               {studio.map((m) =>
@@ -363,16 +384,14 @@ export default function ProjectContextDialog({
     modules: () =>
       popup({
         title: "Custom modules",
+        action: tool("Add folder", addFolder),
         body: (
           <div className="module-groups">
-            {moduleCount === 0 && folders.length === 0 ? (
-              <div className="sheet-empty-state">
-                <p>No custom modules yet.</p>
-                <p className="sheet-lead">Add a local folder containing the client's Odoo modules.</p>
-                {tool("Add folder", addFolder)}
-              </div>
-            ) : (
-              <div className="sheet-toolbar">{tool("Add folder", addFolder)}</div>
+            {moduleCount === 0 && folders.length === 0 && (
+              <SheetEmpty
+                title="No custom modules"
+                hint="Add a local folder containing the client's Odoo modules."
+              />
             )}
             {folders.map((f) => (
               <section key={f.path} className="module-group" aria-label={f.path}>

@@ -371,6 +371,21 @@ pub fn set_default(ws: &Workspace, project: &str, database: &str) -> Result<()> 
     project_context::set_default_database(ws, project, database)
 }
 
+/// Drop one of the project's databases and remove it from the project.
+///
+/// # Errors
+/// The database is not the project's, or Odoo could not drop it.
+pub fn delete(ws: &Workspace, project: &str, database: &str, runtime: &Runtime) -> Result<()> {
+    ensure!(
+        project_context::linked_databases(ws, project)?
+            .iter()
+            .any(|d| d.name == database),
+        "This database is not in the project."
+    );
+    runtime.delete_database(database)?;
+    project_context::unlink_database(ws, project, database)
+}
+
 /// Install a customization on some of the project's databases. It is never
 /// uninstalled: removing custom modules from Odoo can leave broken data.
 ///

@@ -77,6 +77,9 @@ export const api = {
   /** A project's databases with where each client module stands on them. */
   projectDatabases: (project: string) => invoke<ProjectDatabase[]>("project_databases", { project }),
   /** Make a database in the project (can take minutes). */
+  /** Drop one of the project's databases. */
+  deleteProjectDatabase: (project: string, database: string) =>
+    invoke<void>("delete_project_database", { project, database }),
   createProjectDatabase: (project: string, database: NewProjectDatabase) =>
     invoke<string>("create_project_database", { project, database }),
   setDefaultProjectDatabase: (project: string, database: string) =>

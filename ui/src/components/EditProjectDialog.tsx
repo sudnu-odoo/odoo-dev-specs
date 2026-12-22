@@ -1,5 +1,6 @@
 import { useState } from "react";
 import Modal from "./Modal";
+import { DialogHead } from "./Sheet";
 
 export interface EditProjectDialogProps {
   name: string;
@@ -46,7 +47,7 @@ export default function EditProjectDialog({
           void save();
         }}
       >
-        <h2>{title}</h2>
+        <DialogHead title={title} onClose={onClose} />
         <label className="field">
           <span>Name</span>
           <input value={draftName} autoFocus onChange={(e) => setDraftName(e.target.value)} />

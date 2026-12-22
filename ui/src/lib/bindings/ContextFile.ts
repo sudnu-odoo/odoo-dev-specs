@@ -2,6 +2,6 @@
 
 export type ContextFile = { 
 /**
- * As listed, e.g. "meeting notes.md" or "quotation.md" (from quotation.pdf).
+ * As uploaded, e.g. "quotation.pdf".
  */
 name: string, bytes: number, };

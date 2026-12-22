@@ -52,7 +52,9 @@ function actions(): ProjectDatabaseActions {
     installCustomization: vi.fn(async () => {}),
     clientModulesVersion: vi.fn(async () => ({ kind: "one" as const, versions: "17.0" })),
     openDatabase: vi.fn(async () => {}),
+    startDatabase: vi.fn(async () => {}),
     stopDatabase: vi.fn(async () => {}),
+    deleteDatabase: vi.fn(async () => {}),
     pickFolder: vi.fn(async () => "/clients/acme"),
     pickFile: vi.fn(async () => "/clients/acme/studio.zip"),
     addModuleFolder: vi.fn(async () => ({}) as never),
@@ -114,6 +116,33 @@ describe("ProjectDatabases", () => {
     await userEvent.click(screen.getByRole("button", { name: "More actions for Acme test" }));
     await userEvent.click(screen.getByRole("menuitem", { name: /Set as default/ }));
     expect(a.setDefaultDatabase).toHaveBeenCalledWith("Acme", "specs_test");
+  });
+
+  it("starts a stopped database and stops a running one from its row menu", async () => {
+    const a = actions();
+    a.projectDatabases = vi.fn(async () => [setup, { ...test, running: true }]);
+    show(a);
+    await userEvent.click(await screen.findByRole("button", { name: "More actions for Acme client setup" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Start/ }));
+    await waitFor(() => expect(a.startDatabase).toHaveBeenCalledWith("specs_setup"));
+    await userEvent.click(screen.getByRole("button", { name: "More actions for Acme test" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Stop/ }));
+    await waitFor(() => expect(a.stopDatabase).toHaveBeenCalledWith("specs_test"));
+  });
+
+  it("deletes the selected databases only after confirming", async () => {
+    const a = actions();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    show(a);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Select Acme test" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Select Acme standard" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(a.deleteDatabase).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(a.deleteDatabase).toHaveBeenCalledTimes(2));
+    expect(a.deleteDatabase).toHaveBeenCalledWith("Acme", "specs_test");
+    expect(a.deleteDatabase).toHaveBeenCalledWith("Acme", "specs_standard");
+    confirm.mockRestore();
   });
 
   it("makes a database with the client's setup, in the client modules' version", async () => {

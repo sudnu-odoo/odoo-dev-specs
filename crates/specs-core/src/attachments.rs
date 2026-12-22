@@ -40,16 +40,6 @@ pub struct Attachment {
     pub scanned: bool,
 }
 
-/// Which personal data is removed from a file's text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Redaction {
-    /// Everything the app recognises: a message's attachment.
-    All,
-    /// Amounts stay: in a document the person adds to a project (a policy, a price
-    /// list) they are business rules, not someone's data.
-    KeepAmounts,
-}
-
 /// Said in every text kept for the AI, so it knows what the placeholders are.
 const REDACTED: &str = "Personal data the app recognised is replaced by [email], [phone], \
 [amount], [tax id], [bank account] or [number].";
@@ -97,15 +87,10 @@ impl Default for PdfTools {
 /// # Errors
 /// The file is not a PDF, the PDF tools are missing, or the files cannot be written.
 pub fn attach_pdf(session_dir: &Path, pdf: &Path, tools: &PdfTools) -> Result<Attachment> {
-    pdf_text(session_dir, pdf, tools, Redaction::All)
+    pdf_text(session_dir, pdf, tools)
 }
 
-fn pdf_text(
-    session_dir: &Path,
-    pdf: &Path,
-    tools: &PdfTools,
-    redaction: Redaction,
-) -> Result<Attachment> {
+fn pdf_text(session_dir: &Path, pdf: &Path, tools: &PdfTools) -> Result<Attachment> {
     let name = pdf
         .file_name()
         .context("That is not a file.")?
@@ -146,7 +131,7 @@ picture can be used; ask the person what its fields are.\n",
         );
     } else {
         for (i, page) in pages.iter().enumerate() {
-            let (clean, n) = redact_with(page, redaction);
+            let (clean, n) = redact_with(page);
             removed += n;
             md.push_str(&format!(
                 "\n## Page {}\n\n```text\n{}\n```\n",
@@ -192,7 +177,7 @@ picture can be used; ask the person what its fields are.\n",
 
 /// A spreadsheet as text: each sheet as comma-separated lines, personal data
 /// removed, with how many items were removed.
-fn spreadsheet_text(path: &Path, name: &str, redaction: Redaction) -> Result<(String, u32)> {
+fn spreadsheet_text(path: &Path, name: &str) -> Result<(String, u32)> {
     use calamine::{open_workbook_auto, Data, Reader};
     let mut book = open_workbook_auto(path).context("Could not read the spreadsheet.")?;
     let mut md = format!(
@@ -216,7 +201,7 @@ fn spreadsheet_text(path: &Path, name: &str, redaction: Redaction) -> Result<(St
                     .join(",")
             })
             .collect();
-        let (clean, n) = redact_with(&lines.join("\n"), redaction);
+        let (clean, n) = redact_with(&lines.join("\n"));
         removed += n;
         md.push_str(&format!(
             "\n## Sheet {sheet}\n\n```csv\n{}\n```\n",
@@ -242,12 +227,7 @@ const MAX_TEXT: usize = 1_000_000;
 /// data the app recognises; code and pictures are kept as they are; any other file
 /// is named for the assistant but its bytes are not kept.
 pub fn attach(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
-    attach_with(session_dir, file, tools, Redaction::All)
-}
-
-/// A document added to a project: like [`attach`], but amounts stay.
-pub fn attach_document(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
-    attach_with(session_dir, file, tools, Redaction::KeepAmounts)
+    attach_with(session_dir, file, tools)
 }
 
 /// How a file is kept, from its extension.
@@ -272,12 +252,7 @@ impl Kind {
     }
 }
 
-fn attach_with(
-    session_dir: &Path,
-    file: &Path,
-    tools: &PdfTools,
-    redaction: Redaction,
-) -> Result<Attachment> {
+fn attach_with(session_dir: &Path, file: &Path, tools: &PdfTools) -> Result<Attachment> {
     let name = file
         .file_name()
         .context("That is not a file.")?
@@ -290,7 +265,7 @@ fn attach_with(
         .unwrap_or_default();
     let kind = Kind::of(&ext);
     if let Kind::Pdf = kind {
-        return pdf_text(session_dir, file, tools, redaction);
+        return pdf_text(session_dir, file, tools);
     }
     let folder = session_dir.join(FOLDER);
     std::fs::create_dir_all(&folder)?;
@@ -312,12 +287,12 @@ fn attach_with(
     match kind {
         Kind::Pdf => unreachable!("handled above"),
         Kind::Spreadsheet => {
-            let (text, removed) = spreadsheet_text(file, &name, redaction)?;
+            let (text, removed) = spreadsheet_text(file, &name)?;
             return write(markdown(), &text, removed);
         }
         Kind::Office => {
             if let Some(text) = office_text(file, &ext) {
-                let (clean, removed) = redact_with(&text, redaction);
+                let (clean, removed) = redact_with(&text);
                 let md = format!(
                     "# {name}\n\nA document the person attached, as text. {REDACTED}\n\n{}\n",
                     clean.trim()
@@ -343,7 +318,7 @@ fn attach_with(
                 text.truncate(end);
                 text.push_str("\n[… the rest of the file is left out]");
             }
-            let (clean, removed) = redact_with(&text, redaction);
+            let (clean, removed) = redact_with(&text);
             write(kept_name(&folder, &name), &clean, removed)
         }
         None => write(
@@ -356,6 +331,22 @@ content is not kept. Ask the person what it holds if it matters.\n",
             0,
         ),
     }
+}
+
+/// Copy `file` into `dir`'s attachments folder byte for byte, under its own name
+/// (made free if taken). Returns the stored name.
+pub fn keep(dir: &Path, file: &Path) -> Result<String> {
+    let name = file
+        .file_name()
+        .context("That is not a file.")?
+        .to_string_lossy()
+        .into_owned();
+    ensure!(file.is_file(), "That is not a file.");
+    let folder = dir.join(FOLDER);
+    std::fs::create_dir_all(&folder)?;
+    let stored = kept_name(&folder, &name);
+    std::fs::copy(file, folder.join(&stored)).with_context(|| format!("copying {name}"))?;
+    Ok(stored)
 }
 
 /// `name` made safe and free in `folder`, its extension kept.
@@ -449,10 +440,10 @@ pub fn mention(attachments: &[Attachment]) -> String {
 /// pieces were removed. Labels, dates and the columns stay, so the report's layout
 /// can still be mapped.
 pub fn redact(text: &str) -> (String, u32) {
-    redact_with(text, Redaction::All)
+    redact_with(text)
 }
 
-fn redact_with(text: &str, redaction: Redaction) -> (String, u32) {
+fn redact_with(text: &str) -> (String, u32) {
     static RULES: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     let rules = RULES.get_or_init(|| {
         [
@@ -488,9 +479,6 @@ fn redact_with(text: &str, redaction: Redaction) -> (String, u32) {
     let mut out = text.to_string();
     let mut count = 0;
     for (re, by) in rules {
-        if redaction == Redaction::KeepAmounts && *by == "[amount]" {
-            continue;
-        }
         let mut n = 0;
         out = re
             .replace_all(&out, |_: &regex::Captures| {

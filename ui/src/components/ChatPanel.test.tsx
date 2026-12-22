@@ -286,7 +286,7 @@ describe("ChatPanel model picker and usage", () => {
     const props = setup({ effort: "", onEffortChange: vi.fn() });
     await userEvent.click(modelButton());
     const effort = screen.getByRole("group", { name: "Effort" });
-    expect(effort).toHaveTextContent(/Default.*Low.*Medium.*High.*Xhigh.*Max/);
+    expect(effort).toHaveTextContent(/Default.*Low.*Med.*High.*XHigh.*Max/);
     await userEvent.click(screen.getByRole("menuitemradio", { name: "High" }));
     expect(props.onEffortChange).toHaveBeenCalledWith("high");
   });

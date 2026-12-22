@@ -61,6 +61,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             projects::forget_project_memory,
             projects::project_databases,
             projects::create_project_database,
+            projects::delete_project_database,
             projects::set_default_project_database,
             projects::install_project_customization,
             projects::client_modules_version,

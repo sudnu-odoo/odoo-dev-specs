@@ -236,24 +236,20 @@ fn the_overview_lists_every_drawing_and_every_file_of_the_project() {
 }
 
 #[test]
-fn a_spreadsheet_is_kept_as_text_per_sheet_with_personal_data_removed() {
+fn a_file_is_kept_as_it_was_uploaded() {
     let (_d, ws) = workspace();
     let xlsx = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/prices.xlsx");
     let f = project_context::add_file(&ws, "Acme", &xlsx).unwrap();
-    assert_eq!(f.name, "prices.md");
-    let text = project_context::open_file(&ws, "Acme", None, "prices.md")
-        .unwrap()
-        .text
-        .unwrap();
-    assert!(text.starts_with("# prices.xlsx"), "{text}");
-    assert!(
-        text.contains("## Sheet Prices") && text.contains("## Sheet Notes"),
-        "{text}"
+    assert_eq!(f.name, "prices.xlsx");
+    let again = project_context::add_file(&ws, "Acme", &xlsx).unwrap();
+    assert_ne!(
+        again.name, "prices.xlsx",
+        "a second upload must not overwrite the first"
     );
-    assert!(text.contains("Chair"), "{text}");
-    assert!(!text.contains("buyer@client.com"), "{text}");
-    let o = project_context::overview(&ws, "Acme").unwrap();
-    assert_eq!(o.files[0].shown, "prices.xlsx");
+    let ctx = project_context::read(&ws, "Acme").unwrap();
+    let stored = ws.root().join("Acme/.context/attachments").join(&f.name);
+    assert_eq!(fs::read(stored).unwrap(), fs::read(&xlsx).unwrap());
+    assert_eq!(ctx.files.len(), 2);
 }
 
 fn custom_repo(dir: &std::path::Path, names: &[&str]) -> std::path::PathBuf {

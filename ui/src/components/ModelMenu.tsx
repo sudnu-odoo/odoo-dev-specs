@@ -7,7 +7,16 @@ import ProviderLogo from "./ProviderLogo";
 /** Effort levels both CLIs accept; "" leaves the CLI's default. */
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
 
-const effortLabel = (e: string) => (e ? e[0].toUpperCase() + e.slice(1) : "Default");
+/** Short, as Orca shows them: "Med", "XHigh". */
+const EFFORT_LABELS: Record<string, string> = {
+  "": "Default",
+  low: "Low",
+  medium: "Med",
+  high: "High",
+  xhigh: "XHigh",
+  max: "Max",
+};
+const effortLabel = (e: string) => EFFORT_LABELS[e] ?? e;
 
 /**
  * The name on the chip: "Sonnet (balanced)" -> "Sonnet"; a built-in level stays,
@@ -131,7 +140,8 @@ export default function ModelMenu({
           setOpen((o) => !o);
         }}
       >
-        {name}
+        {current?.provider && <ProviderLogo provider={current.provider} size={14} />}
+        <span className="model-chip-name">{name}</span>
         {chipLevel && <span className="model-chip-effort">{chipLevel}</span>}
         <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
           <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
@@ -184,22 +194,24 @@ export default function ModelMenu({
               aria-label={words.length ? "Matching models" : viewed ? `${viewed} models` : "Models"}
               className="model-picker-models"
             >
-              <div className="model-picker-head">
-                <span>{words.length ? "Matching models" : viewed || "Models"}</span>
-                {!words.length && viewedLocked && (
-                  <button
-                    type="button"
-                    className="btn btn-small"
-                    aria-label={`Log in to ${viewed}`}
-                    onClick={() => {
-                      onLogin?.(viewed.toLowerCase());
-                      setOpen(false);
-                    }}
-                  >
-                    Log in
-                  </button>
-                )}
-              </div>
+              {(words.length > 0 || viewedLocked) && (
+                <div className="model-picker-head">
+                  <span>{words.length ? "Matching models" : viewed || "Models"}</span>
+                  {!words.length && viewedLocked && (
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      aria-label={`Log in to ${viewed}`}
+                      onClick={() => {
+                        onLogin?.(viewed.toLowerCase());
+                        setOpen(false);
+                      }}
+                    >
+                      Log in
+                    </button>
+                  )}
+                </div>
+              )}
               {listed.length === 0 && <p className="menu-empty">No model matches.</p>}
               {listed.map((m) => (
                 <Item
@@ -211,8 +223,8 @@ export default function ModelMenu({
                     setOpen(false);
                   }}
                 >
-                  {words.length > 0 && m.provider && <ProviderLogo provider={m.provider} size={14} />}
                   <span>{m.label}</span>
+                  {words.length > 0 && m.provider && <span className="model-row-detail">{m.provider}</span>}
                   {m.id === selected && <Check />}
                 </Item>
               ))}

@@ -61,7 +61,9 @@ const contextActions: ProjectPageActions & DatabaseCustomizationsActions = {
   clientModulesVersion: api.clientModulesVersion,
   openDatabase: async (name) => openExternal(await api.startDatabase(name)),
   ownCustomizations: api.ownDatabaseCustomizations,
+  startDatabase: async (name) => void (await api.startDatabase(name)),
   stopDatabase: api.stopDatabase,
+  deleteDatabase: api.deleteProjectDatabase,
   pickFile,
   pickFolder,
 };

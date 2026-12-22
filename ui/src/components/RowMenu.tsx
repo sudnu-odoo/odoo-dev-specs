@@ -115,7 +115,8 @@ export default function RowMenu({
               </button>
             ))}
           </div>,
-          document.body,
+          // Inside a modal <dialog>, the rest of the page is inert and drawn under it.
+          button.current?.closest("dialog") ?? document.body,
         )}
     </div>
   );

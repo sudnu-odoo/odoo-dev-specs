@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import NewDatabaseDialog, { type Included } from "./NewDatabaseDialog";
 import ProjectDatabaseDetails from "./ProjectDatabaseDetails";
 import RowMenu from "./RowMenu";
+import { SheetContent, SheetEmpty } from "./Sheet";
 import { Icon } from "./Icon";
 import type { ProjectContextActions } from "./ProjectContextDialog";
 import { stateLabel, stateTone, summarize } from "../lib/moduleStates";
@@ -22,7 +23,10 @@ export interface ProjectDatabaseActions
   clientModulesVersion: (project: string) => Promise<VersionGuess>;
   /** Start the database and open it in the browser. */
   openDatabase: (name: string) => Promise<void>;
+  /** Start the database without opening it. */
+  startDatabase: (name: string) => Promise<void>;
   stopDatabase: (name: string) => Promise<void>;
+  deleteDatabase: (project: string, name: string) => Promise<void>;
 }
 
 export interface ProjectDatabasesProps {
@@ -132,58 +136,42 @@ export default function ProjectDatabases({
 
   const setDefault = (name: string) => run("default", () => actions.setDefaultDatabase(project, name));
 
-  return (
-    <div className="dialog sheet databases-sheet">
-      <div className="sheet-head">
-        {current ? (
-          <nav className="sheet-crumbs" aria-label="Breadcrumb">
-            <button type="button" className="sheet-crumb-link" onClick={() => setViewing(null)}>
-              Databases
-            </button>
-            <span aria-hidden="true">/</span>
-            <span className="sheet-crumb-current">{current.label}</span>
-          </nav>
-        ) : (
-          <h2>Databases</h2>
-        )}
-        <div className="sheet-tools">
-          <button
-            type="button"
-            className="icon-btn sheet-close"
-            aria-label="Close"
-            title="Close"
-            onClick={onClose}
-          >
-            <Icon name="close" size={18} />
-          </button>
-        </div>
-      </div>
+  /** Run one action on several databases, one after another. */
+  const each = (label: string, names: string[], action: (name: string) => Promise<void>) =>
+    run(label, async () => {
+      for (const name of names) await action(name);
+    });
+  const remove = (names: string[]) => {
+    const what =
+      names.length === 1
+        ? (shown.find((d) => d.name === names[0])?.label ?? names[0])
+        : `${names.length} databases`;
+    if (!window.confirm(`Delete ${what}? Its data is lost.`)) return;
+    setSelected((s) => s.filter((n) => !names.includes(n)));
+    if (viewing && names.includes(viewing)) setViewing(null);
+    void each("delete", names, (n) => actions.deleteDatabase(project, n));
+  };
 
-      {current ? (
-        <div className="sheet-body">
-          <ProjectDatabaseDetails
-            database={current}
-            busy={busy}
-            error={error}
-            onOpen={() => run("open", () => actions.openDatabase(current.name))}
-            onStop={() => run("stop", () => actions.stopDatabase(current.name))}
-            onSetDefault={() => setDefault(current.name)}
-            onInstall={(customization) => install([current.name], customization)}
-            customizations={customizations}
-          />
-        </div>
-      ) : (
-        <>
+  const heading = current ? (
+    <nav className="sheet-crumbs" aria-label="Breadcrumb">
+      <button type="button" className="sheet-crumb-link" onClick={() => setViewing(null)}>
+        Databases
+      </button>
+      <span aria-hidden="true">/</span>
+      <span className="sheet-crumb-current">{current.label}</span>
+    </nav>
+  ) : undefined;
+
+  return (
+    <SheetContent
+      title="Databases"
+      heading={heading}
+      className="databases-sheet"
+      bodyClassName={current ? "" : "list-body"}
+      bar={
+        !current && (
           <div className="list-control">
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy !== null}
-              onClick={() => setCreating(true)}
-            >
-              {busy === "create" ? "Creating…" : "New database"}
-            </button>
-            {selected.length > 0 && (
+            {selected.length > 0 ? (
               <div className="list-selection" role="toolbar" aria-label="Selected databases">
                 <button
                   type="button"
@@ -192,6 +180,22 @@ export default function ProjectDatabases({
                   onClick={() => setSelected([])}
                 >
                   {selected.length} selected <span aria-hidden="true">✕</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={() => each("start", selected, actions.startDatabase)}
+                >
+                  <Icon name="play" size={14} /> Start
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy !== null}
+                  onClick={() => each("stop", selected, actions.stopDatabase)}
+                >
+                  <Icon name="stop" size={14} /> Stop
                 </button>
                 <button
                   type="button"
@@ -209,126 +213,184 @@ export default function ProjectDatabases({
                 >
                   <Icon name="wand" size={14} /> Add Studio import
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={busy !== null}
+                  onClick={() => remove(selected)}
+                >
+                  <Icon name="trash" size={14} /> Delete
+                </button>
               </div>
-            )}
-            <span className="list-count">
-              {shown.length} database{shown.length === 1 ? "" : "s"}
-            </span>
-          </div>
-
-          <div className="sheet-body list-body">
-            {databases && shown.length === 0 ? (
-              <p className="project-empty">
-                No database yet. One is made when a session first needs Odoo, or click New database.
-              </p>
             ) : (
-              <table className="odoo-list">
-                <thead>
-                  <tr>
-                    <th className="odoo-list-check">
-                      <input
-                        type="checkbox"
-                        aria-label="Select all databases"
-                        checked={allSelected}
-                        onChange={() => setSelected(allSelected ? [] : shown.map((d) => d.name))}
-                      />
-                    </th>
-                    <th>Name</th>
-                    <th>Version</th>
-                    <th>Custom modules</th>
-                    <th>Studio</th>
-                    <th>Last used</th>
-                    <th className="odoo-list-number">Sessions</th>
-                    <th className="odoo-list-actions" aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((d) => (
-                    <tr
-                      key={d.name}
-                      className={selected.includes(d.name) ? "selected" : undefined}
-                      onClick={() => setViewing(d.name)}
-                    >
-                      <td className="odoo-list-check" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${d.label}`}
-                          checked={selected.includes(d.name)}
-                          onChange={() => toggle(d.name)}
-                        />
-                      </td>
-                      <td>
-                        <span className="odoo-list-name-cell">
-                          <button type="button" className="odoo-list-name" onClick={() => setViewing(d.name)}>
-                            {d.label}
-                          </button>
-                          {d.isDefault && (
-                            <span className="tag" title="New sessions in this project use it">
-                              Default
-                            </span>
-                          )}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="odoo-list-version">
-                          <span
-                            className="database-dot"
-                            data-running={d.running ? "true" : undefined}
-                            title={d.running ? "Running" : "Stopped"}
-                          />
-                          {d.version} {d.enterprise ? "Enterprise" : "Community"}
-                        </span>
-                      </td>
-                      <td>
-                        <ClientModulesCell database={d} />
-                      </td>
-                      <td>
-                        {d.studioState ? (
-                          <span className={`state state-${stateTone(d.studioState)}`}>
-                            {stateLabel(d.studioState)}
-                          </span>
-                        ) : (
-                          <span className="context-hint">—</span>
-                        )}
-                      </td>
-                      <td className="context-hint">{d.lastUsed ? usedText(d.lastUsed) : "—"}</td>
-                      <td className="odoo-list-number">{d.chats}</td>
-                      <td className="odoo-list-actions" onClick={(e) => e.stopPropagation()}>
-                        <RowMenu
-                          label={d.label}
-                          items={[
-                            ...(d.isDefault
-                              ? []
-                              : [
-                                  {
-                                    text: "Set as default",
-                                    icon: "pin" as const,
-                                    run: () => setDefault(d.name),
-                                  },
-                                ]),
-                            {
-                              text: "Open in browser",
-                              icon: "external" as const,
-                              run: () => void run("open", () => actions.openDatabase(d.name)),
-                            },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <span className="list-count">
+                {shown.length} database{shown.length === 1 ? "" : "s"}
+              </span>
             )}
           </div>
+        )
+      }
+      onClose={onClose}
+      action={
+        !current && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy !== null}
+            onClick={() => setCreating(true)}
+          >
+            {busy === "create" ? "Creating…" : "New database"}
+          </button>
+        )
+      }
+      foot={
+        <>
           {busy === "install" && (
             <p role="status" className="sheet-note">
               Installing… this can take a few minutes.
             </p>
           )}
-          {error && (
+          {error && !current && (
             <div role="alert" className="dialog-error">
               {error}
             </div>
+          )}
+        </>
+      }
+    >
+      {current ? (
+        <ProjectDatabaseDetails
+          database={current}
+          busy={busy}
+          error={error}
+          onOpen={() => run("open", () => actions.openDatabase(current.name))}
+          onStop={() => run("stop", () => actions.stopDatabase(current.name))}
+          onSetDefault={() => setDefault(current.name)}
+          onInstall={(customization) => install([current.name], customization)}
+          customizations={customizations}
+        />
+      ) : (
+        <>
+          {databases && shown.length === 0 ? (
+            <SheetEmpty
+              title="No databases"
+              hint="One is made when a session first needs Odoo, or click New database."
+            />
+          ) : (
+            <table className="odoo-list">
+              <thead>
+                <tr>
+                  <th className="odoo-list-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all databases"
+                      checked={allSelected}
+                      onChange={() => setSelected(allSelected ? [] : shown.map((d) => d.name))}
+                    />
+                  </th>
+                  <th>Name</th>
+                  <th>Version</th>
+                  <th>Custom modules</th>
+                  <th>Studio</th>
+                  <th>Last used</th>
+                  <th className="odoo-list-number">Sessions</th>
+                  <th className="odoo-list-actions" aria-label="Actions" />
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((d) => (
+                  <tr
+                    key={d.name}
+                    className={selected.includes(d.name) ? "selected" : undefined}
+                    onClick={() => setViewing(d.name)}
+                  >
+                    <td className="odoo-list-check" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${d.label}`}
+                        checked={selected.includes(d.name)}
+                        onChange={() => toggle(d.name)}
+                      />
+                    </td>
+                    <td>
+                      <span className="odoo-list-name-cell">
+                        <button type="button" className="odoo-list-name" onClick={() => setViewing(d.name)}>
+                          {d.label}
+                        </button>
+                        {d.isDefault && (
+                          <span className="tag" title="New sessions in this project use it">
+                            Default
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="odoo-list-version">
+                        <span
+                          className="database-dot"
+                          data-running={d.running ? "true" : undefined}
+                          title={d.running ? "Running" : "Stopped"}
+                        />
+                        {d.version} {d.enterprise ? "Enterprise" : "Community"}
+                      </span>
+                    </td>
+                    <td>
+                      <ClientModulesCell database={d} />
+                    </td>
+                    <td>
+                      {d.studioState ? (
+                        <span className={`state state-${stateTone(d.studioState)}`}>
+                          {stateLabel(d.studioState)}
+                        </span>
+                      ) : (
+                        <span className="context-hint">—</span>
+                      )}
+                    </td>
+                    <td className="context-hint">{d.lastUsed ? usedText(d.lastUsed) : "—"}</td>
+                    <td className="odoo-list-number">{d.chats}</td>
+                    <td className="odoo-list-actions" onClick={(e) => e.stopPropagation()}>
+                      <RowMenu
+                        label={d.label}
+                        disabled={busy !== null}
+                        items={[
+                          d.running
+                            ? {
+                                text: "Stop",
+                                icon: "stop" as const,
+                                run: () => void run("stop", () => actions.stopDatabase(d.name)),
+                              }
+                            : {
+                                text: "Start",
+                                icon: "play" as const,
+                                run: () => void run("start", () => actions.startDatabase(d.name)),
+                              },
+                          {
+                            text: "Open in browser",
+                            icon: "external" as const,
+                            run: () => void run("open", () => actions.openDatabase(d.name)),
+                          },
+                          ...(d.isDefault
+                            ? []
+                            : [
+                                {
+                                  text: "Set as default",
+                                  icon: "pin" as const,
+                                  run: () => void setDefault(d.name),
+                                },
+                              ]),
+                          {
+                            text: "Delete",
+                            icon: "trash" as const,
+                            danger: true,
+                            run: () => remove([d.name]),
+                          },
+                        ]}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </>
       )}
@@ -346,7 +408,7 @@ export default function ProjectDatabases({
           }}
         />
       )}
-    </div>
+    </SheetContent>
   );
 }
 

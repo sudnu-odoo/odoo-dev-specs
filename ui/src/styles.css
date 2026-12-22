@@ -898,6 +898,11 @@ button.usage-line:hover {
 .model-chip-effort {
   margin-left: 2px;
 }
+/* As Orca: the model's name bold, its level quiet beside it. */
+.model-chip .model-chip-name {
+  font-weight: 600;
+  color: var(--text);
+}
 .menu-service-row {
   display: flex;
   align-items: center;
@@ -3180,16 +3185,96 @@ p {
   cursor: default;
   color: var(--muted);
 }
+/* Under the title: selection on the left, toggle and primary action on the right. */
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin-bottom: 12px;
+}
+.sheet-actions-start {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.sheet-actions-start .list-control {
+  flex: 1;
+  margin: 0;
+  min-height: 0;
+}
+/* Centred in the sheet, like an empty Odoo list. */
 .sheet-empty-state {
-  padding: 20px 0 16px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  min-height: max(240px, 100%);
+  padding: 24px;
+  text-align: center;
 }
 .sheet-empty-state p {
-  margin: 0 0 12px;
+  margin: 0;
 }
-.sheet-toolbar {
+.sheet-empty-title {
+  font-weight: 600;
+}
+.file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.file-card {
+  position: relative;
   display: flex;
-  justify-content: flex-end;
-  margin: 12px 0;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  min-width: 0;
+}
+.file-card:hover {
+  border-color: var(--accent);
+}
+.file-card-kind {
+  display: grid;
+  place-items: center;
+  height: 72px;
+  margin-bottom: 4px;
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.file-card-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-card .sheet-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+.file-card:hover .sheet-remove {
+  opacity: 1;
+}
+.sheet-total {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--fs-xs);
 }
 
 .sr-only {
@@ -3789,148 +3874,6 @@ p {
   color: var(--danger);
 }
 
-/* Model picker: search, a column of services, their models, effort */
-.model-menu .menu.model-picker {
-  width: 400px;
-  padding: 0;
-  overflow: hidden;
-  max-height: none;
-}
-.model-picker-search {
-  width: calc(100% - 16px);
-  margin: 8px;
-}
-.model-picker-body {
-  display: flex;
-  border-top: 1px solid var(--border);
-  max-height: 320px;
-}
-.model-picker-services {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px;
-  border-right: 1px solid var(--border);
-  background: var(--bg);
-}
-.model-picker-services .menu-service-row {
-  flex-direction: column;
-  gap: 2px;
-}
-.model-service.menu-item {
-  flex-direction: column;
-  gap: 4px;
-  width: 72px;
-  padding: 8px 4px;
-  font-size: var(--fs-xs);
-  white-space: normal;
-  text-align: center;
-}
-.model-service[aria-checked="true"] {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border);
-}
-.model-service .menu-note,
-.model-service .menu-lock-icon {
-  margin: 0;
-}
-.model-service-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-.provider-badge {
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  font-weight: 700;
-  font-size: var(--fs-sm);
-  color: #fff;
-  background: #6b7280;
-}
-.provider-badge[data-provider="claude"] {
-  background: #d97757;
-}
-.provider-badge[data-provider="antigravity"] {
-  background: #4285f4;
-}
-.model-picker-models {
-  flex: 1;
-  min-width: 0;
-  padding: 4px;
-  overflow-y: auto;
-}
-.model-picker-effort {
-  border-top: 1px solid var(--border);
-  padding: 4px 12px 12px;
-}
-.model-picker-effort-value {
-  margin-left: auto;
-  color: var(--text);
-  font-weight: 500;
-}
-.effort-slider {
-  --at: 0;
-  position: relative;
-  display: flex;
-  justify-content: space-between;
-  margin: 8px 14px 0;
-}
-.effort-slider::before,
-.effort-slider::after {
-  content: "";
-  position: absolute;
-  top: 7px;
-  left: 7px;
-  height: 2px;
-  border-radius: 2px;
-}
-.effort-slider::before {
-  right: 7px;
-  background: var(--border);
-}
-.effort-slider::after {
-  width: calc((100% - 14px) * var(--at));
-  background: var(--accent);
-}
-.effort-stop {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  width: 16px;
-  cursor: pointer;
-  outline: none;
-}
-.effort-dot {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--surface);
-  border: 2px solid var(--border);
-}
-.effort-stop[aria-checked="true"] .effort-dot {
-  border-color: var(--accent);
-  background: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.effort-stop:focus-visible .effort-dot {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.effort-name {
-  font-size: 10px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.effort-stop[aria-checked="true"] .effort-name {
-  color: var(--text);
-}
-
 /* "/version-…" suggestions above the message */
 .composer {
   position: relative;
@@ -4064,23 +4007,31 @@ p {
   opacity: 0;
 }
 
-/* Grid or list, as two icon buttons side by side. */
-.segmented {
+/* Blocks or list, as two icon buttons side by side. */
+.view-toggle {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
+  border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg);
 }
-.segmented .icon-btn {
+.view-toggle button {
   width: 28px;
   height: 28px;
-  display: inline-grid;
+  padding: 0;
+  display: grid;
   place-items: center;
-  border-radius: calc(var(--r-md) - 2px);
+  border: 0;
+  border-radius: calc(var(--r-md) - 3px);
+  background: none;
   color: var(--muted);
+  cursor: pointer;
 }
-.segmented .icon-btn[aria-checked="true"] {
+.view-toggle button:hover {
+  color: var(--text);
+}
+.view-toggle button[aria-checked="true"] {
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
@@ -4170,13 +4121,12 @@ p {
   margin-bottom: 8px;
 }
 .list-control .list-selection {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
   margin: 0;
   padding: 0;
   background: none;
-  animation: dialog-in 0.2s var(--motion);
+}
+.btn-danger {
+  color: var(--danger);
 }
 .list-control .list-selection .btn {
   display: inline-flex;
@@ -4213,19 +4163,33 @@ p {
   padding-top: 11px;
   padding-bottom: 11px;
 }
-.odoo-list tbody tr {
-  transition: background-color 0.15s var(--motion);
-}
 .odoo-list tbody tr:hover {
   background: var(--hover, rgb(127 127 127 / 0.08));
 }
 .odoo-list tbody tr.selected {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+/* Drawn by hand: the web view's own checkbox looks out of place here. */
 .odoo-list input[type="checkbox"] {
-  accent-color: var(--accent);
-  width: 15px;
-  height: 15px;
+  appearance: none;
+  display: grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.odoo-list input[type="checkbox"]:hover {
+  border-color: var(--accent);
+}
+.odoo-list input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  background: var(--accent)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8.5l2.5 2.5L12 5.5' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
 }
 .odoo-list-name {
   font-weight: 500;
@@ -4419,25 +4383,30 @@ p {
   margin-top: 16px;
 }
 
-/* Model picker, Orca-like: a search line, a column of service logos, the
-   service's models sliding in, and a compact effort slider at the bottom. */
+/* Model picker, as Orca's harness switcher: a borderless search line, a 40px
+   rail of service tiles, the service's models, and an effort track below. */
 .model-menu .menu.model-picker {
-  width: 420px;
-  border-radius: 14px;
-  animation: picker-in 0.18s var(--motion);
-}
-@keyframes picker-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px) scale(0.98);
-  }
+  right: 0;
+  left: auto;
+  width: min(26rem, calc(100vw - 16px));
+  max-height: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 10px;
 }
 .model-picker-find {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  color: var(--muted);
+  gap: 8px;
+  height: 38px;
+  flex-shrink: 0;
+  padding: 0 11px;
+  border-bottom: 1px solid var(--border);
+}
+.model-picker-find .icon {
+  opacity: 0.5;
 }
 .model-picker-find input {
   flex: 1;
@@ -4449,107 +4418,171 @@ p {
   font: inherit;
   font-size: var(--fs-sm);
 }
+/* Hugs its rows, like Orca's, up to a scrolling maximum. */
+.model-picker-body {
+  display: flex;
+  max-height: 264px;
+}
 .model-picker-services {
-  gap: 4px;
-  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 40px;
+  flex-shrink: 0;
+  padding: 4px 0;
 }
 .model-service.menu-item {
   position: relative;
-  width: 36px;
-  height: 36px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0 auto;
   padding: 0;
-  justify-content: center;
-  border-radius: 10px;
-  transition:
-    background-color 0.2s var(--motion),
-    box-shadow 0.2s var(--motion);
+  border-radius: 8px;
 }
 .model-service.menu-item:hover {
-  background: var(--hover, rgb(127 127 127 / 0.12));
+  background: color-mix(in srgb, var(--text) 4%, transparent);
 }
-.model-service[aria-checked="true"] {
-  background: var(--active);
-  box-shadow: inset 0 0 0 1px var(--border);
+.model-service[aria-checked="true"],
+.model-service[aria-checked="true"]:hover {
+  background: color-mix(in srgb, var(--text) 14%, transparent);
 }
 .model-service-lock {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 7px;
-  height: 7px;
+  top: 2px;
+  right: 2px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  background: var(--muted);
-  box-shadow: 0 0 0 2px var(--bg);
+  background: color-mix(in srgb, var(--text) 55%, transparent);
 }
 .model-picker-models {
-  padding: 6px;
-  animation: picker-slide 0.22s var(--motion);
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 4px;
 }
-@keyframes picker-slide {
-  from {
-    opacity: 0;
-    transform: translateX(10px);
-  }
+.model-picker-services + .model-picker-models {
+  border-left: 1px solid var(--border);
 }
 .model-picker-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 10px 6px;
-  font-size: var(--fs-xs);
-  font-weight: 600;
+  padding: 6px 8px 4px;
   color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 .model-picker-models .menu-item {
-  padding: 9px 10px;
-  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: var(--fs-sm);
 }
 .model-picker-models .menu-item[aria-checked="true"] {
-  background: var(--active);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+.model-picker-models .menu-item > span:not(.menu-check) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-picker-models .menu-item > .model-row-detail {
+  flex: 0 1 auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.model-picker-models .menu-check {
+  width: 14px;
+  flex-shrink: 0;
+  color: var(--muted);
+  text-align: center;
 }
 .model-picker-effort {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 16px 12px;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
 }
 .model-picker-effort-value {
-  width: 52px;
-  margin: 0;
-  font-size: var(--fs-sm);
+  min-width: 44px;
+  font-size: var(--fs-xs);
   font-weight: 500;
-  color: var(--text);
 }
-.model-picker-effort .effort-slider {
+/* Orca's effort track: a thick pill filled up to a round thumb, dots for the stops. */
+.effort-slider {
+  --at: 0;
+  position: relative;
   flex: 1;
-  margin: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
 }
-.model-picker-effort .effort-name {
+.effort-slider::before,
+.effort-slider::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 999px;
+}
+.effort-slider::before {
+  right: 0;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.effort-slider::after {
+  width: calc(12px + (100% - 24px) * var(--at));
+  background: var(--accent);
+  transition: width 0.2s var(--motion);
+}
+.effort-stop {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 28px;
+  padding: 0;
+  cursor: pointer;
+}
+.effort-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+}
+.effort-stop[aria-checked="true"] .effort-dot {
+  width: 24px;
+  height: 24px;
+  background: var(--surface);
+  border: 2px solid color-mix(in srgb, var(--text) 35%, transparent);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
+}
+.effort-stop:focus-visible {
+  outline: none;
+}
+.effort-stop:focus-visible .effort-dot {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.effort-name {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-}
-.model-picker-effort .effort-dot {
-  width: 14px;
-  height: 14px;
-}
-.model-picker-effort .effort-stop[aria-checked="true"] .effort-dot {
-  width: 18px;
-  height: 18px;
-  margin: -2px;
-}
-.effort-slider::after {
-  transition: width 0.25s var(--motion);
-}
-.effort-dot {
-  transition:
-    background-color 0.2s var(--motion),
-    border-color 0.2s var(--motion),
-    width 0.2s var(--motion),
-    height 0.2s var(--motion);
 }
 .provider-logo {
   display: block;

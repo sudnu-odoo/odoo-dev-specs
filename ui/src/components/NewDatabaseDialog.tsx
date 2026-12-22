@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Modal from "./Modal";
+import { DialogHead } from "./Sheet";
 import { ODOO_APPS, ODOO_VERSIONS } from "../lib/odooApps";
 import type { DatabaseForm, NewDatabase } from "../lib/types";
 
@@ -16,7 +17,7 @@ export function Dialog({
   return (
     <Modal label={title} onClose={onClose}>
       <div className="dialog">
-        <h2>{title}</h2>
+        <DialogHead title={title} onClose={onClose} />
         {children}
       </div>
     </Modal>

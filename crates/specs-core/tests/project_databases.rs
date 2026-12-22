@@ -359,6 +359,29 @@ fn deleting_a_project_deletes_its_databases() {
     assert!(env.ws.list().unwrap().iter().all(|p| p.name != "Acme"));
 }
 
+#[test]
+fn deleting_a_project_database_drops_it_and_the_project_forgets_it() {
+    let env = Env::new();
+    let first = env.create(&new_project_database("Acme one", false, false));
+    let second = env.create(&new_project_database("Acme two", false, false));
+    project_databases::set_default(&env.ws, "Acme", &second).unwrap();
+
+    project_databases::delete(&env.ws, "Acme", &second, &env.runtime).unwrap();
+
+    assert!(!env.runtime.databases().unwrap().contains(&second));
+    let linked = project_context::linked_databases(&env.ws, "Acme").unwrap();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].name, first);
+    assert!(
+        linked[0].is_default,
+        "the remaining database becomes the default"
+    );
+    assert!(
+        project_databases::delete(&env.ws, "Acme", "someone_elses_db", &env.runtime).is_err(),
+        "only the project's own databases can be deleted from it"
+    );
+}
+
 impl Env {
     fn client_module_with(&self, name: &str, manifest: &str) {
         let repo = self.dir.path().join("client-repo");

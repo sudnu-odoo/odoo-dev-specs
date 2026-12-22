@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import Modal from "./Modal";
+import Sheet from "./Sheet";
 import ProjectContextDialog, { type ProjectContextActions } from "./ProjectContextDialog";
 import ProjectDatabaseDetails from "./ProjectDatabaseDetails";
 import type { ProjectDatabaseActions } from "./ProjectDatabases";
@@ -57,43 +57,35 @@ export default function DatabaseCustomizations({ database, actions, onClose }: D
   };
 
   return (
-    <Modal label="Client modules and Studio" onClose={onClose} width="720px">
-      <div className="dialog database-customizations">
-        <h2>Client modules and Studio</h2>
-        {owner && (
-          <ProjectContextDialog
-            project={owner}
-            actions={actions}
-            onClose={onClose}
-            embedded
-            rows={["modules", "studio"]}
-            installTarget="this database"
-            onChanged={() => void reload()}
-          />
-        )}
-        {details ? (
-          <ProjectDatabaseDetails
-            database={details}
-            busy={busy}
-            error={error}
-            onOpen={() => run("open", () => actions.openDatabase(database))}
-            onInstall={(customization) =>
-              run("install", () => actions.installCustomization(owner ?? "", [database], customization))
-            }
-          />
-        ) : (
-          error && (
-            <div role="alert" className="dialog-error">
-              {error}
-            </div>
-          )
-        )}
-        <div className="dialog-actions">
-          <button type="button" className="btn btn-primary" onClick={onClose}>
-            Done
-          </button>
-        </div>
-      </div>
-    </Modal>
+    <Sheet title="Client modules and Studio" className="database-customizations" onClose={onClose}>
+      {owner && (
+        <ProjectContextDialog
+          project={owner}
+          actions={actions}
+          onClose={onClose}
+          embedded
+          rows={["modules", "studio"]}
+          installTarget="this database"
+          onChanged={() => void reload()}
+        />
+      )}
+      {details ? (
+        <ProjectDatabaseDetails
+          database={details}
+          busy={busy}
+          error={error}
+          onOpen={() => run("open", () => actions.openDatabase(database))}
+          onInstall={(customization) =>
+            run("install", () => actions.installCustomization(owner ?? "", [database], customization))
+          }
+        />
+      ) : (
+        error && (
+          <div role="alert" className="dialog-error">
+            {error}
+          </div>
+        )
+      )}
+    </Sheet>
   );
 }
