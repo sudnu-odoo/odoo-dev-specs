@@ -41,42 +41,32 @@ function actions(): SkillActions & { skills: SkillInfo[]; bodies: Record<string,
       a.bodies[info.id] = a.bodies[id];
       return info;
     }),
-    importFrom: vi.fn(async () => {
-      const info = {
-        id: "pricing",
-        name: "Pricing",
-        description: "Price lists.",
-        builtIn: false,
-        updatedAt: 1,
-      };
-      a.skills = [...a.skills, info];
-      return info;
-    }),
     exportTo: vi.fn(async () => {}),
     writeWithAi: vi.fn(async () => ({
       name: "Returns",
       description: "Customer returns.",
       body: "1. Check the route.",
     })),
-    pickFile: vi.fn(async () => "/home/u/pricing.md"),
-    pickFolder: vi.fn(async () => "/home/u/skill"),
     pickSavePath: vi.fn(async () => "/home/u/out.md"),
   };
   return a;
 }
 
 describe("SkillsPage", () => {
-  it("shows a built-in skill read-only, and duplicates it into an editable one", async () => {
+  it("shows a built-in skill read-only, and duplicates it from ⋯ into an editable one", async () => {
     const a = actions();
     render(<SkillsPage actions={a} />);
     await userEvent.click(await screen.findByRole("button", { name: "Impact check" }));
     expect(await screen.findByText("Search first.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveAttribute("readonly");
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /Duplicate to my skills/ }));
+    await userEvent.click(screen.getByRole("button", { name: "More actions for Impact check" }));
+    expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     expect(a.duplicate).toHaveBeenCalledWith("impact-check");
-    expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Impact check copy");
+    expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Impact check copy");
+    expect(screen.getByRole("textbox", { name: "Name" })).not.toHaveAttribute("readonly");
+    expect(screen.getByRole("status")).toHaveTextContent("Duplicated as Impact check copy");
   });
 
   it("writes a new skill and lists it as the person's own", async () => {
@@ -93,6 +83,8 @@ describe("SkillsPage", () => {
       description: "Stock valuation.",
       body: "Compare totals.",
     });
+    // Saved: like Odoo, the save and discard buttons go away until the next change.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
     await userEvent.click(await screen.findByRole("button", { name: "Skills" }));
     const row = await screen.findByRole("row", { name: "Valuation check" });
     expect(row).toHaveTextContent("Mine");
@@ -103,28 +95,28 @@ describe("SkillsPage", () => {
     render(<SkillsPage actions={a} />);
     await userEvent.click(await screen.findByRole("button", { name: /Write with AI/ }));
     const dialog = screen.getByRole("dialog", { name: "Write a skill with AI" });
-    await userEvent.type(within(dialog).getByRole("textbox"), "Returns to the right warehouse");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Write skill" }));
+    await userEvent.type(
+      within(dialog).getByRole("textbox", { name: "What should the skill do?" }),
+      "Returns to the right warehouse{Enter}",
+    );
     expect(a.writeWithAi).toHaveBeenCalledWith("Returns to the right warehouse");
     expect(await screen.findByRole("textbox", { name: "Name" })).toHaveValue("Returns");
     expect(a.save).not.toHaveBeenCalled();
   });
 
-  it("imports a shared skill, exports and deletes own skills but never built-in ones", async () => {
+  it("exports any skill, and deletes own skills but never built-in ones", async () => {
     const a = actions();
+    a.skills = [
+      ...a.skills,
+      { id: "pricing", name: "Pricing", description: "Price lists.", builtIn: false, updatedAt: 1 },
+    ];
     render(<SkillsPage actions={a} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Import" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "A skill file (.md)" }));
-    expect(a.importFrom).toHaveBeenCalledWith("/home/u/pricing.md");
-    expect(await screen.findByText(/Imported Pricing/)).toBeInTheDocument();
-
-    expect(screen.getByRole("checkbox", { name: "Select Impact check" })).toBeDisabled();
+    expect(await screen.findByRole("checkbox", { name: "Select Impact check" })).toBeDisabled();
     await userEvent.click(screen.getByRole("button", { name: "More actions for Impact check" }));
     expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
-
-    await userEvent.click(screen.getByRole("button", { name: "More actions for Pricing" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Export" }));
-    expect(a.exportTo).toHaveBeenCalledWith("pricing", "/home/u/out.md");
+    expect(a.exportTo).toHaveBeenCalledWith("impact-check", "/home/u/out.md");
+    expect(await screen.findByText("Exported Impact check")).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("checkbox", { name: "Select Pricing" }));
     await userEvent.click(

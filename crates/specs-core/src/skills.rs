@@ -337,43 +337,6 @@ pub fn duplicate(ws: &Workspace, id: &str) -> Result<SkillInfo> {
     Ok(read_own(&path)?.info)
 }
 
-/// Add a skill shared as a file: a `.md` file, or a folder holding `SKILL.md`
-/// (a Claude Code skill). A name already taken gets a number.
-///
-/// # Errors
-/// The file cannot be read or holds no instructions.
-pub fn import(ws: &Workspace, path: &Path) -> Result<SkillInfo> {
-    let file = if path.is_dir() {
-        path.join("SKILL.md")
-    } else {
-        path.to_path_buf()
-    };
-    let text = std::fs::read_to_string(&file)
-        .with_context(|| format!("Could not read {}.", file.display()))?;
-    let (name, description, body) = parse(&text);
-    ensure!(!body.trim().is_empty(), "This file holds no instructions.");
-    let fallback = if path.is_dir() { path } else { &file };
-    let name = name.unwrap_or_else(|| {
-        fallback
-            .file_stem()
-            .map(|s| s.to_string_lossy().replace(['-', '_'], " "))
-            .unwrap_or_else(|| "Imported skill".into())
-    });
-    let id = free_id(ws, &name)?;
-    std::fs::create_dir_all(store(ws))?;
-    let target = own_path(ws, &id)?;
-    write_atomic(
-        &target,
-        render(&SkillDraft {
-            name,
-            description: description.unwrap_or_default(),
-            body,
-        })
-        .as_bytes(),
-    )?;
-    Ok(read_own(&target)?.info)
-}
-
 /// Write a skill to `dest` as a file others can import.
 ///
 /// # Errors

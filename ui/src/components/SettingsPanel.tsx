@@ -1,5 +1,6 @@
 import type { OdooDownloads } from "../app/useOdooDownloads";
 import Modal from "./Modal";
+import Select from "./Select";
 import { useState } from "react";
 import { useAssistants } from "../app/useAssistants";
 import { useSettings } from "../app/useSettings";
@@ -69,15 +70,12 @@ export default function SettingsPanel({ onClose, onOpenSetup, sourceDownloads }:
               {settings && (
                 <div className="settings-card">
                   <Row label="Odoo version" hint="For new specs; the versions on this computer">
-                    <select
-                      aria-label="Odoo version"
+                    <Select
+                      label="Odoo version"
                       value={settings.defaultVersion}
-                      onChange={(e) => edit({ defaultVersion: e.target.value })}
-                    >
-                      {versions.map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
+                      options={versions}
+                      onChange={(v) => edit({ defaultVersion: v })}
+                    />
                   </Row>
                   <Row label="Demo data" hint="Screenshots show example records">
                     <div className="segmented" role="radiogroup" aria-label="Demo data">

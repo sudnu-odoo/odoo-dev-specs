@@ -103,11 +103,8 @@ const SKILLS: SkillActions = {
   save: api.saveSkill,
   remove: api.deleteSkill,
   duplicate: api.duplicateSkill,
-  importFrom: api.importSkill,
   exportTo: api.exportSkill,
   writeWithAi: api.writeSkillWithAi,
-  pickFile: () => pickFile("Import a skill", [{ name: "Skill", extensions: ["md"] }]),
-  pickFolder: () => pickFolder("Import a skill folder (holding SKILL.md)"),
   pickSavePath: (name) => pickSavePath("Export the skill", name, { name: "Skill", extensions: ["md"] }),
 };
 

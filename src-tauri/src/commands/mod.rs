@@ -83,7 +83,6 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             skills::save_skill,
             skills::delete_skill,
             skills::duplicate_skill,
-            skills::import_skill,
             skills::export_skill,
             skills::write_skill_with_ai,
             projects::project_file_preview,

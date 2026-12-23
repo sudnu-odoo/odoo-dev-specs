@@ -47,6 +47,7 @@ beforeEach(() => {
 describe("SettingsPanel", () => {
   it("offers the versions Odoo publishes on GitHub while none is downloaded", async () => {
     render(<SettingsPanel sourceDownloads={downloads} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("combobox", { name: "Odoo version" }));
     expect(await screen.findByRole("option", { name: "saas-20.1" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "20.0" })).toBeInTheDocument();
   });
@@ -66,14 +67,14 @@ describe("SettingsPanel", () => {
 
   it("shows the Odoo settings on the General page", async () => {
     render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
-    expect(await screen.findByLabelText("Odoo version")).toHaveValue("19.0");
+    expect(await screen.findByRole("combobox", { name: "Odoo version" })).toHaveTextContent("19.0");
     expect(screen.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   });
 
   it("saves each change at once, without a Save button", async () => {
     render(<SettingsPanel sourceDownloads={downloads} onClose={vi.fn()} />);
-    await screen.findByRole("option", { name: "20.0" });
-    await userEvent.selectOptions(screen.getByLabelText("Odoo version"), "20.0");
+    await userEvent.click(await screen.findByRole("combobox", { name: "Odoo version" }));
+    await userEvent.click(await screen.findByRole("option", { name: "20.0" }));
     expect(mocked.saveSettings).toHaveBeenLastCalledWith({ ...settings, defaultVersion: "20.0" });
     await userEvent.click(screen.getByRole("radio", { name: "Off" }));
     expect(mocked.saveSettings).toHaveBeenLastCalledWith({

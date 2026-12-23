@@ -225,15 +225,19 @@ export default function ProjectDatabases({
                   <Icon name="trash" size={14} /> Delete
                 </button>
               </div>
-            ) : (
-              <span className="list-count">
-                {databases === null ? "" : `${shown.length} database${shown.length === 1 ? "" : "s"}`}
-              </span>
-            )}
+            ) : null}
           </div>
         )
       }
       onClose={onClose}
+      tools={
+        !current &&
+        databases !== null && (
+          <span className="list-count sheet-count">
+            {shown.length} database{shown.length === 1 ? "" : "s"}
+          </span>
+        )
+      }
       action={
         !current && (
           <button

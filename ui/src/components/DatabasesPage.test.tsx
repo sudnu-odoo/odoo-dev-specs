@@ -183,7 +183,8 @@ describe("DatabasesPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "New database" }));
     const dialog = screen.getByRole("dialog", { name: "New database" });
     await within(dialog).findByDisplayValue("db-19-3");
-    await userEvent.selectOptions(within(dialog).getByLabelText("Odoo version"), "18.0");
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Odoo version" }));
+    await userEvent.click(within(dialog).getByRole("option", { name: "18.0" }));
     expect(await within(dialog).findByDisplayValue("db-18-3")).toBeInTheDocument();
     const enterprise = within(dialog).getByRole("radio", { name: "Enterprise" });
     expect(enterprise).toBeDisabled();
@@ -198,7 +199,8 @@ describe("DatabasesPage", () => {
     const name = await within(dialog).findByDisplayValue("db-19-3");
     await userEvent.clear(name);
     await userEvent.type(name, "Sales demo");
-    await userEvent.selectOptions(within(dialog).getByLabelText("Odoo version"), "17.0");
+    await userEvent.click(within(dialog).getByRole("combobox", { name: "Odoo version" }));
+    await userEvent.click(within(dialog).getByRole("option", { name: "17.0" }));
     await within(dialog).findByText(/not set up for Odoo 17.0/);
     expect(name).toHaveValue("Sales demo");
     await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
@@ -311,12 +313,13 @@ describe("DatabasesPage", () => {
     setup({}, {}, ["18.0", "17.0"]);
     await userEvent.click(screen.getByRole("button", { name: "New database" }));
     const dialog = screen.getByRole("dialog", { name: "New database" });
-    const select = within(dialog).getByLabelText("Odoo version");
+    const select = within(dialog).getByRole("combobox", { name: "Odoo version" });
+    expect(select).toHaveTextContent("18.0");
+    await userEvent.click(select);
     expect(
-      within(select)
+      within(dialog)
         .getAllByRole("option")
         .map((o) => o.textContent),
     ).toEqual(["18.0", "17.0"]);
-    expect(select).toHaveValue("18.0");
   });
 });

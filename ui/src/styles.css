@@ -5250,19 +5250,6 @@ p {
 }
 
 /* Skills page: same list and control panel as Databases. */
-.skills-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.import-menu {
-  position: relative;
-}
-.import-menu .menu {
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 220px;
-}
 .skills-description {
   max-width: 460px;
   overflow: hidden;
@@ -5275,6 +5262,7 @@ p {
   color: var(--accent);
 }
 .skill-crumbs {
+  flex: 0 1 auto;
   font-size: var(--fs-lg, 1.25rem);
   font-weight: 600;
 }
@@ -5324,4 +5312,125 @@ p {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Odoo puts New first; counts and toggles sit at the right. */
+.sheet-actions-main {
+  display: flex;
+  height: 34px;
+}
+.sheet-actions-main > .btn {
+  height: 100%;
+}
+.sheet-count {
+  align-self: center;
+}
+
+/* New first, then the search, like an Odoo list. */
+.database-controls > .btn {
+  align-self: stretch;
+  flex-shrink: 0;
+}
+
+.skill-form .databases-header {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+}
+.skill-form-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.form-save {
+  color: var(--accent);
+}
+
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 200;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.toast {
+  padding: 8px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+  font-size: var(--fs-sm);
+  animation: toast-in 0.15s ease-out;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.skill-ai {
+  width: min(640px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+}
+.skill-ai-messages {
+  min-height: 160px;
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 8px 2px 4px;
+}
+.skill-ai-composer {
+  width: 100%;
+  margin: 0;
+}
+.skill-ai-composer .composer-bar {
+  justify-content: space-between;
+}
+
+/* Odoo's many2one look: an underline and a caret, the list right under it. */
+.select {
+  position: relative;
+  min-width: 140px;
+}
+.select-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 2px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.select-field:hover,
+.select-field[aria-expanded="true"] {
+  border-bottom-color: var(--accent);
+}
+.select-field svg {
+  color: var(--accent);
+}
+.select-field:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.select-menu {
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 100%;
+  margin: 0;
+  list-style: none;
+}
+.select-menu .menu-item[data-active] {
+  background: var(--bg);
+}
+.select-menu .menu-item[aria-selected="true"] {
+  font-weight: 600;
 }

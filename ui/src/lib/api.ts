@@ -70,7 +70,6 @@ export const api = {
   deleteSkill: (id: string) => invoke<void>("delete_skill", { id }),
   duplicateSkill: (id: string) => invoke<SkillInfo>("duplicate_skill", { id }),
   /** A `.md` file, or a folder holding `SKILL.md`. */
-  importSkill: (path: string) => invoke<SkillInfo>("import_skill", { path }),
   exportSkill: (id: string, dest: string) => invoke<void>("export_skill", { id, dest }),
   /** Claude Code drafts a skill from a description; nothing is saved. */
   writeSkillWithAi: (request: string) => invoke<SkillDraft>("write_skill_with_ai", { request }),

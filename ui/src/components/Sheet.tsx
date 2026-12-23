@@ -9,9 +9,9 @@ export interface SheetProps {
   /** Replaces the title, e.g. breadcrumbs. */
   heading?: ReactNode;
   onClose: () => void;
-  /** Left of the action, under the title: a view toggle. */
+  /** At the right of the actions row: a view toggle or a count. */
   tools?: ReactNode;
-  /** The sheet's primary action, right under the close button. */
+  /** The sheet's create action, first in the actions row, like Odoo's New. */
   action?: ReactNode;
   lead?: string;
   /** Left of the actions row, not scrolled: a list's selection bar. */
@@ -93,13 +93,9 @@ export function SheetContent({
       {lead && <p className="sheet-lead">{lead}</p>}
       {(bar || tools || action) && (
         <div className="sheet-actions">
+          {action && <div className="sheet-actions-main">{action}</div>}
           <div className="sheet-actions-start">{bar}</div>
-          {(tools || action) && (
-            <div className="sheet-actions-end">
-              {tools}
-              {action}
-            </div>
-          )}
+          {tools && <div className="sheet-actions-end">{tools}</div>}
         </div>
       )}
       <div className={`sheet-body ${bodyClassName}`}>{children}</div>

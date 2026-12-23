@@ -118,9 +118,6 @@ export default function DatabasesPage({
           <h2 id="databases-title">Databases</h2>
           <p className="settings-lead">Manage local Odoo databases for your chats and screenshots.</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setCreatingForm(true)} disabled={dbs.creating}>
-          New database
-        </button>
       </header>
 
       {dbs.error && (
@@ -139,6 +136,9 @@ export default function DatabasesPage({
       )}
 
       <div className="database-controls">
+        <button className="btn btn-primary" onClick={() => setCreatingForm(true)} disabled={dbs.creating}>
+          New database
+        </button>
         <FacetSearch
           label="Search databases"
           placeholder="Search…"

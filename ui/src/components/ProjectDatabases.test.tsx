@@ -155,7 +155,7 @@ describe("ProjectDatabases", () => {
     await userEvent.click(await screen.findByRole("button", { name: "New database" }));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(within(dialog).getByRole("textbox")).toHaveValue("Acme client setup"));
-    expect(within(dialog).getByRole("combobox")).toHaveValue("17.0");
+    expect(within(dialog).getByRole("combobox", { name: "Odoo version" })).toHaveTextContent("17.0");
     await userEvent.click(within(dialog).getByRole("checkbox", { name: /Studio customizations/ }));
     await userEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     await waitFor(() =>

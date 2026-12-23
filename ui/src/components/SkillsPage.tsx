@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { usePopover } from "../app/usePopover";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Skill } from "../lib/bindings/Skill";
 import type { SkillDraft } from "../lib/bindings/SkillDraft";
 import type { SkillInfo } from "../lib/bindings/SkillInfo";
@@ -8,7 +7,8 @@ import ConfirmDialog from "./ConfirmDialog";
 import FacetSearch, { matchesFacets, type Facet } from "./FacetSearch";
 import { Icon } from "./Icon";
 import Markdown from "./Markdown";
-import { Dialog } from "./NewDatabaseDialog";
+import Modal from "./Modal";
+import { DialogHead } from "./Sheet";
 import RowMenu from "./RowMenu";
 
 export interface SkillActions {
@@ -17,12 +17,9 @@ export interface SkillActions {
   save: (id: string | null, draft: SkillDraft) => Promise<SkillInfo>;
   remove: (id: string) => Promise<void>;
   duplicate: (id: string) => Promise<SkillInfo>;
-  importFrom: (path: string) => Promise<SkillInfo>;
   exportTo: (id: string, dest: string) => Promise<void>;
   writeWithAi: (request: string) => Promise<SkillDraft>;
-  /** Ask for a `.md` file, a skill folder, or where to save; null when cancelled. */
-  pickFile: () => Promise<string | null>;
-  pickFolder: () => Promise<string | null>;
+  /** Ask where to save an export; null when cancelled. */
   pickSavePath: (suggestedName: string) => Promise<string | null>;
 }
 
@@ -44,8 +41,8 @@ interface Editing {
 }
 
 /**
- * Skills: the built-in ones (read and duplicate) and the person's own (write,
- * write with AI, import, export, delete). Every skill is used in the chat with `/id`.
+ * Skills: the built-in ones (read, duplicate, export) and the person's own (write,
+ * write with AI, export, delete). Every skill is used in the chat with `/id`.
  */
 export default function SkillsPage({ actions }: { actions: SkillActions }) {
   const [skills, setSkills] = useState<SkillInfo[] | null>(null);
@@ -57,8 +54,14 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
   const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const container = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const reload = useCallback(async () => {
     try {
@@ -75,7 +78,6 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
   async function run<T>(label: string, work: () => Promise<T>): Promise<T | undefined> {
     setBusy(label);
     setError(null);
-    setNotice(null);
     try {
       return await work();
     } catch (e) {
@@ -100,21 +102,16 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
     if (!made) return;
     await reload();
     await open(made.id);
-    setNotice(`Duplicated as ${made.name}. Change it as you like.`);
-  }
-  async function importSkill(kind: "file" | "folder") {
-    const path = kind === "file" ? await actions.pickFile() : await actions.pickFolder();
-    if (!path) return;
-    const made = await run("import", () => actions.importFrom(path));
-    if (!made) return;
-    await reload();
-    setNotice(`Imported ${made.name}. Use it in the chat with /${made.id}.`);
+    setToast(`Duplicated as ${made.name}`);
   }
   async function exportSkill(skill: SkillInfo) {
     const dest = await actions.pickSavePath(`${skill.id}.md`);
     if (!dest) return;
-    if ((await run("export", () => actions.exportTo(skill.id, dest))) !== undefined)
-      setNotice(`Saved ${skill.name} to share.`);
+    const done = await run("export", async () => {
+      await actions.exportTo(skill.id, dest);
+      return true;
+    });
+    if (done) setToast(`Exported ${skill.name}`);
   }
   async function confirmDelete(list: SkillInfo[]) {
     setDeleting(null);
@@ -149,19 +146,17 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
         editing={editing}
         busy={busy}
         error={error}
-        notice={notice}
+        toast={toast}
         onChange={(draft) => setEditing({ ...editing, draft })}
         onBack={() => {
           setEditing(null);
           setError(null);
-          setNotice(null);
         }}
         onSave={async () => {
           const saved = await run("save", () => actions.save(editing.id, editing.draft));
           if (!saved) return;
           await reload();
           setEditing({ ...editing, id: saved.id, saved: editing.draft });
-          setNotice(`Saved. Use it in the chat with /${saved.id}.`);
         }}
         onDuplicate={() => editing.id && void duplicate(editing.id)}
         onExport={() => {
@@ -190,20 +185,6 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
             use one in the chat with /.
           </p>
         </div>
-        <div className="skills-header-actions">
-          <ImportMenu onPick={(kind) => void importSkill(kind)} disabled={busy !== null} />
-          <button type="button" className="btn" disabled={busy !== null} onClick={() => setWriting(true)}>
-            <Icon name="wand" size={14} /> Write with AI
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={busy !== null}
-            onClick={() => startNew()}
-          >
-            New skill
-          </button>
-        </div>
       </header>
 
       {error && (
@@ -214,13 +195,13 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
           </button>
         </div>
       )}
-      {notice && (
-        <div role="status" className="databases-progress">
-          {notice}
-        </div>
-      )}
-
       <div className="database-controls">
+        <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => startNew()}>
+          New skill
+        </button>
+        <button type="button" className="btn" disabled={busy !== null} onClick={() => setWriting(true)}>
+          <Icon name="wand" size={14} /> Write with AI
+        </button>
         <FacetSearch
           label="Search skills"
           fields={SEARCH_FIELDS}
@@ -368,7 +349,7 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
                         run: () => void open(s.id),
                       },
                       { text: "Duplicate", icon: "copy", run: () => void duplicate(s.id) },
-                      { text: "Export", icon: "external", run: () => void exportSkill(s) },
+                      { text: "Export", icon: "download", run: () => void exportSkill(s) },
                       ...(s.builtIn
                         ? []
                         : [
@@ -395,13 +376,13 @@ export default function SkillsPage({ actions }: { actions: SkillActions }) {
           onWritten={(draft) => {
             setWriting(false);
             startNew(draft);
-            setNotice("The AI wrote this draft. Read it, change what you like, then save.");
           }}
         />
       )}
       {deleting && (
         <ConfirmDelete list={deleting} onCancel={() => setDeleting(null)} onConfirm={confirmDelete} />
       )}
+      <Toast text={toast} />
     </section>
   );
 }
@@ -429,47 +410,29 @@ function ConfirmDelete({
   );
 }
 
-function ImportMenu({ onPick, disabled }: { onPick: (kind: "file" | "folder") => void; disabled: boolean }) {
-  const { open, setOpen, root } = usePopover();
+/** A short message at the bottom of the window that goes away after two seconds. */
+function Toast({ text }: { text: string | null }) {
   return (
-    <div className="row-menu import-menu" ref={root} data-open={open || undefined}>
-      <button
-        type="button"
-        className="btn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-      >
-        Import
-      </button>
-      {open && (
-        <div className="menu" role="menu" aria-label="Import a skill">
-          {(
-            [
-              ["file", "A skill file (.md)"],
-              ["folder", "A skill folder (SKILL.md)"],
-            ] as const
-          ).map(([kind, text]) => (
-            <button
-              key={kind}
-              type="button"
-              role="menuitem"
-              className="menu-item"
-              onClick={() => {
-                setOpen(false);
-                onPick(kind);
-              }}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="toast-region" role="status" aria-live="polite">
+      {text && <div className="toast">{text}</div>}
     </div>
   );
 }
 
+const SEND_ICON = (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <path
+      d="M12 19V5M5 12l7-7 7 7"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+/** A small chat with Claude Code: describe the skill, get back a draft to change and save. */
 function WriteWithAi({
   write,
   onCancel,
@@ -479,60 +442,84 @@ function WriteWithAi({
   onCancel: () => void;
   onWritten: (draft: SkillDraft) => void;
 }) {
-  const [request, setRequest] = useState("");
+  const [draft, setDraft] = useState("");
+  const [asked, setAsked] = useState<string[]>([]);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function send(e?: FormEvent) {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (!text || working) return;
+    // Every message so far describes the same skill: send them together.
+    const request = [...asked, text].join("\n\n");
+    setAsked((a) => [...a, text]);
+    setDraft("");
+    setWorking(true);
+    setError(null);
+    try {
+      onWritten(await write(request));
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setWorking(false);
+    }
+  }
+
   return (
-    <Dialog title="Write a skill with AI" onClose={onCancel}>
-      <form
-        className="dialog-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (!request.trim() || working) return;
-          setWorking(true);
-          setError(null);
-          try {
-            onWritten(await write(request.trim()));
-          } catch (err) {
-            setError(String(err));
-          } finally {
-            setWorking(false);
-          }
-        }}
-      >
-        <label className="dialog-field">
-          <span>What should the skill do?</span>
+    <Modal label="Write a skill with AI" onClose={onCancel}>
+      <div className="dialog skill-ai">
+        <DialogHead title="Write a skill with AI" onClose={onCancel} />
+        <div className="skill-ai-messages">
+          <div className="msg msg-assistant">
+            Tell me what the skill is for: the kind of work, the steps, and the rules to keep. I write a draft
+            you can change before saving.
+          </div>
+          {asked.map((text, i) => (
+            <div key={i} className="msg msg-user">
+              {text}
+            </div>
+          ))}
+          {working && (
+            <div role="status" className="chat-thinking">
+              <span className="spinner" aria-hidden="true" /> Writing the skill…
+            </div>
+          )}
+          {error && (
+            <div role="alert" className="msg msg-error">
+              {error}
+            </div>
+          )}
+        </div>
+        <form className="composer skill-ai-composer" onSubmit={send}>
           <textarea
             autoFocus
-            rows={5}
-            value={request}
+            aria-label="What should the skill do?"
+            title="Enter to send · Shift+Enter for a new line"
+            placeholder="e.g. Check that customer returns go back to the warehouse they were shipped from"
+            rows={2}
+            value={draft}
             disabled={working}
-            placeholder="Check that customer returns go back to the warehouse they were shipped from…"
-            onChange={(e) => setRequest(e.target.value)}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) void send(e);
+            }}
           />
-        </label>
-        <p className="context-hint">Claude Code writes a draft you can read and change before saving.</p>
-        {working && (
-          <p role="status" className="context-hint">
-            <span className="spinner spinner-small" aria-hidden="true" /> Writing… this takes about 15
-            seconds.
-          </p>
-        )}
-        {error && (
-          <div role="alert" className="dialog-error">
-            {error}
+          <div className="composer-bar">
+            <span className="context-hint">Claude Code</span>
+            <button
+              type="submit"
+              className="send-btn"
+              aria-label="Write skill"
+              title="Write skill"
+              disabled={working || !draft.trim()}
+            >
+              {SEND_ICON}
+            </button>
           </div>
-        )}
-        <div className="dialog-actions">
-          <button type="button" className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={!request.trim() || working}>
-            Write skill
-          </button>
-        </div>
-      </form>
-    </Dialog>
+        </form>
+      </div>
+    </Modal>
   );
 }
 
@@ -540,7 +527,7 @@ function SkillForm({
   editing,
   busy,
   error,
-  notice,
+  toast,
   onChange,
   onBack,
   onSave,
@@ -552,14 +539,14 @@ function SkillForm({
   editing: Editing;
   busy: string | null;
   error: string | null;
-  notice: string | null;
+  toast: string | null;
   onChange: (draft: SkillDraft) => void;
   onBack: () => void;
   onSave: () => void;
   onDuplicate: () => void;
   onExport: () => void;
   onDelete: () => void;
-  confirm: React.ReactNode;
+  confirm: ReactNode;
 }) {
   const { draft, builtIn } = editing;
   const [tab, setTab] = useState<"write" | "preview">(builtIn ? "preview" : "write");
@@ -578,34 +565,40 @@ function SkillForm({
           <span aria-hidden="true">/</span>
           <span className="sheet-crumb-current">{title}</span>
         </nav>
-        <div className="skills-header-actions">
-          {builtIn ? (
-            <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={onDuplicate}>
-              <Icon name="copy" size={14} /> Duplicate to my skills
-            </button>
-          ) : (
+        {/* Like an Odoo form: actions next to the title, save and discard only with changes. */}
+        <div className="skill-form-actions">
+          {editing.id && (
+            <RowMenu
+              label={title}
+              disabled={busy !== null}
+              items={[
+                { text: "Export", icon: "download", run: onExport },
+                { text: "Duplicate", icon: "copy", run: onDuplicate },
+                ...(builtIn ? [] : [{ text: "Delete", icon: "trash" as const, danger: true, run: onDelete }]),
+              ]}
+            />
+          )}
+          {!builtIn && (changed || !editing.id) && (
             <>
-              {editing.id && (
-                <RowMenu
-                  label={title}
-                  disabled={busy !== null}
-                  items={[
-                    { text: "Duplicate", icon: "copy", run: onDuplicate },
-                    { text: "Export", icon: "external", run: onExport },
-                    { text: "Delete", icon: "trash", danger: true, run: onDelete },
-                  ]}
-                />
-              )}
-              <button type="button" className="btn" onClick={onBack}>
-                {changed ? "Discard" : "Close"}
+              <button
+                type="button"
+                className="icon-btn form-save"
+                aria-label="Save"
+                title="Save"
+                disabled={busy !== null || !changed}
+                aria-busy={busy === "save" || undefined}
+                onClick={onSave}
+              >
+                <Icon name="cloudUpload" size={18} />
               </button>
               <button
                 type="button"
-                className="btn btn-primary"
-                disabled={busy !== null || !changed}
-                onClick={onSave}
+                className="icon-btn"
+                aria-label="Discard changes"
+                title="Discard changes"
+                onClick={onBack}
               >
-                {busy === "save" ? "Saving…" : "Save"}
+                <Icon name="close" size={18} />
               </button>
             </>
           )}
@@ -615,7 +608,7 @@ function SkillForm({
       {builtIn && (
         <p className="skill-readonly-note">
           <Icon name="eye" size={14} /> Built-in skills come with the app and cannot be changed. Duplicate one
-          to make your own version.
+          from ⋯ to make your own version.
         </p>
       )}
       {error && (
@@ -623,12 +616,6 @@ function SkillForm({
           {error}
         </div>
       )}
-      {notice && (
-        <div role="status" className="databases-progress">
-          {notice}
-        </div>
-      )}
-
       <div className="skill-fields">
         <label className="dialog-field">
           <span>Name</span>
@@ -691,6 +678,7 @@ function SkillForm({
         )}
       </div>
       {confirm}
+      <Toast text={toast} />
     </section>
   );
 }

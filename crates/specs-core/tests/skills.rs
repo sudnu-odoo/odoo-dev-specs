@@ -1,4 +1,4 @@
-//! People's own skills next to the built-in ones: written, imported, shared,
+//! People's own skills next to the built-in ones: written, shared,
 //! given to sessions and asked for with `/id`.
 
 use std::fs;
@@ -86,35 +86,18 @@ fn a_built_in_skill_is_duplicated_into_an_editable_one() {
 }
 
 #[test]
-fn a_skill_shared_as_a_file_or_a_claude_skill_folder_is_imported_and_exported() {
+fn a_skill_is_exported_as_a_file_with_its_front_matter() {
     let (d, ws) = workspace();
-    let shared = d.path().join("pricing.md");
-    fs::write(&shared, "---\nname: Pricing rules\ndescription: Price lists per customer.\n---\n\nUse pricelists.\n").unwrap();
-    let a = skills::import(&ws, &shared).unwrap();
-    assert_eq!(
-        (a.id.as_str(), a.description.as_str()),
-        ("pricing-rules", "Price lists per customer.")
-    );
-    // The same file twice: kept twice, under a new name.
-    assert_eq!(skills::import(&ws, &shared).unwrap().id, "pricing-rules-2");
-
-    let folder = d.path().join("landed-costs");
-    fs::create_dir(&folder).unwrap();
-    fs::write(folder.join("SKILL.md"), "Split freight by value.").unwrap();
-    let b = skills::import(&ws, &folder).unwrap();
-    assert_eq!(b.id, "landed-costs");
-
-    let empty = d.path().join("empty.md");
-    fs::write(&empty, "---\nname: Nothing\n---\n").unwrap();
-    assert!(skills::import(&ws, &empty).is_err());
-
+    skills::save(&ws, None, &draft("Pricing rules")).unwrap();
     let out = d.path().join("out.md");
     skills::export(&ws, "pricing-rules", &out).unwrap();
-    let back = skills::import(&ws, &out).unwrap();
-    assert_eq!(
-        skills::read(&ws, &back.id).unwrap().body,
-        "Use pricelists.\n"
-    );
+    let text = fs::read_to_string(&out).unwrap();
+    assert!(text.starts_with("---\nname: Pricing rules\n"), "{text}");
+    // Built-in skills can be shared too.
+    skills::export(&ws, "impact-check", &out).unwrap();
+    assert!(fs::read_to_string(&out)
+        .unwrap()
+        .contains("name: Impact check"));
 }
 
 #[test]

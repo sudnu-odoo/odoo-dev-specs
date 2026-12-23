@@ -38,12 +38,6 @@ pub async fn duplicate_skill(state: State<'_, AppState>, id: String) -> CmdResul
     with_workspace(&state, move |workspace| skills::duplicate(workspace, &id)).await
 }
 
-/// Add a skill shared as a `.md` file or a folder holding `SKILL.md`.
-#[tauri::command]
-pub async fn import_skill(state: State<'_, AppState>, path: PathBuf) -> CmdResult<SkillInfo> {
-    with_workspace(&state, move |workspace| skills::import(workspace, &path)).await
-}
-
 #[tauri::command]
 pub async fn export_skill(state: State<'_, AppState>, id: String, dest: PathBuf) -> CmdResult<()> {
     with_workspace(&state, move |workspace| {

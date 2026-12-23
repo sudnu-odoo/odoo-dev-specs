@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Modal from "./Modal";
+import Select from "./Select";
 import { DialogHead } from "./Sheet";
 import { ODOO_APPS, ODOO_VERSIONS } from "../lib/odooApps";
 import type { DatabaseForm, NewDatabase } from "../lib/types";
@@ -119,14 +120,10 @@ export default function NewDatabaseDialog({
             }}
           />
         </label>
-        <label className="dialog-field">
+        <div className="dialog-field">
           <span>Odoo version</span>
-          <select value={version} onChange={(e) => setVersion(e.target.value)}>
-            {choices.map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-        </label>
+          <Select label="Odoo version" value={version} options={choices} onChange={setVersion} />
+        </div>
         <div className="dialog-field">
           <div className="dialog-field-row">
             <span>Edition</span>
