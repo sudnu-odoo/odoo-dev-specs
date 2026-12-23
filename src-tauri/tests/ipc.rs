@@ -1180,3 +1180,28 @@ fn sessions_are_found_by_what_was_said_in_them() {
     let none = h.call("search_sessions", json!({"query": "zzz"})).unwrap();
     assert_eq!(none, json!([]));
 }
+
+#[test]
+fn skills_are_written_listed_and_kept_apart_from_built_in_ones() {
+    let h = harness(true);
+    let saved = h
+        .call(
+            "save_skill",
+            json!({"id": null, "draft": {"name": "Returns", "description": "Customer returns.", "body": "Check the route."}}),
+        )
+        .unwrap();
+    assert_eq!(saved["id"], "returns");
+    let all = h.call("list_skills", json!({})).unwrap();
+    let all = all.as_array().unwrap();
+    assert!(all
+        .iter()
+        .any(|s| s["id"] == "impact-check" && s["builtIn"] == true));
+    assert!(all
+        .iter()
+        .any(|s| s["id"] == "returns" && s["builtIn"] == false));
+    let err = h
+        .call("delete_skill", json!({"id": "impact-check"}))
+        .unwrap_err();
+    assert!(err.contains("Built-in"), "{err}");
+    h.call("delete_skill", json!({"id": "returns"})).unwrap();
+}

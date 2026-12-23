@@ -240,6 +240,25 @@ describe("ChatPanel model picker and usage", () => {
     expect(props.onModelChange).not.toHaveBeenCalled();
   });
 
+  it("offers commands and skills after /, and completes the skill's token", async () => {
+    const props = setup({
+      skills: [
+        { id: "impact-check", name: "Impact check", description: "Before changing behaviour." },
+        { id: "returns", name: "Returns", description: "Customer returns." },
+      ],
+    });
+    await userEvent.type(input(), "/");
+    const list = screen.getByRole("listbox", { name: "Commands and skills" });
+    expect(within(list).getByRole("option", { name: "/compact" })).toBeInTheDocument();
+    expect(within(list).getByText("Before changing behaviour.")).toBeInTheDocument();
+    await userEvent.type(input(), "ret");
+    expect(within(list).queryByRole("option", { name: "/impact-check" })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    expect(input()).toHaveValue("/returns ");
+    await userEvent.type(input(), "check this{Enter}");
+    expect(props.onSend).toHaveBeenCalledWith("/returns check this");
+  });
+
   it("closes the model menu with Escape", async () => {
     setup();
     await userEvent.click(modelButton());

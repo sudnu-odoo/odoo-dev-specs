@@ -605,3 +605,18 @@ fn the_installed_claude_code_lists_its_models() {
     assert!(labels.iter().any(|l| l.starts_with("Opus ")), "{labels:?}");
     eprintln!("{labels:?}");
 }
+
+#[test]
+#[ignore = "runs the real Claude Code"]
+fn claude_code_writes_a_skill_from_a_description() {
+    let answer = specs_core::claude::one_shot::ask(
+        &real_claude().program,
+        &specs_core::skills::writing_prompt(
+            "Check that customer returns go back to the warehouse they were shipped from.",
+        ),
+    )
+    .unwrap();
+    let draft = specs_core::skills::parse_written(&answer).unwrap();
+    assert!(!draft.description.is_empty());
+    eprintln!("{}\n{}\n{}", draft.name, draft.description, draft.body);
+}

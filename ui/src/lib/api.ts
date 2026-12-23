@@ -38,6 +38,9 @@ import type { Customization } from "./bindings/Customization";
 import type { NewProjectDatabase } from "./bindings/NewProjectDatabase";
 import type { ProjectDatabase } from "./bindings/ProjectDatabase";
 import type { VersionGuess } from "./bindings/VersionGuess";
+import type { Skill } from "./bindings/Skill";
+import type { SkillDraft } from "./bindings/SkillDraft";
+import type { SkillInfo } from "./bindings/SkillInfo";
 
 export const api = {
   listProjects: () => invoke<ProjectInfo[]>("list_projects"),
@@ -60,6 +63,17 @@ export const api = {
     invoke<ContextFile>("add_project_file", { project, path }),
   removeProjectFile: (project: string, name: string) =>
     invoke<void>("remove_project_file", { project, name }),
+  listSkills: () => invoke<SkillInfo[]>("list_skills"),
+  readSkill: (id: string) => invoke<Skill>("read_skill", { id }),
+  /** A new skill when `id` is null, else that one of the person's own. */
+  saveSkill: (id: string | null, draft: SkillDraft) => invoke<SkillInfo>("save_skill", { id, draft }),
+  deleteSkill: (id: string) => invoke<void>("delete_skill", { id }),
+  duplicateSkill: (id: string) => invoke<SkillInfo>("duplicate_skill", { id }),
+  /** A `.md` file, or a folder holding `SKILL.md`. */
+  importSkill: (path: string) => invoke<SkillInfo>("import_skill", { path }),
+  exportSkill: (id: string, dest: string) => invoke<void>("export_skill", { id, dest }),
+  /** Claude Code drafts a skill from a description; nothing is saved. */
+  writeSkillWithAi: (request: string) => invoke<SkillDraft>("write_skill_with_ai", { request }),
   /** Open a project file in the computer's default app. */
   launchProjectFile: (project: string, name: string, sessionId: string | null = null, output = false) =>
     invoke<void>("launch_project_file", { project, sessionId, output, name }),

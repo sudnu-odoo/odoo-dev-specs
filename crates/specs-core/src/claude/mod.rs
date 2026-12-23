@@ -2,6 +2,7 @@
 
 pub mod catalog;
 mod command;
+pub mod one_shot;
 mod parse;
 
 pub use command::{args, ALLOWED_TOOLS};

@@ -16,6 +16,7 @@ import NewDatabaseDialog from "./components/NewDatabaseDialog";
 import SetupScreen from "./components/SetupScreen";
 import UpdateBanner from "./components/UpdateBanner";
 import type { SessionRef } from "./lib/types";
+import type { SkillInfo } from "./lib/bindings/SkillInfo";
 import { Icon } from "./components/Icon";
 
 const sameSession = (a: SessionRef | null, b: SessionRef | null) =>
@@ -29,6 +30,8 @@ import Sidebar from "./components/Sidebar";
 import { useAssistants } from "./app/useAssistants";
 import { useSpecPanel } from "./app/useSpecPanel";
 import SessionHeader from "./components/SessionHeader";
+import SkillsPage, { type SkillActions } from "./components/SkillsPage";
+import { pickSavePath } from "./lib/pickSavePath";
 import { ArtifactFile, ArtifactList, type ArtifactSource } from "./components/SessionArtifacts";
 import NewProjectDialog from "./components/NewProjectDialog";
 import ProjectContextDialog from "./components/ProjectContextDialog";
@@ -94,6 +97,20 @@ function chatDatabases(
   return all.filter((d) => !owners[d.name] && (!version || d.version === version));
 }
 
+const SKILLS: SkillActions = {
+  list: api.listSkills,
+  read: api.readSkill,
+  save: api.saveSkill,
+  remove: api.deleteSkill,
+  duplicate: api.duplicateSkill,
+  importFrom: api.importSkill,
+  exportTo: api.exportSkill,
+  writeWithAi: api.writeSkillWithAi,
+  pickFile: () => pickFile("Import a skill", [{ name: "Skill", extensions: ["md"] }]),
+  pickFolder: () => pickFolder("Import a skill folder (holding SKILL.md)"),
+  pickSavePath: (name) => pickSavePath("Export the skill", name, { name: "Skill", extensions: ["md"] }),
+};
+
 const ARTIFACTS: ArtifactSource = {
   overview: api.projectOverview,
   openFile: api.openProjectFile,
@@ -126,7 +143,12 @@ export default function App() {
   const startVersion = preferredVersion(localVersions) ?? "19.0";
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deletingSessionDb, setDeletingSessionDb] = useState<DatabaseInfo | null>(null);
-  const [view, setView] = useState<"session" | "databases" | "project">("session");
+  const [view, setView] = useState<"session" | "databases" | "skills" | "project">("session");
+  // Skills for the chat's "/" menu; read again after the Skills page is left.
+  const [chatSkills, setChatSkills] = useState<SkillInfo[]>([]);
+  useEffect(() => {
+    if (view !== "skills") api.listSkills().then(setChatSkills, () => {});
+  }, [view]);
   const [pageProject, setPageProject] = useState<string | null>(null);
   const main = useRef<HTMLDivElement>(null);
   const focusCreatedProject = useRef(false);
@@ -254,6 +276,7 @@ export default function App() {
       onAccessChange={(access) => void app.setSessionAccess(access)}
       onCompact={() => void send("/compact")}
       versions={localVersions}
+      skills={chatSkills}
       question={
         databaseQuestion.waiting !== null ? (
           <VersionQuestion
@@ -378,6 +401,8 @@ export default function App() {
           app.open(ref);
         }}
         databasesOpen={view === "databases"}
+        skillsOpen={view === "skills"}
+        onOpenSkills={() => setView("skills")}
         running={app.runningSessions}
         download={download}
         onOpenSetup={() => setSetupOpen(true)}
@@ -424,7 +449,9 @@ export default function App() {
             </button>
           </div>
         )}
-        {view === "databases" ? (
+        {view === "skills" ? (
+          <SkillsPage actions={SKILLS} />
+        ) : view === "databases" ? (
           <DatabasesPage
             dbs={dbs}
             usage={usage}

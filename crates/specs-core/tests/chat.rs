@@ -390,6 +390,7 @@ async fn each_message_tells_the_ai_what_it_may_do_on_the_database() {
 #[test]
 fn version_tokens_name_the_odoo_source_to_use() {
     let prompt = specs_core::chat::Prompt {
+        skills: None,
         text: "How did /version-sh-19.0 and /version-saas-19.3 change the quotation?",
         ..Default::default()
     }

@@ -29,6 +29,8 @@ export interface SidebarProps {
   onOpenSettings: () => void;
   databasesOpen?: boolean;
   onOpenDatabases?: () => void;
+  skillsOpen?: boolean;
+  onOpenSkills?: () => void;
   /** Ids of the sessions whose assistant is answering right now. */
   running?: string[];
   /** A setup download still going on; clicking it opens the setup. */
@@ -67,6 +69,8 @@ export default function Sidebar({
   onOpenSettings,
   databasesOpen = false,
   onOpenDatabases,
+  skillsOpen = false,
+  onOpenSkills,
   download,
   onOpenSetup,
   running = [],
@@ -197,7 +201,7 @@ export default function Sidebar({
         pinned={!!s.pinned}
         onPin={() => onPinSession(ref, !s.pinned)}
         working={running.includes(s.id)}
-        active={!databasesOpen && !projectOpen && selected?.sessionId === s.id}
+        active={!databasesOpen && !skillsOpen && !projectOpen && selected?.sessionId === s.id}
         onSelect={() => onSelect(ref)}
         onRename={(title) => onRenameSession(ref, title)}
         onDelete={() => onDeleteSession(ref)}
@@ -324,6 +328,7 @@ export default function Sidebar({
         {onOpenDatabases && (
           <NavRow icon="database" label="Databases" active={databasesOpen} onClick={onOpenDatabases} />
         )}
+        {onOpenSkills && <NavRow icon="wand" label="Skills" active={skillsOpen} onClick={onOpenSkills} />}
       </div>
       <nav className="tree" aria-label="Projects" ref={tree}>
         {(pinnedProjects.length > 0 || pinnedSessions.length > 0) && (

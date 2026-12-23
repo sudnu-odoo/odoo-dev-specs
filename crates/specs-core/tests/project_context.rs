@@ -178,6 +178,7 @@ fn the_ai_is_told_what_the_project_holds_and_only_then() {
 #[test]
 fn the_context_follows_the_hosting_line_and_the_text_is_unchanged() {
     let mut prompt = specs_core::chat::Prompt {
+        skills: None,
         hosting: Some(specs_core::workspace::Hosting::Sh),
         version: Some("19.0"),
         project: Some("[Project context: X]"),

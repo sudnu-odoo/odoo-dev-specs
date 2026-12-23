@@ -29,6 +29,8 @@ pub struct Prompt<'a> {
     pub project: Option<&'a str>,
     /// What was said in the session while this AI was away.
     pub handover: Option<&'a str>,
+    /// The skills the message asks for with `/id`, see [`crate::skills::requested`].
+    pub skills: Option<&'a str>,
     pub access: Access,
     pub text: &'a str,
 }
@@ -70,6 +72,10 @@ and source only.]"
         if let Some(handover) = self.handover {
             head.push('\n');
             head.push_str(handover);
+        }
+        if let Some(skills) = self.skills {
+            head.push('\n');
+            head.push_str(skills);
         }
         match self.project {
             Some(context) => format!("{head}\n{context}\n\n{}", self.text),
@@ -251,6 +257,7 @@ fn prepare_context(
     // decides which context and memory the AI may read and write.
     let project = workspace.project_of(session_id)?;
     crate::guides::install(&cwd)?;
+    crate::skills::install(workspace, &cwd)?;
     workspace.append_transcript(session_id, &[TranscriptEntry::User { text: text.into() }])?;
 
     // The AI is told where the client's Odoo runs with every message, so a change
@@ -298,10 +305,12 @@ fn build_invocation(
 ) -> Result<Invocation> {
     let meta = &context.meta;
     // The CLI's own command to shorten the conversation goes as typed.
+    let skills = crate::skills::requested(workspace, text);
     let prompt = if text.trim() == COMPACT {
         COMPACT.to_string()
     } else {
         Prompt {
+            skills: skills.as_deref(),
             hosting: meta.hosting,
             version: meta.version.as_deref(),
             project: context.project_prompt.as_deref(),

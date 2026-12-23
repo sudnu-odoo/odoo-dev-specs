@@ -18,6 +18,7 @@ pub mod providers;
 pub mod runner;
 pub mod search;
 pub mod settings;
+pub mod skills;
 pub mod transcript;
 pub mod turn;
 pub mod workspace;

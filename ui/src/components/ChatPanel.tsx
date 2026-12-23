@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { ChatItem, PlanUsage, TokenUsage } from "../chat/chatState";
 import type { Attachment } from "../lib/bindings/Attachment";
 import type { Model } from "../lib/types";
@@ -39,6 +47,8 @@ export interface ChatPanelProps {
   onCompact?: () => void;
   /** Versions on this computer, offered as "/version-…" tokens in the message. */
   versions?: string[];
+  /** Skills, offered as "/id" tokens: the AI follows the ones a message names. */
+  skills?: { id: string; name: string; description: string }[];
   /** A question for the person above the composer (e.g. which Odoo version). */
   question?: ReactNode;
   /** Pick and prepare a file to attach; null when the person cancels. */
@@ -70,6 +80,7 @@ export default function ChatPanel({
   onAccessChange,
   onCompact,
   versions = [],
+  skills = [],
   question,
   showUsage = true,
   onAttach,
@@ -119,9 +130,9 @@ export default function ChatPanel({
 
   // "/ver" at the end of the message: offer the matching version tokens.
   const typed = tokenAt(draft);
-  const suggestions = typed ? versionTokens(versions).filter((t) => t.startsWith(typed) && t !== typed) : [];
+  const suggestions = typed ? slashOptions(typed, versions, skills) : [];
   const [pickedSuggestion, setPickedSuggestion] = useState(0);
-  const suggestion = suggestions[Math.min(pickedSuggestion, suggestions.length - 1)];
+  const suggestion = suggestions[Math.min(pickedSuggestion, suggestions.length - 1)]?.token;
   function complete(token: string) {
     setDraft(draft.slice(0, draft.length - (typed?.length ?? 0)) + token + " ");
     setPickedSuggestion(0);
@@ -188,21 +199,28 @@ export default function ChatPanel({
       {question}
       <form className="composer" onSubmit={send}>
         {suggestions.length > 0 && (
-          <div className="token-suggestions" role="listbox" aria-label="Odoo source for the AI">
-            {suggestions.map((t) => (
-              <div
-                key={t}
-                role="option"
-                aria-selected={t === suggestion}
-                className="token-suggestion"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  complete(t);
-                }}
-              >
-                <code>{t}</code>
-                <small>the AI reads this version's source code</small>
-              </div>
+          <div className="token-suggestions" role="listbox" aria-label="Commands and skills">
+            {suggestions.map((o, n) => (
+              <Fragment key={o.token}>
+                {o.group !== suggestions[n - 1]?.group && (
+                  <div className="token-group" aria-hidden="true">
+                    {o.group}
+                  </div>
+                )}
+                <div
+                  role="option"
+                  aria-selected={o.token === suggestion}
+                  aria-label={o.token}
+                  className="token-suggestion"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    complete(o.token);
+                  }}
+                >
+                  <code>{o.token}</code>
+                  <small>{o.detail}</small>
+                </div>
+              </Fragment>
             ))}
           </div>
         )}
@@ -409,5 +427,32 @@ function SpecCard({ onOpen }: { onOpen: () => void }) {
         Open spec
       </button>
     </div>
+  );
+}
+
+interface SlashOption {
+  token: string;
+  detail: string;
+  group: "Commands" | "Skills" | "Odoo source";
+}
+
+/** What "/…" can complete to: the commands, then skills, then version tokens. */
+function slashOptions(
+  typed: string,
+  versions: string[],
+  skills: { id: string; name: string; description: string }[],
+): SlashOption[] {
+  const word = typed.slice(1).toLowerCase();
+  const commands: SlashOption[] = [
+    { token: "/compact", detail: "Shorten the conversation to a summary, to free room", group: "Commands" },
+  ];
+  const fromSkills: SlashOption[] = skills
+    .filter((s) => s.id.startsWith(word) || s.name.toLowerCase().includes(word))
+    .map((s) => ({ token: `/${s.id}`, detail: s.description || s.name, group: "Skills" }));
+  const fromVersions: SlashOption[] = versionTokens(versions)
+    .filter((t) => t.startsWith(typed))
+    .map((t) => ({ token: t, detail: "the AI reads this version's source code", group: "Odoo source" }));
+  return [...commands.filter((c) => c.token.startsWith(typed)), ...fromSkills, ...fromVersions].filter(
+    (o) => o.token !== typed,
   );
 }

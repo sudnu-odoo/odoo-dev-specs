@@ -5248,3 +5248,80 @@ p {
   border: 1px solid var(--border);
   white-space: nowrap;
 }
+
+/* Skills page: same list and control panel as Databases. */
+.skills-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.import-menu {
+  position: relative;
+}
+.import-menu .menu {
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 220px;
+}
+.skills-description {
+  max-width: 460px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.tag-mine {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.skill-crumbs {
+  font-size: var(--fs-lg, 1.25rem);
+  font-weight: 600;
+}
+.skill-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.skill-fields {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+  margin-bottom: 16px;
+}
+.skill-fields input[readonly] {
+  background: transparent;
+  border-color: transparent;
+  padding-left: 0;
+}
+.skill-body {
+  max-width: 900px;
+}
+.skill-editor {
+  min-height: 420px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-sm);
+}
+.skill-preview {
+  padding: 4px 0 24px;
+}
+.token-suggestions {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.token-group {
+  padding: 6px 10px 2px;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.token-suggestion small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

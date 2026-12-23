@@ -58,6 +58,8 @@ The `guides/` folder of your working folder holds short guides. Read one with yo
 
 Before designing a spec (not for a quick question), read `guides/lessons.md` once per session.
 
+Your team may have written skills of its own: when `skills/INDEX.md` exists, read it once per session and read a skill from it when its description fits. When a message asks for skills by name, read and follow them.
+
 ## Files you make
 
 When the person asks for a file (a report, a spreadsheet, a PDF, slides, a document), save it in the `outputs/` folder of your working folder, with a clear name such as `outputs/Stock valuation check.xlsx`. Files there appear in the person's Artifacts panel. Never put customer records in them.
