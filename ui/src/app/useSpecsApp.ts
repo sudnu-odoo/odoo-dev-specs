@@ -295,10 +295,11 @@ export function useSpecsApp() {
       }
       const isFirstMessage = !chat.items.some((i) => i.role === "user");
       const title = titleFromMessage(text);
-      if (isFirstMessage && session.meta.title === DEFAULT_TITLE && title) {
-        api.renameSession(selected, title).then(refresh, () => {});
-      }
       try {
+        // Rename first: a rename holds the session, so a turn started meanwhile is refused.
+        if (isFirstMessage && session.meta.title === DEFAULT_TITLE && title) {
+          await api.renameSession(selected, title).then(refresh, () => {});
+        }
         if (attachments?.length)
           await api.sendMessage(selected, text, selectedModel || null, effort || null, attachments);
         else await api.sendMessage(selected, text, selectedModel || null, effort || null);

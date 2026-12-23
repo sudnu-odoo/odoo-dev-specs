@@ -387,13 +387,21 @@ describe("App", () => {
     expect(screen.queryByText("Not for you")).not.toBeInTheDocument();
   });
 
-  it("names a new session after its first message", async () => {
+  it("names a new session after its first message, before sending it", async () => {
+    // The rename holds the session: a turn sent meanwhile would be refused.
+    let renamed!: () => void;
+    mocked.renameSession.mockImplementation(
+      (_ref, title) => new Promise((done) => (renamed = () => done(meta("s2", title)))),
+    );
     await openSession("New spec");
     await userEvent.type(message(), "Delivery slip changes\nmore details{Enter}");
     expect(mocked.renameSession).toHaveBeenCalledWith(
       { project: "Acme", sessionId: "s2" },
       "Delivery slip changes",
     );
+    expect(mocked.sendMessage).not.toHaveBeenCalled();
+    renamed();
+    await waitFor(() => expect(mocked.sendMessage).toHaveBeenCalled());
   });
 
   it("shows why a message could not be sent", async () => {
