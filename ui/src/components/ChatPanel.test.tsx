@@ -255,7 +255,12 @@ describe("ChatPanel model picker and usage", () => {
     expect(within(list).queryByRole("option", { name: "/impact-check" })).toBeNull();
     await userEvent.keyboard("{Enter}");
     expect(input()).toHaveValue("/returns ");
-    await userEvent.type(input(), "check this{Enter}");
+    // The chosen skill shows as a chip; an unknown "/word" does not.
+    await userEvent.type(input(), "check /nope ");
+    const marks = document.querySelectorAll(".composer-highlight mark");
+    expect([...marks].map((m) => m.textContent)).toEqual(["/returns"]);
+    await userEvent.clear(input());
+    await userEvent.type(input(), "/returns check this{Enter}");
     expect(props.onSend).toHaveBeenCalledWith("/returns check this");
   });
 

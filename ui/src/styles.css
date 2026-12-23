@@ -5434,3 +5434,37 @@ p {
 .select-menu .menu-item[aria-selected="true"] {
   font-weight: 600;
 }
+
+/* A chosen skill or command shows as a chip in the message, like Claude Code. */
+.composer-input {
+  position: relative;
+}
+/* The layer behind draws the text so tokens can take a colour; the textarea keeps the caret. */
+.composer-input textarea {
+  position: relative;
+  z-index: 1;
+  color: transparent;
+  caret-color: var(--text);
+}
+.composer-input textarea::placeholder {
+  color: var(--muted);
+}
+.composer-highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: 16px 20px 4px;
+  font: inherit;
+  font-size: var(--fs-base);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--text);
+  pointer-events: none;
+}
+.composer-highlight mark {
+  color: color-mix(in srgb, var(--accent) 55%, var(--text));
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}

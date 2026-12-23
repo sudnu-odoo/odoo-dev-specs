@@ -133,6 +133,8 @@ export default function ChatPanel({
   const suggestions = typed ? slashOptions(typed, versions, skills) : [];
   const [pickedSuggestion, setPickedSuggestion] = useState(0);
   const suggestion = suggestions[Math.min(pickedSuggestion, suggestions.length - 1)]?.token;
+  const highlight = useRef<HTMLDivElement>(null);
+  const known = new Set(["/compact", ...skills.map((s) => `/${s.id}`), ...versionTokens(versions)]);
   function complete(token: string) {
     setDraft(draft.slice(0, draft.length - (typed?.length ?? 0)) + token + " ");
     setPickedSuggestion(0);
@@ -247,21 +249,32 @@ export default function ChatPanel({
             {attachError}
           </div>
         )}
-        <textarea
-          aria-label="Message"
-          title="Enter to send · Shift+Enter for a new line"
-          placeholder={
-            hasSession ? "Ask anything about Odoo, or describe the feature to spec…" : "Open a session first"
-          }
-          rows={2}
-          value={draft}
-          disabled={!hasSession}
-          onChange={(e) => {
-            setDraft(e.target.value);
-            setPickedSuggestion(0);
-          }}
-          onKeyDown={onKeyDown}
-        />
+        <div className="composer-input">
+          {/* Behind the transparent textarea: the same text, with known tokens marked. */}
+          <div className="composer-highlight" ref={highlight} aria-hidden="true">
+            {markTokens(draft, known)}
+          </div>
+          <textarea
+            aria-label="Message"
+            title="Enter to send · Shift+Enter for a new line"
+            placeholder={
+              hasSession
+                ? "Ask anything about Odoo, or describe the feature to spec…"
+                : "Open a session first"
+            }
+            rows={2}
+            value={draft}
+            disabled={!hasSession}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setPickedSuggestion(0);
+            }}
+            onKeyDown={onKeyDown}
+            onScroll={(e) => {
+              if (highlight.current) highlight.current.scrollTop = e.currentTarget.scrollTop;
+            }}
+          />
+        </div>
         <div className="composer-bar">
           <div className="composer-chips">
             {onAttach && hasSession && (
@@ -434,6 +447,17 @@ interface SlashOption {
   token: string;
   detail: string;
   group: "Commands" | "Skills" | "Odoo source";
+}
+
+/** The message with each known "/token" in a mark; a trailing newline keeps heights equal. */
+function markTokens(text: string, known: Set<string>) {
+  const parts = text.split(/(\/[\w.-]+)/);
+  return (
+    <>
+      {parts.map((p, i) => (i % 2 === 1 && known.has(p) ? <mark key={i}>{p}</mark> : p))}
+      {"\n"}
+    </>
+  );
 }
 
 /** What "/…" can complete to: the commands, then skills, then version tokens. */
