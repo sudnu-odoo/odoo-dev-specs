@@ -21,4 +21,5 @@ pub mod settings;
 pub mod skills;
 pub mod transcript;
 pub mod turn;
+pub mod usage;
 pub mod workspace;

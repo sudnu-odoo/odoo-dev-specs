@@ -20,6 +20,8 @@ pub struct AppState {
     /// What the installed Claude Code lists, for which build of it: asking takes a
     /// few seconds, and the answer only changes when the CLI is updated.
     claude_models: Mutex<Option<(ClaudeBuild, Vec<specs_core::models::Model>)>>,
+    /// The last plan usage per AI service: its endpoint is rate limited.
+    pub usage: specs_core::usage::UsageCache,
 }
 
 /// One build of the Claude CLI: its path and when it was last written.
@@ -42,6 +44,7 @@ impl AppState {
             setup: Arc::default(),
             assistants_seen: Mutex::default(),
             claude_models: Mutex::default(),
+            usage: Default::default(),
         }
     }
 

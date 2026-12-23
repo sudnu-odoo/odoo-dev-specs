@@ -9,6 +9,7 @@ mod sessions;
 mod settings;
 mod skills;
 mod state;
+mod usage;
 
 use crate::diagram_window;
 pub use chat::{ChatEventPayload, CHAT_EVENT};
@@ -78,6 +79,7 @@ pub fn register<R: Runtime>(builder: tauri::Builder<R>, state: AppState) -> taur
             projects::add_project_file,
             projects::remove_project_file,
             projects::launch_project_file,
+            usage::ai_usage,
             skills::list_skills,
             skills::read_skill,
             skills::save_skill,

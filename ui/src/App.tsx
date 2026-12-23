@@ -387,6 +387,7 @@ export default function App() {
   return (
     <div className="app">
       <Sidebar
+        loadUsage={api.aiUsage}
         projects={app.projects}
         sessionPosition={app.sessionPosition}
         onReorderProject={app.reorderProject}

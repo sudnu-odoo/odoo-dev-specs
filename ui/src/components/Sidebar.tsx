@@ -1,3 +1,5 @@
+import type { ProviderUsage } from "../lib/bindings/ProviderUsage";
+import UsageStatus from "./UsageStatus";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useClosedProjects } from "../app/useClosedProjects";
 import type { ProjectInfo, SessionMeta, SessionRef } from "../lib/types";
@@ -31,6 +33,8 @@ export interface SidebarProps {
   onOpenDatabases?: () => void;
   skillsOpen?: boolean;
   onOpenSkills?: () => void;
+  /** Each AI service's plan usage, for the status bar at the bottom. */
+  loadUsage?: (force: boolean) => Promise<ProviderUsage[]>;
   /** Ids of the sessions whose assistant is answering right now. */
   running?: string[];
   /** A setup download still going on; clicking it opens the setup. */
@@ -71,6 +75,7 @@ export default function Sidebar({
   onOpenDatabases,
   skillsOpen = false,
   onOpenSkills,
+  loadUsage,
   download,
   onOpenSetup,
   running = [],
@@ -395,6 +400,7 @@ export default function Sidebar({
           </span>
         </button>
       )}
+      {loadUsage && <UsageStatus load={loadUsage} />}
     </aside>
   );
 }

@@ -38,6 +38,7 @@ import type { Customization } from "./bindings/Customization";
 import type { NewProjectDatabase } from "./bindings/NewProjectDatabase";
 import type { ProjectDatabase } from "./bindings/ProjectDatabase";
 import type { VersionGuess } from "./bindings/VersionGuess";
+import type { ProviderUsage } from "./bindings/ProviderUsage";
 import type { Skill } from "./bindings/Skill";
 import type { SkillDraft } from "./bindings/SkillDraft";
 import type { SkillInfo } from "./bindings/SkillInfo";
@@ -63,6 +64,7 @@ export const api = {
     invoke<ContextFile>("add_project_file", { project, path }),
   removeProjectFile: (project: string, name: string) =>
     invoke<void>("remove_project_file", { project, name }),
+  aiUsage: (force: boolean) => invoke<ProviderUsage[]>("ai_usage", { force }),
   listSkills: () => invoke<SkillInfo[]>("list_skills"),
   readSkill: (id: string) => invoke<Skill>("read_skill", { id }),
   /** A new skill when `id` is null, else that one of the person's own. */
